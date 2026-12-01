@@ -6585,7 +6585,20 @@
                                     </h4>
                                     <p id="qc-task-assignee" class="text-[10px] text-slate-400 font-bold uppercase"></p>
                                 </div>
-                                <div class="w-px h-10 bg-slate-200"></div>
+                                <div class="w-px h-10 bg-slate-200 hidden sm:block"></div>
+                                <div class="flex items-center gap-2.5 bg-white border border-slate-200 rounded-xl px-3 py-1.5 shadow-2xs">
+                                    <span id="qc-timer-dot" class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                                    <div>
+                                        <p class="text-[9px] font-bold text-slate-400 uppercase tracking-wider leading-none">QC Time</p>
+                                        <p id="qc-timer-display" class="text-xs font-mono font-black text-slate-800 leading-tight">00:00:00</p>
+                                    </div>
+                                    <button type="button" id="qc-timer-toggle-btn" onclick="toggleQcTimer()"
+                                        class="ml-1 px-2 py-1 text-[10px] font-bold rounded-lg bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200/70 transition-colors cursor-pointer"
+                                        title="Pause or resume QC review timer">
+                                        Pause
+                                    </button>
+                                </div>
+                                <div class="w-px h-10 bg-slate-200 hidden sm:block"></div>
                                 <div class="flex items-center gap-2">
                                     <label for="qc-type" class="text-xs font-bold text-slate-500 shrink-0">Deliverable
                                         Type:</label>
@@ -18211,6 +18224,142 @@
             }
 
             let qcStartTime = null;
+            let qcActiveTaskId = null;
+            let qcBaseSeconds = 0;
+            let qcTimerRunning = false;
+            let qcTimerInterval = null;
+
+            function getQcElapsedSeconds() {
+                const runningSecs = (qcTimerRunning && qcStartTime)
+                    ? Math.max(0, Math.floor((Date.now() - qcStartTime) / 1000))
+                    : 0;
+                return qcBaseSeconds + runningSecs;
+            }
+
+            function syncQcTimerUI() {
+                const disp = document.getElementById('qc-timer-display');
+                if (disp) disp.textContent = formatTime(getQcElapsedSeconds());
+                const dot = document.getElementById('qc-timer-dot');
+                if (dot) {
+                    dot.className = qcTimerRunning
+                        ? 'w-2 h-2 rounded-full bg-emerald-500 animate-pulse'
+                        : 'w-2 h-2 rounded-full bg-amber-500';
+                }
+                const btn = document.getElementById('qc-timer-toggle-btn');
+                if (btn) {
+                    btn.textContent = qcTimerRunning ? 'Pause' : 'Resume';
+                    btn.className = qcTimerRunning
+                        ? 'ml-1 px-2 py-1 text-[10px] font-bold rounded-lg bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200/70 transition-colors cursor-pointer'
+                        : 'ml-1 px-2 py-1 text-[10px] font-bold rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200/70 transition-colors cursor-pointer';
+                }
+            }
+
+            function saveQcTimerLocal() {
+                try {
+                    if (!qcActiveTaskId) {
+                        localStorage.removeItem('worksync_qc_timer');
+                        return;
+                    }
+                    localStorage.setItem('worksync_qc_timer', JSON.stringify({
+                        taskId: qcActiveTaskId,
+                        baseSeconds: qcBaseSeconds,
+                        startTime: qcTimerRunning ? qcStartTime : null,
+                        running: qcTimerRunning
+                    }));
+                } catch (e) { }
+            }
+
+            function syncQcPresenceToFirebase(task, isRunning) {
+                if (!currentUser || !db || typeof activeTaskId !== 'undefined' && activeTaskId) return;
+                try {
+                    const userKey = eKey(currentUser.email);
+                    if (!task || !isRunning) {
+                        set(ref(db, `worksync/users/${userKey}/currentTask`), null).catch(() => { });
+                        return;
+                    }
+                    set(ref(db, `worksync/users/${userKey}/currentTask`), {
+                        taskId: task.id,
+                        desc: `[QC] ${task.desc || ''}`,
+                        client: task.client || '',
+                        startTime: qcStartTime || Date.now(),
+                        baseSeconds: qcBaseSeconds || 0,
+                        state: 'working',
+                        isQc: true,
+                        updatedAt: Date.now()
+                    }).catch(() => { });
+                } catch (e) { }
+            }
+
+            function startQcTimer(task) {
+                if (!task || !task.id) return;
+                if (qcActiveTaskId !== task.id) {
+                    qcActiveTaskId = task.id;
+                    qcBaseSeconds = 0;
+                    try {
+                        const saved = JSON.parse(localStorage.getItem('worksync_qc_timer') || 'null');
+                        if (saved && saved.taskId === task.id) {
+                            qcBaseSeconds = Number(saved.baseSeconds) || 0;
+                            if (saved.running && saved.startTime) {
+                                qcBaseSeconds += Math.max(0, Math.floor((Date.now() - saved.startTime) / 1000));
+                            }
+                        }
+                    } catch (e) { }
+                }
+                qcStartTime = Date.now();
+                qcTimerRunning = true;
+                lastIdleTaskNudgeTime = 0;
+                if (qcTimerInterval) clearInterval(qcTimerInterval);
+                qcTimerInterval = setInterval(syncQcTimerUI, 1000);
+                syncQcTimerUI();
+                saveQcTimerLocal();
+                syncQcPresenceToFirebase(task, true);
+            }
+
+            function pauseQcTimer() {
+                if (!qcTimerRunning) return;
+                qcBaseSeconds = getQcElapsedSeconds();
+                qcStartTime = null;
+                qcTimerRunning = false;
+                if (qcTimerInterval) {
+                    clearInterval(qcTimerInterval);
+                    qcTimerInterval = null;
+                }
+                syncQcTimerUI();
+                saveQcTimerLocal();
+                syncQcPresenceToFirebase(null, false);
+            }
+
+            function toggleQcTimer() {
+                if (!qcActiveTaskId) return;
+                if (qcTimerRunning) {
+                    pauseQcTimer();
+                    toast('QC timer paused', 'info');
+                } else {
+                    const task = tasks.find(t => t.id === qcActiveTaskId);
+                    if (task) {
+                        startQcTimer(task);
+                        toast('QC timer resumed', 'success');
+                    }
+                }
+            }
+
+            function stopQcTimer(recordEndTime = false) {
+                if (qcTimerInterval) {
+                    clearInterval(qcTimerInterval);
+                    qcTimerInterval = null;
+                }
+                const hadActiveQc = Boolean(qcActiveTaskId || qcTimerRunning || qcStartTime);
+                qcStartTime = null;
+                qcActiveTaskId = null;
+                qcBaseSeconds = 0;
+                qcTimerRunning = false;
+                try { localStorage.removeItem('worksync_qc_timer'); } catch (e) { }
+                if (recordEndTime && hadActiveQc) {
+                    lastTaskEndTime = Date.now();
+                }
+                syncQcPresenceToFirebase(null, false);
+                syncQcTimerUI();
+            }
             function isPendingQcTask(t) {
                 if (!t || !t.id) return false;
                 // Exclude internal routine tasks, DPR, learning, and admin tasks
@@ -18344,14 +18493,14 @@
                 if (!id || !task) {
                     container.classList.add('hidden');
                     empty.classList.remove('hidden');
-                    qcStartTime = null;
+                    stopQcTimer(false);
                     return;
                 }
 
                 if (id && task) {
                     const sel = document.getElementById('qc-task-select');
                     if (sel) sel.value = id;
-                    qcStartTime = Date.now(); // Start QC Timer
+                    startQcTimer(task); // Start live QC Timer & suppress idle nudge
                 }
 
                 container.classList.remove('hidden');
@@ -18471,7 +18620,8 @@
                 if (!task) return toast('Select a task first', 'error');
 
                 const qcEndTime = Date.now();
-                const qcDurationSeconds = qcStartTime ? Math.floor((qcEndTime - qcStartTime) / 1000) : 0;
+                const qcDurationSeconds = getQcElapsedSeconds();
+                const qcEffectiveStart = qcStartTime || (qcEndTime - qcDurationSeconds * 1000);
                 const mistakeItems = [...document.querySelectorAll('input[name="qc_item"]:checked')].map(i => i.value);
                 const totalItems = [...document.querySelectorAll('input[name="qc_item"]')].length;
 
@@ -18508,7 +18658,7 @@
                     client: task.client || '',
                     userId: currentUser.email,
                     userName: currentUser.name,
-                    startTime: qcStartTime,
+                    startTime: qcEffectiveStart,
                     endTime: qcEndTime,
                     durationSeconds: qcDurationSeconds,
                     durationFormatted: formatTime(qcDurationSeconds)
@@ -18530,9 +18680,9 @@
                             push(ref(db, 'worksync/timelogs'), timeLog)
                         ]);
                         toast(action === 'approve' ? 'QC Approved & Task Moved to Design Completed!' : 'QC Rejected & Task Sent to Rework!', 'success');
+                        stopQcTimer(true);
                         document.getElementById('qc-task-select').value = '';
                         loadQcTaskDetails('');
-                        qcStartTime = null;
                         renderQcTasks(); // Refresh badge and dropdown
                     } else {
                         toast('Failed to update task status in Jira/database.', 'error');
@@ -18718,6 +18868,7 @@
                     <div class="text-center min-w-[55px]"><p class="text-[9px] font-bold text-slate-400 uppercase">Passed</p><p class="text-sm font-black text-emerald-600">${r.checkedCount || 0}/${r.totalCount || 0}</p></div>
                     <div class="text-center min-w-[50px]"><p class="text-[9px] font-bold text-slate-400 uppercase">Issues</p><p class="text-sm font-black ${(Array.isArray(r.mistakeItems) && r.mistakeItems.length > 0) ? 'text-rose-600' : 'text-slate-400'}">${(Array.isArray(r.mistakeItems) ? r.mistakeItems.length : Math.max(0, (r.totalCount || 0) - (r.checkedCount || 0)))}</p></div>
                     <div class="text-center min-w-[55px]"><p class="text-[9px] font-bold text-slate-400 uppercase">Score</p><p class="text-sm font-black ${scoreColor}">${r.qcScore}%</p></div>
+                    <div class="text-center min-w-[60px]"><p class="text-[9px] font-bold text-slate-400 uppercase">Time</p><p class="text-xs font-mono font-bold text-slate-700">${r.durationSeconds > 0 ? formatTime(r.durationSeconds) : '—'}</p></div>
                     <button onclick="event.stopPropagation(); openEditQcReportModal('${r.id}')" class="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 border border-indigo-200/80 rounded-xl text-xs font-bold transition-all flex items-center gap-1 shrink-0 cursor-pointer shadow-2xs" title="Edit QC Report">
                         <iconify-icon icon="solar:pen-bold" width="13"></iconify-icon>
                         Edit
@@ -22315,7 +22466,11 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 setTimerState('paused');
                 logAttendanceEvent('break_start');
 
-                // Auto-hold any active task FIRST before syncing break state
+                // Auto-hold any active task or pause active QC review FIRST before syncing break state
+                if (typeof qcTimerRunning !== 'undefined' && qcTimerRunning) {
+                    try { localStorage.setItem('worksync_qc_paused_by_break', String(qcActiveTaskId || '')); } catch (e) { }
+                    if (typeof pauseQcTimer === 'function') pauseQcTimer();
+                }
                 if (activeTaskId && !taskOnHold) {
                     try { localStorage.setItem('worksync_paused_by_break', String(activeTaskId)); } catch (e) { }
                     holdTask();
@@ -22381,6 +22536,17 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     floating.classList.add('hidden');
                 }
                 stopBreakTimer();
+
+                try {
+                    const qcPausedId = localStorage.getItem('worksync_qc_paused_by_break');
+                    if (qcPausedId) {
+                        localStorage.removeItem('worksync_qc_paused_by_break');
+                        const qcTask = tasks.find(t => t.id === qcPausedId);
+                        if (qcTask && typeof startQcTimer === 'function') {
+                            startQcTimer(qcTask);
+                        }
+                    }
+                } catch (e) { }
 
                 let pausedByBreakTaskId = null;
                 try {
@@ -22464,6 +22630,9 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     breakStartTime = null;
                 }
 
+                if (typeof stopQcTimer === 'function') {
+                    stopQcTimer(false);
+                }
                 if (typeof holdActiveTaskForCheckout === 'function' && typeof activeTaskId !== 'undefined' && activeTaskId && !taskOnHold) {
                     await withTimeout(holdActiveTaskForCheckout(endTime));
                 } else if (typeof holdTask === 'function' && typeof activeTaskId !== 'undefined' && activeTaskId && !taskOnHold) {
@@ -22698,6 +22867,9 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     logAttendanceEvent('check_out', totalDuration);
                     checkInTime = null;
                 }
+                if (typeof stopQcTimer === 'function') {
+                    stopQcTimer(false);
+                }
                 if (typeof holdActiveTaskForCheckout === 'function' && typeof activeTaskId !== 'undefined' && activeTaskId && !taskOnHold) {
                     try { await holdActiveTaskForCheckout(endTime); } catch (e) { }
                 } else if (typeof holdTask === 'function' && typeof activeTaskId !== 'undefined' && activeTaskId && !taskOnHold) {
@@ -22819,8 +22991,8 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
             let lastTaskEndTime = null;
 
             function checkIdleTaskNudge() {
-                // Must be checked in, not currently on break, and no task timer running
-                if (!isCheckedIn || !checkInTime || breakStartTime || activeTaskId) {
+                // Must be checked in, not currently on break, and no regular or QC task timer running
+                if (!isCheckedIn || !checkInTime || breakStartTime || activeTaskId || (typeof qcTimerRunning !== 'undefined' && qcTimerRunning) || (typeof qcStartTime !== 'undefined' && qcStartTime)) {
                     lastIdleTaskNudgeTime = 0;
                     return;
                 }
@@ -63919,7 +64091,7 @@ async function openNewGroupModal() {
             window.toggleDpUserDropdown = toggleDpUserDropdown; window.selectAllDpUsers = selectAllDpUsers; window.handleDpUserCheckChange = handleDpUserCheckChange; window.updateDpUserLabel = updateDpUserLabel;
             window.updateTaskStatus = updateTaskStatus; window.removeFromDailyPlan = removeFromDailyPlan; window.checkAndCreateThumbnailSubTask = checkAndCreateThumbnailSubTask; window.loadQcTaskDetails = loadQcTaskDetails; window.setQcRating = setQcRating;
             window.dismissToast = dismissToast; window.toast = toast;
-            window.fmAddSubFolder = fmAddSubFolder; window.fmCloseSubFolderModal = fmCloseSubFolderModal; window.fmSaveSubFolder = fmSaveSubFolder; window.fmDeleteSubFolder = fmDeleteSubFolder; window.openTaskResourcesDrawer = openTaskResourcesDrawer; window.closeTaskResourcesDrawer = closeTaskResourcesDrawer; window.openInFileManager = openInFileManager; window.copyTaskFolderPath = copyTaskFolderPath; window.openParentFolderInFm = openParentFolderInFm; window.changeTaskFolder = changeTaskFolder; window.openFolderBreadcrumb = openFolderBreadcrumb; window.isStrategyTask = isStrategyTask; window.renderTaskNameHtml = renderTaskNameHtml; window.linkFileManagerSourceForStrategy = linkFileManagerSourceForStrategy; window.updateStrategyFolderUI = updateStrategyFolderUI; window.openAddStrategyEventModal = openAddStrategyEventModal; window.openEditStrategyEventModal = openEditStrategyEventModal; window.closeStrategyEventModal = closeStrategyEventModal; window.saveStrategyEvent = saveStrategyEvent; window.handleOpenAlertTask = handleOpenAlertTask; window.openReworkQcModal = openReworkQcModal; window.dismissReworkQcModal = dismissReworkQcModal; window.checkReworkAndQcTaskPopups = checkReworkAndQcTaskPopups; window.isReworkStatus = isReworkStatus; window.isQcStatus = isQcStatus; window.isPendingQcTask = isPendingQcTask; window.renderQcTasks = renderQcTasks; window.selectQcTask = selectQcTask; window.submitQcReport = submitQcReport; window.loadQcReports = loadQcReports; window.openQcReportDetails = openQcReportDetails; window.copyDailyReport = copyDailyReport;
+            window.fmAddSubFolder = fmAddSubFolder; window.fmCloseSubFolderModal = fmCloseSubFolderModal; window.fmSaveSubFolder = fmSaveSubFolder; window.fmDeleteSubFolder = fmDeleteSubFolder; window.openTaskResourcesDrawer = openTaskResourcesDrawer; window.closeTaskResourcesDrawer = closeTaskResourcesDrawer; window.openInFileManager = openInFileManager; window.copyTaskFolderPath = copyTaskFolderPath; window.openParentFolderInFm = openParentFolderInFm; window.changeTaskFolder = changeTaskFolder; window.openFolderBreadcrumb = openFolderBreadcrumb; window.isStrategyTask = isStrategyTask; window.renderTaskNameHtml = renderTaskNameHtml; window.linkFileManagerSourceForStrategy = linkFileManagerSourceForStrategy; window.updateStrategyFolderUI = updateStrategyFolderUI; window.openAddStrategyEventModal = openAddStrategyEventModal; window.openEditStrategyEventModal = openEditStrategyEventModal; window.closeStrategyEventModal = closeStrategyEventModal; window.saveStrategyEvent = saveStrategyEvent; window.handleOpenAlertTask = handleOpenAlertTask; window.openReworkQcModal = openReworkQcModal; window.dismissReworkQcModal = dismissReworkQcModal; window.checkReworkAndQcTaskPopups = checkReworkAndQcTaskPopups; window.isReworkStatus = isReworkStatus; window.isQcStatus = isQcStatus; window.isPendingQcTask = isPendingQcTask; window.renderQcTasks = renderQcTasks; window.selectQcTask = selectQcTask; window.toggleQcTimer = toggleQcTimer; window.submitQcReport = submitQcReport; window.loadQcReports = loadQcReports; window.openQcReportDetails = openQcReportDetails; window.copyDailyReport = copyDailyReport;
             window.openDpEditModal = openDpEditModal; window.saveDpEdit = saveDpEdit;
             window.addTaskToApSelection = addTaskToApSelection; window.removeTaskFromApSelection = removeTaskFromApSelection; window.renderApSelectedTasks = renderApSelectedTasks; window.apSelectedTasks = apSelectedTasks;
             window.updateInternalTaskStatus = updateInternalTaskStatus;
