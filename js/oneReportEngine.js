@@ -464,39 +464,130 @@
     // Attendance, leave & capacity
     // ─────────────────────────────────────────────────────────────
 
-    function workingDaysBetween(fromTs, toTs, settings) {
+    function workingDaysBetween(fromTs, toTs, settings, holidayDates) {
         const days = [];
         if (!toTs || toTs < fromTs) return days;
         const d = new Date(fromTs);
         d.setHours(0, 0, 0, 0);
         while (d.getTime() <= toTs) {
-            if (settings.workWeek.includes(d.getDay())) days.push(localDateStr(d.getTime()));
+            const ds = localDateStr(d.getTime());
+            if (settings.workWeek.includes(d.getDay()) && !(holidayDates && holidayDates.has(ds))) {
+                days.push(ds);
+            }
             d.setDate(d.getDate() + 1);
         }
         return days;
     }
 
+    function sundaysBetween(fromTs, toTs) {
+        const sundays = [];
+        if (!toTs || toTs < fromTs) return sundays;
+        const d = new Date(fromTs);
+        d.setHours(0, 0, 0, 0);
+        while (d.getTime() <= toTs) {
+            if (d.getDay() === 0) sundays.push(localDateStr(d.getTime()));
+            d.setDate(d.getDate() + 1);
+        }
+        return sundays;
+    }
+
+    function officialHolidayIndex(officialLeaves, fromTs, toTs, settings) {
+        const dates = new Set();
+        const byDate = new Map();
+        const records = [];
+        const workWeek = (settings && settings.workWeek) || DEFAULT_SETTINGS.workWeek;
+        const fromStr = fromTs ? localDateStr(fromTs) : '';
+        const toStr = toTs ? localDateStr(toTs) : '';
+
+        (officialLeaves || []).forEach(h => {
+            if (!h) return;
+            const startStr = String(h.date || h.fromDate || '').slice(0, 10);
+            const endStr = String(h.endDate || h.toDate || startStr).slice(0, 10);
+            const start = parseDateStr(startStr);
+            const end = parseDateStr(endStr) || start;
+            if (!start) return;
+
+            let overlaps = false;
+            let workingDaysAffected = 0;
+            const d = new Date(start);
+            while (d <= end) {
+                const ds = localDateStr(d.getTime());
+                const inRange = (!fromStr || ds >= fromStr) && (!toStr || ds <= toStr);
+                if (inRange) {
+                    overlaps = true;
+                    dates.add(ds);
+                    if (workWeek.includes(d.getDay())) workingDaysAffected++;
+                    const list = byDate.get(ds) || [];
+                    list.push(h);
+                    byDate.set(ds, list);
+                }
+                d.setDate(d.getDate() + 1);
+            }
+            if (overlaps) {
+                records.push({
+                    key: h.key || h.id || `${startStr}_${String(h.title || '').slice(0, 16)}`,
+                    title: String(h.title || h.name || 'Official Leave').trim(),
+                    date: startStr,
+                    endDate: endStr,
+                    notes: String(h.notes || h.reason || '').trim(),
+                    workingDaysAffected
+                });
+            }
+        });
+        records.sort((a, b) => a.date.localeCompare(b.date));
+        return { dates, byDate, records };
+    }
+
     function leaveIndex(requests) {
-        // email → { leave: Map(date → fraction), saturdayOff: Set(date) }
+        // email → { leave: Map(date → fraction), saturdayOff: Set(date), entries: Array }
         const idx = {};
         (requests || []).forEach(r => {
-            if (!r || String(r.status || '').toLowerCase() !== 'approved') return;
+            if (!r) return;
+            const status = String(r.status || '').toLowerCase().trim();
+            if (status !== 'approved') return;
             const email = normEmail(r.userId || r.userEmail || r.email);
             if (!email) return;
-            const slot = idx[email] = idx[email] || { leave: new Map(), saturdayOff: new Set() };
+            const slot = idx[email] = idx[email] || { leave: new Map(), saturdayOff: new Set(), entries: [] };
             if (r.type === 'saturday' && r.date) {
-                slot.saturdayOff.add(String(r.date).slice(0, 10));
+                const ds = String(r.date).slice(0, 10);
+                slot.saturdayOff.add(ds);
+                slot.entries.push({
+                    key: r.key || r.id || '',
+                    email,
+                    type: 'saturday',
+                    leaveType: 'Saturday Off',
+                    fromDate: ds,
+                    toDate: ds,
+                    durationLabel: 'Weekoff',
+                    days: 1,
+                    status,
+                    reason: String(r.reason || 'Saturday Weekoff').trim()
+                });
             } else if (r.type === 'leave' && r.fromDate) {
                 const from = parseDateStr(r.fromDate);
                 const to = parseDateStr(r.toDate || r.fromDate) || from;
                 if (!from) return;
-                const half = r.leaveDays === 0.5 || /half/.test(String(r.leaveDuration || '').toLowerCase());
+                const half = Number(r.leaveDays) === 0.5 || /half/.test(String(r.leaveDuration || r.leaveDurationLabel || '').toLowerCase());
+                const fromStr = localDateStr(from.getTime());
+                const toStr = localDateStr(to.getTime());
                 const d = new Date(from);
                 while (d <= to) {
                     const ds = localDateStr(d.getTime());
                     slot.leave.set(ds, Math.max(slot.leave.get(ds) || 0, half ? 0.5 : 1));
                     d.setDate(d.getDate() + 1);
                 }
+                slot.entries.push({
+                    key: r.key || r.id || '',
+                    email,
+                    type: 'leave',
+                    leaveType: String(r.leaveType || 'Leave').trim(),
+                    fromDate: fromStr,
+                    toDate: toStr,
+                    durationLabel: String(r.leaveDurationLabel || (half ? 'Half Day' : 'Full Day')).trim(),
+                    days: half ? 0.5 : Math.max(1, Math.round((to.getTime() - from.getTime()) / DAY_MS) + 1),
+                    status,
+                    reason: String(r.reason || '').trim()
+                });
             }
         });
         return idx;
@@ -608,12 +699,33 @@
         return res;
     }
 
+    function extractQcMistakeList(rawMistakes) {
+        let items = [];
+        if (Array.isArray(rawMistakes)) {
+            items = rawMistakes;
+        } else if (rawMistakes && typeof rawMistakes === 'object') {
+            items = Object.values(rawMistakes);
+        } else if (typeof rawMistakes === 'string' && rawMistakes.trim()) {
+            items = rawMistakes.split(',');
+        }
+        return items
+            .map(v => String(v || '').trim())
+            .filter(Boolean)
+            .map(item => {
+                const pipeIdx = item.indexOf('|');
+                if (pipeIdx === -1) return item;
+                const cat = item.slice(0, pipeIdx).trim();
+                const label = item.slice(pipeIdx + 1).trim();
+                return cat && label ? `${cat}: ${label}` : (label || cat);
+            });
+    }
+
     function buildQc(ctx, scope, filters, period, taskMap, dir) {
         const all = (ctx.qcReports || []).filter(Boolean).map(r => ({ ...r, _ts: toTs(r.timestamp || r.date || r.createdAt) }));
         // Rework rounds are counted across all history, then reported for in-period reviews.
         const failsByTask = {};
         all.slice().sort((a, b) => a._ts - b._ts).forEach(r => {
-            const tid = r.taskId || r.id;
+            const tid = String(r.taskId || r.id || '').trim().toLowerCase();
             if (String(r.status || '').toLowerCase() === 'rework') failsByTask[tid] = (failsByTask[tid] || 0) + 1;
             r._roundsSoFar = failsByTask[tid] || 0;
         });
@@ -626,7 +738,8 @@
             const reviewer = normEmail(r.qcEmail);
             if (!inScope(scope, creator) && !inScope(scope, reviewer)) return;
             if (filters.employee !== 'all' && creator !== filters.employee && reviewer !== filters.employee) return;
-            const task = taskMap.get(r.taskId) || null;
+            const taskKey = String(r.taskId || '').trim().toLowerCase();
+            const task = taskKey ? (taskMap.get(taskKey) || null) : null;
             const client = cleanClient(r.client || (task && task.client));
             const source = isInternalTaskObj(task, r.taskId) ? 'Internal' : 'Jira';
             const category = deriveCategory(r.taskDesc || (task && task.desc), task);
@@ -635,8 +748,12 @@
             if (filters.category !== 'all' && category !== filters.category) return;
             const status = String(r.status || '').toLowerCase();
             const passed = status === 'approved' ? true : (status === 'rework' ? false : null);
-            const reasons = Array.isArray(r.mistakeItems) ? r.mistakeItems.filter(Boolean) : [];
+            const reasons = extractQcMistakeList(r.mistakeItems || r.issues);
+            const fallbackNote = [r.notes, r.reworkReason, r.reason, r.feedback, r.remarks, r.comment]
+                .map(v => String(v || '').trim())
+                .find(Boolean) || '';
             rows.push({
+                id: r.id || r.key || '',
                 creator: creator ? nameOf(creator) : (r.assignee || '—'),
                 reviewer: reviewer ? nameOf(reviewer) : (r.qcUser || '—'),
                 submissionId: r.taskId || r.id || '—',
@@ -646,7 +763,7 @@
                 date: localDateStr(r._ts),
                 reviewStatus: r.status || 'Reviewed',
                 result: passed === true ? 'Pass' : (passed === false ? 'Fail' : 'N/A'),
-                failureReason: passed === false ? (reasons.join('; ') || r.notes || 'Not recorded') : '',
+                failureReason: passed === false ? (reasons.join('; ') || fallbackNote || 'Not recorded') : '',
                 reworkRounds: r._roundsSoFar,
                 qcSeconds: Math.max(0, Math.floor(num(r.durationSeconds) || 0)),
                 score: num(r.qcScore)
@@ -805,17 +922,22 @@
 
         // ── Capacity & attendance
         const leaves = ctx.requests ? leaveIndex(ctx.requests) : null;
-        const capDays = workingDaysBetween(period.fromTs, period.capacityToTs, settings);
+        const officialCap = officialHolidayIndex(ctx.officialLeaves || [], period.fromTs, period.capacityToTs, settings);
+        const officialAll = officialHolidayIndex(ctx.officialLeaves || [], period.fromTs, period.toTs, settings);
+        const capDays = workingDaysBetween(period.fromTs, period.capacityToTs, settings, officialCap.dates);
+        const capOfficialHolidayDays = workingDaysBetween(period.fromTs, period.capacityToTs, settings).length - capDays.length;
+        const periodSundays = sundaysBetween(period.fromTs, period.toTs);
         const attendance = buildAttendance(ctx, new Set(reportEmails), period, settings, nowTs);
 
         const sumBy = (list, pred) => list.reduce((s, l) => s + (pred(l) ? l.seconds : 0), 0);
 
         const team = reportEmails.map(email => {
             const mine = entries.filter(l => l.email === email);
-            const lv = leaves ? (leaves[email] || { leave: new Map(), saturdayOff: new Set() }) : null;
+            const lv = leaves ? (leaves[email] || { leave: new Map(), saturdayOff: new Set(), entries: [] }) : null;
             const myDays = lv ? capDays.filter(d => !lv.saturdayOff.has(d)) : capDays;
             const workingDays = myDays.length;
-            // Leave only counts on the employee's own working days (never on an approved Saturday off).
+            const saturdayOffDays = lv ? capDays.filter(d => lv.saturdayOff.has(d)).length : 0;
+            // Leave only counts on the employee's own working days (never on Sundays, official holidays, or approved Saturday off).
             const leaveDays = lv ? myDays.reduce((s, d) => s + (lv.leave.get(d) || 0), 0) : null;
             const availableSec = Math.max(0, (workingDays - (leaveDays || 0)) * settings.hoursPerDay * HOUR);
             const loggedSec = sumBy(mine, () => true);
@@ -825,6 +947,8 @@
                 employee: nameOf(email),
                 role: (dir.get(email) && dir.get(email).role) || '',
                 workingDays,
+                officialLeaveDays: capOfficialHolidayDays,
+                saturdayOffDays,
                 leaveDays,
                 availableSec,
                 loggedSec,
@@ -928,11 +1052,81 @@
             reworkCount: qc.reviews ? qc.failed : null
         };
 
+        // ── Leave Summary (for One Report Leave Summary tab & export)
+        const periodLeaveEntries = [];
+        const periodEndStr = period.toStr;
+        const periodStartStr = period.fromStr;
+        (ctx.requests || []).forEach(r => {
+            if (!r || (r.type !== 'leave' && r.type !== 'saturday')) return;
+            const status = String(r.status || 'pending').toLowerCase().trim();
+            if (status === 'rejected') return;
+            const email = normEmail(r.userId || r.userEmail || r.email);
+            if (!email || !inScope(scope, email)) return;
+            if (f.employee !== 'all' && email !== f.employee) return;
+
+            const startStr = String(r.type === 'saturday' ? (r.date || '') : (r.fromDate || '')).slice(0, 10);
+            const endStr = String(r.type === 'saturday' ? (r.date || '') : (r.toDate || r.fromDate || '')).slice(0, 10);
+            if (!startStr || endStr < periodStartStr || startStr > periodEndStr) return;
+
+            const half = r.type === 'leave' && (Number(r.leaveDays) === 0.5 || /half/.test(String(r.leaveDuration || r.leaveDurationLabel || '').toLowerCase()));
+            let effectiveWorkingDays = 0;
+            const cur = parseDateStr(startStr < periodStartStr ? periodStartStr : startStr);
+            const endD = parseDateStr(endStr > periodEndStr ? periodEndStr : endStr) || cur;
+            const satSet = leaves && leaves[email] ? leaves[email].saturdayOff : null;
+            while (cur && endD && cur <= endD) {
+                const ds = localDateStr(cur.getTime());
+                if (r.type === 'saturday') {
+                    if (settings.workWeek.includes(cur.getDay()) && !officialAll.dates.has(ds)) effectiveWorkingDays += 1;
+                } else if (settings.workWeek.includes(cur.getDay()) && !officialAll.dates.has(ds) && !(satSet && satSet.has(ds))) {
+                    effectiveWorkingDays += half ? 0.5 : 1;
+                }
+                cur.setDate(cur.getDate() + 1);
+            }
+
+            periodLeaveEntries.push({
+                key: r.key || r.id || '',
+                email,
+                employee: nameOf(email),
+                type: r.type,
+                leaveType: r.type === 'saturday' ? 'Saturday Off' : String(r.leaveType || 'Leave'),
+                fromDate: startStr,
+                toDate: endStr,
+                durationLabel: r.type === 'saturday' ? 'Saturday Weekoff' : String(r.leaveDurationLabel || (half ? 'Half Day' : 'Full Day')),
+                days: effectiveWorkingDays,
+                status,
+                reason: String(r.reason || '').trim()
+            });
+        });
+        periodLeaveEntries.sort((a, b) => a.fromDate.localeCompare(b.fromDate) || a.employee.localeCompare(b.employee));
+
+        const leavesSummary = {
+            sundays: periodSundays,
+            officialLeaves: officialAll.records,
+            officialHolidayDates: [...officialAll.dates],
+            capOfficialHolidayDays,
+            entries: periodLeaveEntries,
+            perEmployee: team.map(r => {
+                const empEntries = periodLeaveEntries.filter(e => e.email === r.email && e.status === 'approved');
+                return {
+                    email: r.email,
+                    employee: r.employee,
+                    role: r.role,
+                    workingDays: r.workingDays,
+                    officialLeaveDays: r.officialLeaveDays,
+                    saturdayOffDays: r.saturdayOffDays,
+                    leaveDays: r.leaveDays,
+                    availableSec: r.availableSec,
+                    entries: empEntries
+                };
+            })
+        };
+
         const notes = [];
         if (norm.breaksExcluded) notes.push(`${norm.breaksExcluded} break entr${norm.breaksExcluded === 1 ? 'y' : 'ies'} excluded from work hours.`);
         if (norm.overlapSecondsRemoved) notes.push(`${round2(hours(norm.overlapSecondsRemoved))}h of overlapping sessions not double-counted.`);
         if (kpis.aggregateEntries) notes.push(`${kpis.aggregateEntries} historical monthly aggregate entr${kpis.aggregateEntries === 1 ? 'y is' : 'ies are'} included in hours but not counted as work sessions.`);
         if (!leaves) notes.push('Leave requests could not be loaded – leave days shown as N/A and capacity is not leave-adjusted.');
+        notes.push(`${periodSundays.length} Sunday${periodSundays.length === 1 ? '' : 's'} excluded (office complete leave).${capOfficialHolidayDays ? ` ${capOfficialHolidayDays} official holiday${capOfficialHolidayDays === 1 ? '' : 's'} excluded from working days.` : ''}`);
         if (period.inProgress) notes.push(`Period in progress – capacity counted up to ${period.capacityToStr}.`);
         if (norm.undated) notes.push(`${norm.undated} time entr${norm.undated === 1 ? 'y' : 'ies'} without any date were skipped.`);
         notes.push('Task category is derived from the task title.');
@@ -956,6 +1150,7 @@
             qc,
             shoots,
             attendance: { rows: attendanceRows, hasData: attendanceHasData },
+            leavesSummary,
             notes
         };
     }
@@ -970,6 +1165,6 @@
         INTERNAL_CLIENT,
         AGGREGATE_LABEL,
         DEFAULT_SETTINGS,
-        _internal: { normalizeLogs, mergedIntervalSeconds, workingDaysBetween, leaveIndex, isJiraKey }
+        _internal: { normalizeLogs, mergedIntervalSeconds, workingDaysBetween, sundaysBetween, officialHolidayIndex, leaveIndex, isJiraKey }
     };
 })(typeof window !== 'undefined' ? window : globalThis);

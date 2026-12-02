@@ -20,6 +20,7 @@
     const TABS = [
         ['overview', 'Overview & Charts'],
         ['team', 'Team Summary'],
+        ['leaves', 'Leave Summary'],
         ['clients', 'Client Summary'],
         ['matrix', 'Member x Client'],
         ['breakdown', 'Task Breakdown'],
@@ -37,6 +38,10 @@
         logLimit: 200,
         requests: null,
         requestsLoading: false,
+        requestsUnsub: null,
+        officialLeaves: null,
+        officialLeavesLoading: false,
+        officialLeavesUnsub: null,
         model: null,
         charts: {},
         rendered: false,
@@ -101,8 +106,8 @@
         return list;
     }
 
-    function ensureRequestsLoaded() {
-        if (state.requests) return Promise.resolve(state.requests);
+    function ensureRequestsLoaded(force = false) {
+        if (state.requests && !force) return Promise.resolve(state.requests);
         const rtdb = window.rtdb;
         if (!window.db || !rtdb) return Promise.resolve(null);
         state.requestsLoading = true;
@@ -116,32 +121,102 @@
                 }
             }, 4500);
 
-            const handleSnap = snap => {
-                if (settled) return;
-                settled = true;
-                clearTimeout(timer);
+            const applySnap = snap => {
                 const val = (snap && typeof snap.val === 'function' ? snap.val() : snap) || {};
-                state.requests = Object.values(val).filter(r => r && (r.type === 'leave' || r.type === 'saturday'));
+                state.requests = Object.entries(val)
+                    .map(([key, r]) => (r && typeof r === 'object' ? { key, ...r } : null))
+                    .filter(r => r && (r.type === 'leave' || r.type === 'saturday'));
                 state.requestsLoading = false;
-                resolve(state.requests);
+                if (!settled) {
+                    settled = true;
+                    clearTimeout(timer);
+                    resolve(state.requests);
+                } else {
+                    refresh();
+                }
             };
 
             const handleErr = err => {
-                if (settled) return;
-                settled = true;
-                clearTimeout(timer);
-                console.warn('[OneReport] Leave requests unavailable:', err && err.message);
-                state.requestsLoading = false;
-                resolve(null);
+                if (!settled) {
+                    settled = true;
+                    clearTimeout(timer);
+                    console.warn('[OneReport] Leave requests unavailable:', err && err.message);
+                    state.requestsLoading = false;
+                    resolve(null);
+                }
             };
 
             try {
-                if (typeof rtdb.get === 'function') {
+                if (typeof rtdb.onValue === 'function') {
+                    if (state.requestsUnsub) {
+                        try { state.requestsUnsub(); } catch (e) { }
+                        state.requestsUnsub = null;
+                    }
+                    state.requestsUnsub = rtdb.onValue(rtdb.ref(window.db, 'worksync/requests'), applySnap, handleErr);
+                } else if (typeof rtdb.get === 'function') {
                     rtdb.get(rtdb.ref(window.db, 'worksync/requests'))
-                        .then(handleSnap)
+                        .then(applySnap)
                         .catch(handleErr);
-                } else if (typeof rtdb.onValue === 'function') {
-                    rtdb.onValue(rtdb.ref(window.db, 'worksync/requests'), handleSnap, handleErr, { onlyOnce: true });
+                } else {
+                    handleErr(new Error('No RTDB reader'));
+                }
+            } catch (e) {
+                handleErr(e);
+            }
+        });
+    }
+
+    function ensureOfficialLeavesLoaded(force = false) {
+        if (state.officialLeaves && !force) return Promise.resolve(state.officialLeaves);
+        const rtdb = window.rtdb;
+        if (!window.db || !rtdb) return Promise.resolve(null);
+        state.officialLeavesLoading = true;
+        return new Promise(resolve => {
+            let settled = false;
+            const timer = setTimeout(() => {
+                if (!settled) {
+                    settled = true;
+                    state.officialLeavesLoading = false;
+                    resolve(state.officialLeaves || []);
+                }
+            }, 4500);
+
+            const applySnap = snap => {
+                const val = (snap && typeof snap.val === 'function' ? snap.val() : snap) || {};
+                state.officialLeaves = Object.entries(val)
+                    .map(([key, h]) => (h && typeof h === 'object' ? { key, ...h } : null))
+                    .filter(Boolean);
+                state.officialLeavesLoading = false;
+                if (!settled) {
+                    settled = true;
+                    clearTimeout(timer);
+                    resolve(state.officialLeaves);
+                } else {
+                    refresh();
+                }
+            };
+
+            const handleErr = err => {
+                if (!settled) {
+                    settled = true;
+                    clearTimeout(timer);
+                    console.warn('[OneReport] Official leaves unavailable:', err && err.message);
+                    state.officialLeavesLoading = false;
+                    resolve([]);
+                }
+            };
+
+            try {
+                if (typeof rtdb.onValue === 'function') {
+                    if (state.officialLeavesUnsub) {
+                        try { state.officialLeavesUnsub(); } catch (e) { }
+                        state.officialLeavesUnsub = null;
+                    }
+                    state.officialLeavesUnsub = rtdb.onValue(rtdb.ref(window.db, 'worksync/official_leaves'), applySnap, handleErr);
+                } else if (typeof rtdb.get === 'function') {
+                    rtdb.get(rtdb.ref(window.db, 'worksync/official_leaves'))
+                        .then(applySnap)
+                        .catch(handleErr);
                 } else {
                     handleErr(new Error('No RTDB reader'));
                 }
@@ -152,10 +227,12 @@
     }
 
     function loadRequests() {
-        if (state.requests || state.requestsLoading) return;
-        ensureRequestsLoaded().then(() => {
-            refresh();
-        });
+        if (!state.requests && !state.requestsLoading) {
+            ensureRequestsLoaded().then(() => { refresh(); });
+        }
+        if (!state.officialLeaves && !state.officialLeavesLoading) {
+            ensureOfficialLeavesLoaded().then(() => { refresh(); });
+        }
     }
 
     function buildModel() {
@@ -171,7 +248,8 @@
             timeLogs: Array.isArray(window.allTimeLogs) ? window.allTimeLogs : [],
             attendanceEvents: Array.isArray(window.attendanceEvents) ? window.attendanceEvents : [],
             qcReports: Array.isArray(window.allQcReports) ? window.allQcReports : [],
-            requests: state.requests
+            requests: state.requests,
+            officialLeaves: state.officialLeaves || []
         };
         return E.build(ctx, {
             viewer: { email: window.currentUser.email, role: window.currentUser.role },
@@ -410,6 +488,7 @@
         const r = {
             overview: renderOverview,
             team: renderTeam,
+            leaves: renderLeaveSummary,
             clients: renderClients,
             matrix: renderMatrix,
             breakdown: renderBreakdown,
@@ -421,6 +500,134 @@
         }[state.tab] || renderOverview;
         body.innerHTML = r(m);
         if (state.tab === 'overview') drawCharts(m);
+    }
+
+    function canManageOneReportLeaves() {
+        return (typeof window.isAdmin === 'function' && window.isAdmin()) ||
+            (typeof window.isManager === 'function' && window.isManager()) ||
+            (typeof window.isLeaveOrganiser === 'function' && window.isLeaveOrganiser());
+    }
+
+    function renderLeaveSummary(m) {
+        const ls = m.leavesSummary || { sundays: [], officialLeaves: [], entries: [], perEmployee: [] };
+        const canManage = canManageOneReportLeaves();
+        const totalLeaveDays = ls.perEmployee.reduce((s, r) => s + (r.leaveDays || 0), 0);
+        const totalSatOff = ls.perEmployee.reduce((s, r) => s + (r.saturdayOffDays || 0), 0);
+        const periodFrom = esc(m.period.fromStr || '');
+        const periodTo = esc(m.period.toStr || '');
+
+        const actionBar = canManage ? `
+            <div class="flex flex-wrap items-center gap-2">
+                <button type="button" onclick="window.openTeamLeaveModal && window.openTeamLeaveModal({ defaultDate: '${periodFrom}', periodStart: '${periodFrom}', periodEnd: '${periodTo}' })"
+                    class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm cursor-pointer">
+                    <iconify-icon icon="solar:user-plus-bold" width="15"></iconify-icon> Add Team Leave
+                </button>
+                <button type="button" onclick="window.openOfficialLeaveModal && window.openOfficialLeaveModal({ defaultDate: '${periodFrom}' })"
+                    class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-violet-600 text-white hover:bg-violet-700 shadow-sm cursor-pointer">
+                    <iconify-icon icon="solar:calendar-add-bold" width="15"></iconify-icon> Add Official Leave
+                </button>
+            </div>` : '';
+
+        const headerBanner = `
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-5 p-4 rounded-2xl bg-slate-50 border border-slate-200/70">
+                <div class="flex flex-wrap items-center gap-3">
+                    <div class="px-3 py-2 rounded-xl bg-white border border-rose-200/80">
+                        <div class="text-[10px] font-bold uppercase tracking-wider text-rose-500">Sundays (Office Complete Leave)</div>
+                        <div class="text-sm font-black text-slate-900">${ls.sundays.length} Sunday${ls.sundays.length === 1 ? '' : 's'} · Always Off</div>
+                    </div>
+                    <div class="px-3 py-2 rounded-xl bg-white border border-violet-200/80">
+                        <div class="text-[10px] font-bold uppercase tracking-wider text-violet-600">Official Leaves</div>
+                        <div class="text-sm font-black text-slate-900">${ls.officialLeaves.length} holiday${ls.officialLeaves.length === 1 ? '' : 's'} (${ls.capOfficialHolidayDays || 0} working day${(ls.capOfficialHolidayDays || 0) === 1 ? '' : 's'})</div>
+                    </div>
+                    <div class="px-3 py-2 rounded-xl bg-white border border-amber-200/80">
+                        <div class="text-[10px] font-bold uppercase tracking-wider text-amber-600">Team Leave Days</div>
+                        <div class="text-sm font-black text-slate-900">${totalLeaveDays} day${totalLeaveDays === 1 ? '' : 's'}${totalSatOff ? ` · ${totalSatOff} Sat Off` : ''}</div>
+                    </div>
+                </div>
+                ${actionBar}
+            </div>`;
+
+        const officialListHtml = ls.officialLeaves.length
+            ? `<div class="mb-5 rounded-2xl border border-violet-100 bg-violet-50/40 p-4">
+                <div class="flex items-center justify-between mb-2">
+                    <h4 class="text-xs font-black uppercase tracking-wider text-violet-700">Official Leaves in ${esc(m.period.label)}</h4>
+                    <span class="text-[11px] text-violet-600">Excluded from team working days &amp; available hours</span>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    ${ls.officialLeaves.map(h => {
+                        const dateLabel = h.endDate && h.endDate !== h.date ? `${fmtDate(h.date)} – ${fmtDate(h.endDate)}` : fmtDate(h.date);
+                        const editBtn = canManage && h.key
+                            ? `<button type="button" onclick="window.openOfficialLeaveModal && window.openOfficialLeaveModal({ key: '${esc(h.key)}' })" class="ml-1 text-violet-600 hover:text-violet-900 cursor-pointer" title="Edit Official Leave">✏️</button>`
+                            : '';
+                        return `<span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-violet-200 text-xs font-semibold text-violet-900 shadow-2xs">
+                            <span class="w-2 h-2 rounded-full bg-violet-500"></span>
+                            <span>${esc(h.title)}</span>
+                            <span class="text-violet-500 font-normal">(${esc(dateLabel)})</span>
+                            ${editBtn}
+                        </span>`;
+                    }).join('')}
+                </div>
+            </div>`
+            : `<div class="mb-5 rounded-2xl border border-slate-100 bg-slate-50/50 px-4 py-3 text-xs text-slate-500 flex items-center justify-between">
+                <span>No official leaves added for ${esc(m.period.label)}. Every Sunday (${ls.sundays.map(s => fmtDate(s)).join(', ') || 'none'}) is automatically marked as office complete leave.</span>
+            </div>`;
+
+        const empRows = ls.perEmployee.map(r => {
+            const details = r.entries.length
+                ? r.entries.map(e => {
+                    const dr = e.toDate && e.toDate !== e.fromDate ? `${fmtDate(e.fromDate)}–${fmtDate(e.toDate)}` : fmtDate(e.fromDate);
+                    return `<span class="inline-block mr-1.5 mb-1 px-2 py-0.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200/70 text-[11px]">${esc(dr)} · ${esc(e.leaveType)} (${e.days}d)</span>`;
+                }).join('')
+                : '<span class="text-slate-300">–</span>';
+            return [
+                `<div class="font-semibold text-slate-900">${esc(r.employee)}</div><div class="text-[11px] text-slate-400">${esc(r.role)}</div>`,
+                r.workingDays,
+                r.officialLeaveDays || 0,
+                r.saturdayOffDays || 0,
+                fmtNum(r.leaveDays),
+                fmtH(r.availableSec),
+                details
+            ];
+        });
+        const totalAvail = ls.perEmployee.reduce((s, r) => s + r.availableSec, 0);
+        const empSummaryTable = table(
+            ['Employee', 'Working days', 'Official leaves', 'Saturday off', 'Leave days', 'Available hours', 'Approved leave breakdown'],
+            empRows,
+            {
+                right: [1, 2, 3, 4, 5],
+                foot: ['Total', '', '', '', totalLeaveDays, fmtH(totalAvail), '']
+            }
+        );
+
+        const entriesRows = ls.entries.map(e => {
+            const dr = e.toDate && e.toDate !== e.fromDate ? `${fmtDate(e.fromDate)} – ${fmtDate(e.toDate)}` : fmtDate(e.fromDate);
+            const statusCls = e.status === 'approved' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700';
+            const editCell = canManage && e.key
+                ? `<button type="button" onclick="window.openEditLeaveOrgModal && window.openEditLeaveOrgModal('${esc(e.key)}')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-[11px] font-bold cursor-pointer">Edit</button>`
+                : '–';
+            return [
+                esc(dr),
+                esc(e.employee),
+                esc(e.leaveType),
+                esc(e.durationLabel),
+                e.days,
+                `<span class="px-2 py-0.5 rounded-full text-[11px] font-bold capitalize ${statusCls}">${esc(e.status)}</span>`,
+                `<div class="max-w-[260px] text-[12px] text-slate-600">${esc(e.reason || '–')}</div>`,
+                editCell
+            ];
+        });
+
+        const entriesBlock = `
+            <div class="mt-6">
+                <h4 class="text-xs font-black uppercase tracking-wider text-slate-500 mb-3">Team Leave Entries (${ls.entries.length})</h4>
+                ${table(
+                    ['Date(s)', 'Employee', 'Type', 'Duration', 'Working days', 'Status', 'Reason', 'Action'],
+                    entriesRows,
+                    { right: [4], empty: 'No team leaves recorded for this period. Click "Add Team Leave" above to add leaves for last month or any date.' }
+                )}
+            </div>`;
+
+        return headerBanner + officialListHtml + empSummaryTable + entriesBlock;
     }
 
     function renderTeam(m) {
@@ -486,13 +693,28 @@
 
     function renderQc(m) {
         const q = m.qc;
+        const canEditQc = canManageOneReportLeaves() || (typeof window.hasUserFeatureAccess === 'function' && window.currentUser?.email && window.hasUserFeatureAccess(window.currentUser.email, 'qc'));
         const head = `<div class="grid grid-cols-2 md:grid-cols-5 gap-3 mb-4">
             ${[['Reviews', q.reviews], ['Passed', q.passed], ['Failed', q.failed], ['Pass rate', fmtPct(q.passRate)], ['QC time', fmtH(q.qcSeconds)]]
                 .map(([l, v]) => `<div class="rounded-2xl bg-slate-50 p-3"><div class="text-[10px] font-bold uppercase text-slate-400">${l}</div><div class="text-lg font-black text-slate-900">${esc(v)}</div></div>`).join('')}</div>`;
-        return head + table(['Content writer / creator', 'QC reviewer', 'Submission ID', 'Client', 'Date', 'Review status', 'Pass/fail', 'Failure reason', 'Rework rounds', 'QC time'],
-            q.rows.map(r => [esc(r.creator), esc(r.reviewer), `<span class="font-mono text-xs">${esc(r.submissionId)}</span>`, esc(r.client), fmtDate(r.date), esc(r.reviewStatus),
-                r.result === 'Pass' ? '<span class="text-emerald-600 font-bold">Pass</span>' : r.result === 'Fail' ? '<span class="text-rose-600 font-bold">Fail</span>' : 'N/A',
-                `<div class="max-w-[260px] text-[12px]">${esc(r.failureReason)}</div>`, r.reworkRounds, fmtH(r.qcSeconds)]),
+        const cols = ['Content writer / creator', 'QC reviewer', 'Submission ID', 'Client', 'Date', 'Review status', 'Pass/fail', 'Failure reason', 'Rework rounds', 'QC time'];
+        if (canEditQc) cols.push('Action');
+        return head + table(cols,
+            q.rows.map(r => {
+                const isMissingReason = r.result === 'Fail' && r.failureReason === 'Not recorded';
+                const reasonHtml = isMissingReason
+                    ? `<div class="max-w-[260px] text-[12px] text-amber-700 font-semibold">${esc(r.failureReason)}</div>`
+                    : `<div class="max-w-[260px] text-[12px]">${esc(r.failureReason)}</div>`;
+                const row = [esc(r.creator), esc(r.reviewer), `<span class="font-mono text-xs">${esc(r.submissionId)}</span>`, esc(r.client), fmtDate(r.date), esc(r.reviewStatus),
+                    r.result === 'Pass' ? '<span class="text-emerald-600 font-bold">Pass</span>' : r.result === 'Fail' ? '<span class="text-rose-600 font-bold">Fail</span>' : 'N/A',
+                    reasonHtml, r.reworkRounds, fmtH(r.qcSeconds)];
+                if (canEditQc) {
+                    row.push(r.id
+                        ? `<button type="button" onclick="window.openEditQcReportModal && window.openEditQcReportModal('${esc(r.id)}')" class="px-2.5 py-1 rounded-lg ${isMissingReason ? 'bg-amber-50 text-amber-700 hover:bg-amber-100' : 'bg-slate-100 text-slate-600 hover:bg-indigo-50 hover:text-indigo-700'} text-[11px] font-bold cursor-pointer">${isMissingReason ? 'Add Reason' : 'Edit'}</button>`
+                        : '–');
+                }
+                return row;
+            }),
             { right: [8, 9], empty: 'No QC reviews recorded in this period.' });
     }
 
@@ -833,6 +1055,7 @@
         const wsMatrix = wb.addWorksheet('Member x Client');
         const wsBreak = wb.addWorksheet('Task Breakdown');
         const wsAtt = wb.addWorksheet('Attendance');
+        const wsLeaves = wb.addWorksheet('Leave Summary');
         const wsPerf = wb.addWorksheet('Task Performance');
         const wsQc = wb.addWorksheet('QC Report');
         const wsShoot = wb.addWorksheet('Shoot Report');
@@ -1051,6 +1274,34 @@
         }
         wsAtt.getCell(`A${7 + m.attendance.rows.length}`).value = 'Late = first check-in after 9:45 AM. Working hours exclude breaks; days with a missing check-out are not counted.';
         wsAtt.getCell(`A${7 + m.attendance.rows.length}`).font = { italic: true, size: 9, color: { argb: 'FF64748B' } };
+
+        // ── Leave Summary
+        const ls = m.leavesSummary || { sundays: [], officialLeaves: [], entries: [], perEmployee: [] };
+        title(wsLeaves, 'Leave Summary', subtitle, 7);
+        header(wsLeaves, 4, ['Employee', 'Working Days', 'Official Leaves', 'Saturday Off', 'Leave Days', 'Available Hours', 'Approved Leave Breakdown'], [24, 14, 15, 13, 12, 16, 46]);
+        ls.perEmployee.forEach((r, i) => {
+            const row = wsLeaves.getRow(5 + i);
+            const breakdown = r.entries.map(e => `${e.fromDate}${e.toDate && e.toDate !== e.fromDate ? ' to ' + e.toDate : ''} (${e.leaveType}, ${e.days}d)`).join('; ');
+            row.values = [r.employee, r.workingDays, r.officialLeaveDays || 0, r.saturdayOffDays || 0, r.leaveDays === null ? 'N/A' : r.leaveDays, hrs(r.availableSec), breakdown || '—'];
+            row.getCell(6).numFmt = FMT_H;
+            row.getCell(7).alignment = { wrapText: true, vertical: 'top' };
+        });
+        const lLast = 4 + Math.max(1, ls.perEmployee.length);
+        styleBody(wsLeaves, 5, lLast, 7);
+        wsLeaves.getCell(lLast + 1, 1).value = 'TOTAL';
+        wsLeaves.getCell(lLast + 1, 5).value = f(`SUM(E5:E${lLast})`, ls.perEmployee.reduce((s, r) => s + (r.leaveDays || 0), 0));
+        wsLeaves.getCell(lLast + 1, 6).value = f(`SUM(F5:F${lLast})`, hrs(ls.perEmployee.reduce((s, r) => s + r.availableSec, 0)));
+        wsLeaves.getCell(lLast + 1, 6).numFmt = FMT_H;
+        totalRow(wsLeaves, lLast + 1, 7);
+        const lMetaRow = lLast + 3;
+        wsLeaves.getCell(lMetaRow, 1).value = 'Sundays (Office Complete Leave)';
+        wsLeaves.getCell(lMetaRow, 1).font = { bold: true };
+        wsLeaves.getCell(lMetaRow, 2).value = `${ls.sundays.length} (${ls.sundays.join(', ') || 'None'})`;
+        wsLeaves.getCell(lMetaRow + 1, 1).value = 'Official Leaves in Period';
+        wsLeaves.getCell(lMetaRow + 1, 1).font = { bold: true };
+        wsLeaves.getCell(lMetaRow + 1, 2).value = ls.officialLeaves.length
+            ? ls.officialLeaves.map(h => `${h.date}${h.endDate && h.endDate !== h.date ? '–' + h.endDate : ''}: ${h.title}`).join('; ')
+            : 'None';
 
         // ── Task Performance
         title(wsPerf, 'Task Performance', subtitle, 7);
@@ -1551,6 +1802,17 @@
                 empty: 'No attendance check-ins recorded for this period.'
             });
 
+            const lsPdf = m.leavesSummary || { sundays: [], officialLeaves: [], perEmployee: [] };
+            const officialTxt = lsPdf.officialLeaves.length
+                ? ` · Official leaves: ${lsPdf.officialLeaves.map(h => `${h.title} (${fmtDate(h.date)})`).join(', ')}`
+                : '';
+            section('Leave summary', `${lsPdf.sundays.length} Sundays (office complete leave)${officialTxt}`);
+            table({
+                head: ['Employee', 'Working days', 'Official leaves', 'Sat. off', 'Leave days', 'Available'],
+                body: lsPdf.perEmployee.map(r => [r.employee, r.workingDays, r.officialLeaveDays || 0, r.saturdayOffDays || 0, fmtNum(r.leaveDays), fmtH(r.availableSec)]),
+                numeric: [1, 2, 3, 4, 5], widths: { 0: 140 }
+            });
+
             // ════════════════ Running header & footer ════════════════
             const pages = doc.internal.getNumberOfPages();
             for (let p = 1; p <= pages; p++) {
@@ -1587,6 +1849,11 @@
             render();
         },
         refresh() { if ($(PANEL_ID) && !$(PANEL_ID).classList.contains('hidden')) refresh(); },
+        reloadLeaves() {
+            return Promise.all([ensureRequestsLoaded(true), ensureOfficialLeavesLoaded(true)]).then(() => {
+                refresh();
+            });
+        },
         setPeriodMode(mode) {
             state.period.mode = mode;
             if (mode === 'custom' && (!state.period.from || !state.period.to)) {
