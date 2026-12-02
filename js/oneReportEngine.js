@@ -674,16 +674,102 @@
         return true;
     }
 
-    function auditTasks(ctx, email, period, filters, nowTs, qcFailsByTask) {
+    function buildSpaceKeyMonthMap(ctx) {
+        const list = (Array.isArray(ctx.jiraProjectMappings) && ctx.jiraProjectMappings.length)
+            ? ctx.jiraProjectMappings
+            : ((typeof window !== 'undefined' && Array.isArray(window.jiraProjectMappings)) ? window.jiraProjectMappings : []);
+        const map = new Map();
+        list.forEach(m => {
+            if (!m || !m.projectKey) return;
+            const k = String(m.projectKey).toUpperCase().trim();
+            map.set(k, {
+                month: Number(m.month),
+                year: (m.year && m.year !== 'all') ? Number(m.year) : null
+            });
+        });
+        if (!map.has('OCT')) map.set('OCT', { month: 10, year: 2026 });
+        if (!map.has('NOV')) map.set('NOV', { month: 11, year: 2026 });
+        if (!map.has('DEC')) map.set('DEC', { month: 12, year: 2026 });
+        return map;
+    }
+
+    function deriveTaskCreatedTs(t) {
+        let cTs = toTs(t.createdAt || t.created);
+        if (!cTs && typeof t.id === 'string' && /^M-\d{12,14}$/i.test(t.id.trim())) {
+            const rawMs = parseInt(t.id.trim().slice(2), 10);
+            if (!isNaN(rawMs) && rawMs > 1600000000000 && rawMs < 2500000000000) cTs = rawMs;
+        }
+        return cTs;
+    }
+
+    function auditTasks(ctx, email, period, filters, nowTs, qcMeta, empLogs, taskMap) {
         const E = engine();
-        const all = (ctx.tasks || []).filter(t => t && !t.parentId);
-        const mine = all.filter(t => taskMatchesEmail(t, email) && taskPasses(t, filters));
-        // Pipeline statuses such as "Shoot Completed" / "Post Completed" are not in the shared taxonomy.
-        const DONE_RE = /\b(completed?|done|posted|client approved|client sent)\b/i;
+        // Pipeline statuses such as "Shoot Completed" / "Post Completed" / "Approved" / "Analytics".
+        const DONE_RE = /\b(completed?|done|posted|published|analytics|resolved|closed|approved|client approved|client sent|post done)\b/i;
         const isDone = s => (E && E.isCompletedStatus(s)) || DONE_RE.test(String(s || ''));
         const isProg = s => E ? E.isInProgressStatus(s) : /progress|working/i.test(String(s || ''));
         const isRework = s => E ? E.isReworkStatus(s) : /rework|revision|correction/i.test(String(s || ''));
         const isCancelled = s => /cancel/i.test(String(s || ''));
+
+        const qcFailsByTask = (qcMeta && qcMeta.failsByTask) || {};
+        const qcPeriodFailsByTask = (qcMeta && qcMeta.periodFailsByTask) || {};
+        const spaceKeyMap = buildSpaceKeyMonthMap(ctx);
+
+        let repMonth = 0, repYear = 0;
+        if (period.isFullMonth && period.fromStr) {
+            const pStart = parseDateStr(period.fromStr);
+            if (pStart) {
+                repMonth = pStart.getMonth() + 1;
+                repYear = pStart.getFullYear();
+            }
+        }
+
+        // Index tasks worked on by this employee during the period (excluding aggregate rows).
+        const loggedTaskIds = new Set();
+        const logsByTaskId = new Map();
+        (empLogs || []).forEach(l => {
+            if (!l || l.entryType !== 'Session') return;
+            const rawId = String(l.taskId || '').trim();
+            if (!rawId || rawId === '—' || /^(general|undefined|null|break)$/i.test(rawId)) return;
+            const key = rawId.toLowerCase();
+            loggedTaskIds.add(key);
+            if (!logsByTaskId.has(key)) logsByTaskId.set(key, l);
+        });
+
+        // Candidate task pool:
+        // 1. All tasks (including sub-tasks with parentId!) assigned to or matching `email`.
+        // 2. Tasks from `empLogs` not already in pool (either unassigned/missing from ctx.tasks).
+        const byId = new Map();
+        (ctx.tasks || []).forEach(t => {
+            if (!t || isCancelled(t.status)) return;
+            if (!taskMatchesEmail(t, email) || !taskPasses(t, filters)) return;
+            const tidKey = String(t.id || t.taskId || '').trim().toLowerCase();
+            if (tidKey && !byId.has(tidKey)) byId.set(tidKey, t);
+        });
+
+        logsByTaskId.forEach((l, tidKey) => {
+            if (byId.has(tidKey)) return;
+            const existing = taskMap ? taskMap.get(tidKey) : null;
+            if (existing) {
+                const hasAssignee = !!(existing.assigneeEmail || existing.userId || existing.email || existing.assignee);
+                if (!hasAssignee && !isCancelled(existing.status) && taskPasses(existing, filters)) {
+                    byId.set(tidKey, existing);
+                }
+                return;
+            }
+            const syn = {
+                id: l.taskId,
+                desc: l.description || l.taskId,
+                client: l.client,
+                status: 'Done',
+                assigneeEmail: email,
+                manual: l.source === 'Internal',
+                taskType: l.source === 'Internal' ? 'internal' : 'jira',
+                createdAt: l.dateTs,
+                completedAt: l.dateTs
+            };
+            if (taskPasses(syn, filters)) byId.set(tidKey, syn);
+        });
 
         const res = {
             assigned: 0,
@@ -698,21 +784,48 @@
             reworkLoops: 0,
             deliveryScore: null
         };
-        mine.forEach(t => {
-            if (isCancelled(t.status)) return;
-            const created = toTs(t.createdAt || t.created);
+
+        const inRange = v => v >= period.fromTs && v <= period.toTs;
+        const asOfStr = period.toTs < nowTs ? localDateStr(period.toTs) : localDateStr(nowTs);
+
+        byId.forEach((t, tidKey) => {
+            const created = deriveTaskCreatedTs(t);
             const updated = toTs(t.updatedAt || t.updated);
-            const completed = toTs(t.completedAt || t.lastCompletedDate);
+            const completed = toTs(t.resolutiondate || t.completedAt || t.lastCompletedDate);
             const dueStr = String(t.duedate || t.dueDate || '').slice(0, 10);
             const due = toTs(dueStr);
-            const inRange = v => v >= period.fromTs && v <= period.toTs;
-            const touches = inRange(created) || inRange(updated) || inRange(completed) || inRange(due);
+            const post = toTs(t.postDate);
+            const touches = inRange(created) || inRange(updated) || inRange(completed) || inRange(due) || inRange(post);
+            const hasLogs = loggedTaskIds.has(tidKey);
             const done = isDone(t.status);
             const internal = isInternalTaskObj(t, t.id || t.taskId);
 
+            // Space-key check for Jira tasks in full-month reports (prevents NOV/OCT/DEC cross-month leakage).
+            const tIdUpper = String(t.id || t.taskId || '').toUpperCase().trim();
+            const dashIdx = tIdUpper.indexOf('-');
+            const pKey = t.project ? String(t.project).toUpperCase().trim() : (dashIdx > 0 ? tIdUpper.slice(0, dashIdx) : '');
+            const spaceEntry = (!internal && pKey) ? spaceKeyMap.get(pKey) : null;
+            const isMappedOtherMonth = !!(period.isFullMonth && spaceEntry && (
+                spaceEntry.month !== repMonth || (spaceEntry.year !== null && spaceEntry.year !== repYear)
+            ));
+            const isMappedThisMonth = !!(period.isFullMonth && spaceEntry && !isMappedOtherMonth);
+
+            if (!hasLogs && isMappedOtherMonth) return;
+
             if (done) {
-                const when = completed || updated || due;
-                if (!(when ? inRange(when) : touches)) return;
+                if (!period.isFullMonth) {
+                    const when = completed || updated || due || post;
+                    if (!hasLogs && !(when ? inRange(when) : touches)) return;
+                } else if (isMappedThisMonth) {
+                    if (created && created > period.toTs && !hasLogs) return;
+                    if (completed && completed < period.fromTs && !hasLogs) return;
+                } else if (internal) {
+                    const when = completed || updated || due;
+                    if (!hasLogs && !(when ? inRange(when) : touches)) return;
+                } else {
+                    const when = completed || updated || due || post;
+                    if (!hasLogs && !(when ? inRange(when) : touches)) return;
+                }
                 res.completed++;
                 res.assigned++;
                 if (internal) res.internalAssigned++; else res.jiraAssigned++;
@@ -723,21 +836,24 @@
                     res.onTimeCompleted++;
                 }
             } else {
-                // Open tasks are "assigned" if they existed by the end of the period.
                 if (created && created > period.toTs) return;
+                if (!period.isFullMonth && !hasLogs && !touches) return;
+                if (period.isFullMonth && internal && !hasLogs && !touches && due && due > period.toTs) return;
                 res.assigned++;
                 if (internal) res.internalAssigned++; else res.jiraAssigned++;
                 res.pending++;
                 if (isProg(t.status)) res.inProgress++;
-                if (due && dueStr < (period.toTs < nowTs ? localDateStr(period.toTs) : localDateStr(nowTs))) res.overdue++;
+                if (due && dueStr < asOfStr) res.overdue++;
             }
-            if (isRework(t.status) || (Number(t.reworkCount) > 0 && touches)) {
+
+            const qcPeriodRounds = qcPeriodFailsByTask[tidKey] || 0;
+            const qcTotalRounds = qcFailsByTask[tidKey] || 0;
+            if (isRework(t.status) || (Number(t.reworkCount) > 0 && touches) || qcPeriodRounds > 0) {
                 res.rework++;
-                const tidKey = String(t.id || t.taskId || '').trim().toLowerCase();
-                const qcRounds = (qcFailsByTask && qcFailsByTask[tidKey]) || 0;
-                res.reworkLoops += Math.max(1, Number(t.reworkCount) || qcRounds || 1);
+                res.reworkLoops += Math.max(1, Number(t.reworkCount) || qcTotalRounds || 1);
             }
         });
+
         res.deliveryScore = res.completed > 0 ? Math.round((res.onTimeCompleted / res.completed) * 100) : null;
         return res;
     }
@@ -818,6 +934,13 @@
         rows.sort((a, b) => a.dateTs - b.dateTs);
         const passed = rows.filter(r => r.result === 'Pass').length;
         const failed = rows.filter(r => r.result === 'Fail').length;
+        const periodFailsByTask = {};
+        rows.forEach(r => {
+            if (r.result === 'Fail') {
+                const tk = String(r.submissionId || '').trim().toLowerCase();
+                if (tk && tk !== '—') periodFailsByTask[tk] = (periodFailsByTask[tk] || 0) + 1;
+            }
+        });
         return {
             rows,
             reviews: rows.length,
@@ -825,7 +948,8 @@
             failed,
             passRate: (passed + failed) > 0 ? passed / (passed + failed) : null,
             qcSeconds: rows.reduce((s, r) => s + r.qcSeconds, 0),
-            failsByTask
+            failsByTask,
+            periodFailsByTask
         };
     }
 
@@ -834,14 +958,28 @@
             const pStart = parseDateStr(period.fromStr);
             const prevFrom = new Date(pStart.getFullYear(), pStart.getMonth() - 1, 1);
             const prevTo = new Date(pStart.getFullYear(), pStart.getMonth(), 0);
+            const prevFromTs = new Date(prevFrom.getFullYear(), prevFrom.getMonth(), prevFrom.getDate()).getTime();
+            const prevToTs = new Date(prevTo.getFullYear(), prevTo.getMonth(), prevTo.getDate(), 23, 59, 59, 999).getTime();
             return {
-                fromTs: new Date(prevFrom.getFullYear(), prevFrom.getMonth(), prevFrom.getDate()).getTime(),
-                toTs: new Date(prevTo.getFullYear(), prevTo.getMonth(), prevTo.getDate(), 23, 59, 59, 999).getTime()
+                mode: period.mode,
+                isFullMonth: true,
+                fromTs: prevFromTs,
+                toTs: prevToTs,
+                fromStr: localDateStr(prevFromTs),
+                toStr: localDateStr(prevToTs)
             };
         }
         const spanMs = Math.max(DAY_MS, period.toTs - period.fromTs + 1);
         const prevToTs = period.fromTs - 1;
-        return { fromTs: prevToTs - spanMs + 1, toTs: prevToTs };
+        const prevFromTs = prevToTs - spanMs + 1;
+        return {
+            mode: 'custom',
+            isFullMonth: false,
+            fromTs: prevFromTs,
+            toTs: prevToTs,
+            fromStr: localDateStr(prevFromTs),
+            toStr: localDateStr(prevToTs)
+        };
     }
 
     function summarizeQcRows(rows) {
@@ -1092,7 +1230,9 @@
         const shoots = buildShoots(ctx, scope, f, period, periodLogs.filter(l => f.employee === 'all' || l.email === f.employee), dir);
 
         // ── Task performance
-        const performance = reportEmails.map(email => Object.assign({ employee: nameOf(email), email }, auditTasks(ctx, email, period, f, nowTs, qc.failsByTask)));
+        const entriesByEmail = {};
+        entries.forEach(l => { (entriesByEmail[l.email] = entriesByEmail[l.email] || []).push(l); });
+        const performance = reportEmails.map(email => Object.assign({ employee: nameOf(email), email }, auditTasks(ctx, email, period, f, nowTs, qc, entriesByEmail[email] || [], taskMap)));
         const perfTotals = performance.reduce((t, r) => {
             ['assigned', 'jiraAssigned', 'internalAssigned', 'completed', 'onTimeCompleted', 'pending', 'inProgress', 'overdue', 'rework', 'reworkLoops'].forEach(k => { t[k] += r[k]; });
             return t;
@@ -1122,7 +1262,11 @@
             (f.source === 'all' || l.source === f.source)
         );
         const prevSecByEmail = {};
-        prevEntries.forEach(l => { prevSecByEmail[l.email] = (prevSecByEmail[l.email] || 0) + l.seconds; });
+        const prevEntriesByEmail = {};
+        prevEntries.forEach(l => {
+            prevSecByEmail[l.email] = (prevSecByEmail[l.email] || 0) + l.seconds;
+            (prevEntriesByEmail[l.email] = prevEntriesByEmail[l.email] || []).push(l);
+        });
 
         const perfByEmail = new Map(performance.map(p => [p.email, p]));
         const attByEmail = new Map(attendanceRows.map(a => [a.email, a]));
@@ -1140,7 +1284,7 @@
             const absentDays = Math.max(0, (a.workingDays || 0) - (a.presentDays || 0));
             const avgDailyBreakMins = a.presentDays > 0 ? Math.round(a.breakSec / 60 / a.presentDays) : 0;
             const prevLoggedSec = prevSecByEmail[r.email] || 0;
-            const prevAudit = auditTasks(ctx, r.email, prevPeriod, f, nowTs, qc.failsByTask);
+            const prevAudit = auditTasks(ctx, r.email, prevPeriod, f, nowTs, { failsByTask: qc.failsByTask, periodFailsByTask: {} }, prevEntriesByEmail[r.email] || [], taskMap);
             const hasPrevData = prevLoggedSec > 0 || prevAudit.completed > 0;
             return {
                 email: r.email,

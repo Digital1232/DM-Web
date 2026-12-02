@@ -549,11 +549,58 @@ describe('One Report – Full End-to-End Accuracy & Export Verification', () => 
         expect(s.avgDailyBreakMins).toBe(30);
         expect(s.qcReviews).toBe(2);
         expect(s.qcScore).toBe(50);
+        expect(s.rework).toBe(1);
+        expect(s.reworkLoops).toBe(1);
 
         const bodyText = win.document.getElementById('or-tab-body')!.textContent!;
         expect(bodyText).toContain('Karthika K');
         expect(bodyText).toContain('Completed Period');
         expect(bodyText).toContain('Show All Employees');
+    });
+
+    it('counts subtasks, Jira resolutiondate/Approved/Analytics statuses, logged tasks, and prevents cross-month leakage in Task Performance', async () => {
+        const extraTasks = [
+            // Subtask (has parentId) assigned to Karthika
+            { id: 'NOV-104', parentId: 'NOV-102', desc: 'Thumbnail – Product Reel', client: 'SKM', assigneeEmail: 'karthikavilpower@gmail.com', status: 'Approved', resolutiondate: '2026-11-12T10:00:00.000Z', taskType: 'jira' },
+            // Jira task with Analytics status & resolutiondate (no completedAt, no duedate)
+            { id: 'NOV-105', desc: 'Campaign Analytics Review', client: 'SKM', assigneeEmail: 'barathvilpower@gmail.com', status: 'Analytics', resolutiondate: '2026-11-18T14:00:00.000Z', taskType: 'jira' },
+            // Open DEC task created late Nov — must NOT leak into November 2026
+            { id: 'DEC-201', desc: 'December Reel', client: 'SKM', assigneeEmail: 'barathvilpower@gmail.com', status: 'To Do', createdAt: new Date(2026, 10, 29, 10, 0).getTime(), taskType: 'jira' }
+        ];
+        win.tasks = [...win.tasks, ...extraTasks];
+        win.jiraProjectMappings = [
+            { projectKey: 'NOV', month: 11, year: 2026 },
+            { projectKey: 'DEC', month: 12, year: 2026, isActive: true }
+        ];
+
+        await win.OneReport.reloadLeaves();
+        win.OneReport.setPeriodMode('month');
+        win.OneReport.setPeriodValue('month', '2026-11');
+
+        const mNov = win.OneReport.getModel();
+        const karthikaNov = mNov.performance.find((r: any) => r.email === 'karthikavilpower@gmail.com');
+        expect(karthikaNov.assigned).toBe(2); // NOV-101 + subtask NOV-104
+        expect(karthikaNov.completed).toBe(2);
+        expect(karthikaNov.pending).toBe(0);
+
+        const barathNov = mNov.performance.find((r: any) => r.email === 'barathvilpower@gmail.com');
+        // M-SHOOT-1-1 (Shoot Completed) + NOV-105 (Analytics); DEC-201 excluded from Nov!
+        expect(barathNov.assigned).toBe(2);
+        expect(barathNov.completed).toBe(2);
+
+        const alexNov = mNov.performance.find((r: any) => r.email === 'alexvilpower@gmail.com');
+        // NOV-103 from timeLogs even though not in win.tasks
+        expect(alexNov.assigned).toBe(1);
+        expect(alexNov.completed).toBe(1);
+
+        // Switching to December 2026: NOV-102 (open NOV task) must NOT leak into Dec; DEC-201 belongs to Dec!
+        win.OneReport.setPeriodValue('month', '2026-12');
+        const mDec = win.OneReport.getModel();
+        const barathDec = mDec.performance.find((r: any) => r.email === 'barathvilpower@gmail.com');
+        expect(barathDec.assigned).toBe(1); // DEC-201 only
+        expect(barathDec.pending).toBe(1);
+        const muthuDec = mDec.performance.find((r: any) => r.email === 'muthuvilpower@gmail.com');
+        expect(muthuDec.assigned).toBe(0); // NOV-102 does NOT leak into Dec
     });
 
     it('maps half-day leaveDurationLabel ("1st Half" / "2nd Half") properly in openEditLeaveOrgModal', () => {

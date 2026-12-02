@@ -253,6 +253,7 @@
             timeLogs: Array.isArray(window.allTimeLogs) ? window.allTimeLogs : [],
             attendanceEvents: Array.isArray(window.attendanceEvents) ? window.attendanceEvents : [],
             qcReports: Array.isArray(window.allQcReports) ? window.allQcReports : [],
+            jiraProjectMappings: Array.isArray(window.jiraProjectMappings) ? window.jiraProjectMappings : [],
             requests: state.requests,
             officialLeaves: state.officialLeaves || []
         };
