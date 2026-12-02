@@ -14047,6 +14047,18 @@
                     <input id="mt-title" type="text" placeholder="Enter task description..."
                         class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:ring-4 focus:ring-indigo-500/10 transition-all">
                 </div>
+                <div class="grid grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">Creation Date</label>
+                        <input id="mt-created-date" type="date"
+                            class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:ring-4 focus:ring-indigo-500/10 transition-all">
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">Due Date</label>
+                        <input id="mt-internal-duedate" type="date"
+                            class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:ring-4 focus:ring-indigo-500/10 transition-all">
+                    </div>
+                </div>
                 <div id="mt-manual-fields" class="grid grid-cols-2 gap-4">
                     <div>
                         <label
@@ -14097,12 +14109,6 @@
                                 <option>Lowest</option>
                             </select>
                         </div>
-                    </div>
-                    <div>
-                        <label class="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">Due
-                            Date</label>
-                        <input id="mt-internal-duedate" type="date"
-                            class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:ring-4 focus:ring-indigo-500/10 transition-all">
                     </div>
                     <div>
                         <label
@@ -14369,17 +14375,23 @@
                 </div>
                 <div class="grid grid-cols-2 gap-4">
                     <div>
+                        <label class="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">Creation
+                            Date</label>
+                        <input id="et-created-date" type="date"
+                            class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:ring-4 focus:ring-indigo-500/10 transition-all">
+                    </div>
+                    <div>
                         <label class="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">Due
                             Date</label>
                         <input id="et-duedate" type="date"
                             class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:ring-4 focus:ring-indigo-500/10 transition-all">
                     </div>
-                    <div id="et-shoot-time-wrap" class="hidden">
-                        <label class="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">Shoot
-                            Time</label>
-                        <input id="et-shoot-time" type="time"
-                            class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:ring-4 focus:ring-indigo-500/10 transition-all">
-                    </div>
+                </div>
+                <div id="et-shoot-time-wrap" class="hidden">
+                    <label class="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">Shoot
+                        Time</label>
+                    <input id="et-shoot-time" type="time"
+                        class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:ring-4 focus:ring-indigo-500/10 transition-all">
                 </div>
                 <div id="et-description-wrap" class="hidden">
                     <label class="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">Description
@@ -55012,11 +55024,91 @@ async function openNewGroupModal() {
             }
 
             // MANUAL TASKS
+            function toLocalDateFromVal(val) {
+                if (!val) return '';
+                if (typeof val === 'string') {
+                    const s = val.trim();
+                    if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+                    if (/^\d+$/.test(s)) val = Number(s);
+                }
+                const d = new Date(val);
+                if (isNaN(d.getTime())) return '';
+                return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+            }
+
+            function deriveTaskCreationYmd(t) {
+                if (!t) return localTodayYmd();
+                const fromCreated = toLocalDateFromVal(t.createdDate);
+                if (fromCreated) return fromCreated;
+                const fromCreatedAt = toLocalDateFromVal(t.createdAt || t.created);
+                if (fromCreatedAt) return fromCreatedAt;
+                const fromStarted = toLocalDateFromVal(t.startedAt || t.lastStartedDate);
+                if (fromStarted) return fromStarted;
+                if (typeof allTimeLogs !== 'undefined' && Array.isArray(allTimeLogs) && t.id) {
+                    let earliest = Infinity;
+                    for (const log of allTimeLogs) {
+                        if (!log || !log.taskId) continue;
+                        if (String(log.taskId).trim().toLowerCase() !== String(t.id).trim().toLowerCase()) continue;
+                        const ts = Number(log.startTime || log.endTime || 0);
+                        if (ts > 0 && ts < earliest) earliest = ts;
+                    }
+                    if (earliest < Infinity) {
+                        const fromLog = toLocalDateFromVal(earliest);
+                        if (fromLog) return fromLog;
+                    }
+                }
+                const fromOther = toLocalDateFromVal(t.completedAt || t.lastCompletedDate || t.updatedAt);
+                if (fromOther) return fromOther;
+                const fromDue = taskDueYmd(t);
+                if (fromDue) return fromDue;
+                const m = String(t.id || '').toUpperCase().match(/^(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)-(\d{2})-\d+$/);
+                if (m) {
+                    const months = { JAN: '01', FEB: '02', MAR: '03', APR: '04', MAY: '05', JUN: '06', JUL: '07', AUG: '08', SEP: '09', OCT: '10', NOV: '11', DEC: '12' };
+                    const yr = `20${m[2]}`;
+                    const mo = months[m[1]];
+                    const today = localTodayYmd();
+                    if (today.startsWith(`${yr}-${mo}`)) return today;
+                    return `${yr}-${mo}-01`;
+                }
+                return localTodayYmd();
+            }
+
+            const _backfilledTaskDateKeys = new Set();
+            function backfillMissingManualTaskDates(taskList) {
+                if (!Array.isArray(taskList) || !taskList.length) return;
+                taskList.forEach(t => {
+                    if (!t || !t.id || t.isPlaceholder) return;
+                    const hasDue = !!taskDueYmd(t);
+                    const hasCreatedDate = /^\d{4}-\d{2}-\d{2}$/.test(String(t.createdDate || ''));
+                    if (hasDue && hasCreatedDate) return;
+
+                    const derived = deriveTaskCreationYmd(t);
+                    if (!derived) return;
+                    const patch = {};
+                    if (!hasDue) {
+                        t.duedate = derived;
+                        patch.duedate = derived;
+                    }
+                    if (!hasCreatedDate) {
+                        t.createdDate = derived;
+                        patch.createdDate = derived;
+                    }
+                    const ownerKey = t._firebaseOwnerKey || (typeof eKey === 'function' ? eKey(t.userId || t.assigneeEmail || currentUser?.email) : '');
+                    const dedupeKey = `${ownerKey}/${t.id}`;
+                    if (ownerKey && typeof db !== 'undefined' && db && typeof update === 'function' && typeof ref === 'function' && !_backfilledTaskDateKeys.has(dedupeKey)) {
+                        _backfilledTaskDateKeys.add(dedupeKey);
+                        update(ref(db, `worksync/manual_tasks/${ownerKey}/${t.id}`), patch).catch(() => {});
+                    }
+                });
+            }
+
             function openAddTaskModal(taskType = 'manual') {
                 const now = new Date();
                 const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
                 document.getElementById('mt-title').value = '';
                 document.getElementById('mt-client').value = '';
+                const createdDateEl = document.getElementById('mt-created-date');
+                if (createdDateEl) createdDateEl.value = todayStr;
                 const internalDueEl = document.getElementById('mt-internal-duedate');
                 if (internalDueEl) internalDueEl.value = todayStr;
                 const internalDescEl = document.getElementById('mt-internal-description');
@@ -55046,13 +55138,12 @@ async function openNewGroupModal() {
                 const internalFields = document.getElementById('mt-internal-fields');
                 manualFields.classList.toggle('hidden', taskType === 'internal');
                 internalFields.classList.toggle('hidden', taskType !== 'internal');
-                if (taskType === 'internal') {
-                    const internalDueEl = document.getElementById('mt-internal-duedate');
-                    if (internalDueEl && !internalDueEl.value) {
-                        const now = new Date();
-                        internalDueEl.value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-                    }
-                }
+                const now = new Date();
+                const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+                const createdEl = document.getElementById('mt-created-date');
+                if (createdEl && !createdEl.value) createdEl.value = todayStr;
+                const internalDueEl = document.getElementById('mt-internal-duedate');
+                if (internalDueEl && !internalDueEl.value) internalDueEl.value = createdEl?.value || todayStr;
             }
 
             let isSubmittingManualTask = false;
@@ -55083,9 +55174,9 @@ async function openNewGroupModal() {
                     const priority = taskType === 'internal' ? document.getElementById('mt-internal-priority').value : document.getElementById('mt-priority').value;
                     const assigneeEmail = document.getElementById('mt-assignee').value;
                     const assigneeNameVal = assigneeEmail ? allUsersMap.get(assigneeEmail.toLowerCase())?.name || assigneeEmail : 'Unassigned';
-                    const duedate = taskType === 'internal'
-                        ? (document.getElementById('mt-internal-duedate')?.value || null)
-                        : null;
+                    const todayLocalStr = localTodayYmd();
+                    const createdDate = document.getElementById('mt-created-date')?.value || todayLocalStr;
+                    const duedate = document.getElementById('mt-internal-duedate')?.value || createdDate || todayLocalStr;
                     const description = taskType === 'internal'
                         ? (document.getElementById('mt-internal-description')?.value.trim() || '')
                         : '';
@@ -55093,7 +55184,7 @@ async function openNewGroupModal() {
                     if (!title) return toast('Enter a task title', 'error');
 
                     if (platform === 'jira') {
-                        const taskDueDate = document.getElementById('task-duedate')?.value || '';
+                        const taskDueDate = duedate || document.getElementById('task-duedate')?.value || '';
                         const projectKey = getJiraProjectKeyForDate(taskDueDate);
                         const url = `https://${JIRA.domain}/rest/api/3/issue`;
                         const payload = {
@@ -55101,7 +55192,8 @@ async function openNewGroupModal() {
                                 project: { key: projectKey },
                                 summary: title,
                                 issuetype: { name: 'Task' },
-                                labels: client ? [client.replace(/\s+/g, '_')] : []
+                                labels: client ? [client.replace(/\s+/g, '_')] : [],
+                                ...(taskDueDate ? { duedate: taskDueDate } : {})
                             }
                         };
 
@@ -55130,7 +55222,12 @@ async function openNewGroupModal() {
                         }
                     } else {
                         if (!client) { toast('Select a client', 'error'); return; }
-                        const taskId = await getNextInternalTaskId(new Date());
+                        const [cy, cm, cd] = createdDate.split('-').map(Number);
+                        const idDate = (cy && cm && cd) ? new Date(cy, cm - 1, cd) : new Date();
+                        const createdTs = createdDate === todayLocalStr
+                            ? Date.now()
+                            : new Date(cy, cm - 1, cd, 10, 0, 0).getTime();
+                        const taskId = await getNextInternalTaskId(idDate);
                         const initialStatus = startNow ? 'In Progress' : status;
                         const task = {
                             id: taskId,
@@ -55143,9 +55240,10 @@ async function openNewGroupModal() {
                             manual: true,
                             taskType,
                             userId: assigneeEmail || currentUser.email,
-                            createdAt: Date.now(),
+                            createdAt: createdTs,
+                            createdDate,
+                            duedate,
                             ...(startNow ? { startedAt: Date.now(), lastStartedDate: todayIso() } : {}),
-                            ...(duedate ? { duedate } : {}),
                             ...(description ? { description } : {})
                         };
                         const writePromise = set(ref(db, `worksync/manual_tasks/${eKey(assigneeEmail || currentUser.email)}/${taskId}`), task);
@@ -55204,7 +55302,10 @@ async function openNewGroupModal() {
                 document.getElementById('et-task-id-display').textContent = taskId;
                 document.getElementById('et-title').value = task.desc || '';
                 document.getElementById('et-priority').value = task.priority || 'Medium';
-                document.getElementById('et-duedate').value = task.duedate ? String(task.duedate).slice(0, 10) : '';
+                const derivedCreated = deriveTaskCreationYmd(task);
+                const etCreatedEl = document.getElementById('et-created-date');
+                if (etCreatedEl) etCreatedEl.value = derivedCreated || '';
+                document.getElementById('et-duedate').value = task.duedate ? String(task.duedate).slice(0, 10) : (derivedCreated || '');
 
                 const isShoot = task.shootPlan === true || task.status === 'Shoot Needed' || task.status === 'Shoot Planned' || task.status === 'Shoot In Progress' || task.status === 'Shoot Completed' || task.status === 'Shoot Cancelled';
                 const shootTimeWrap = document.getElementById('et-shoot-time-wrap');
@@ -55261,16 +55362,25 @@ async function openNewGroupModal() {
                 const newAssigneeEmail = document.getElementById('et-assignee').value;
                 const newAssignee = allUsersMap.get(newAssigneeEmail.toLowerCase())?.name || 'Unassigned'; // Use allUsersMap
 
+                const createdDateVal = document.getElementById('et-created-date')?.value || '';
                 const updates = {
                     desc: document.getElementById('et-title').value.trim(),
                     client: document.getElementById('et-client').value,
                     status: document.getElementById('et-status').value,
                     priority: document.getElementById('et-priority').value,
-                    duedate: document.getElementById('et-duedate').value || null,
+                    duedate: document.getElementById('et-duedate').value || createdDateVal || null,
                     assignee: newAssignee,
                     assigneeEmail: newAssigneeEmail,
                     attachments: window.currentTaskAttachments || []
                 };
+                if (createdDateVal) {
+                    updates.createdDate = createdDateVal;
+                    const oldCreatedYmd = toLocalDateFromVal(originalTask.createdDate || originalTask.createdAt);
+                    if (!originalTask.createdAt || createdDateVal !== oldCreatedYmd) {
+                        const [cy, cm, cd] = createdDateVal.split('-').map(Number);
+                        if (cy && cm && cd) updates.createdAt = new Date(cy, cm - 1, cd, 10, 0, 0).getTime();
+                    }
+                }
                 if (isInternalTask(originalTask)) {
                     updates.description = document.getElementById('et-description')?.value.trim() || '';
                 }
@@ -55554,6 +55664,7 @@ async function openNewGroupModal() {
                                 }
                             });
                         });
+                        backfillMissingManualTaskDates(allManualTasks);
                         tasks = mergeTasksById([...tasks.filter(t => !t.manual), ...allManualTasks]);
                         try { localStorage.setItem('worksync_manual_tasks', JSON.stringify(allManualTasks)); } catch (e) { }
                         populateAssigneeFilter();
@@ -55593,6 +55704,7 @@ async function openNewGroupModal() {
                             });
                             ajithTasksByOwner[userKey] = ajithTasksList;
                             const allAjithTasks = Object.values(ajithTasksByOwner).flat();
+                            backfillMissingManualTaskDates(allAjithTasks);
                             tasks = mergeTasksById([...tasks.filter(t => !t.manual), ...allAjithTasks]);
                             try { localStorage.setItem('worksync_manual_tasks', JSON.stringify(allAjithTasks)); } catch (e) { }
                             populateAssigneeFilter();
@@ -55633,6 +55745,7 @@ async function openNewGroupModal() {
                             });
                             alexTasksByOwner[userKey] = alexTasksList;
                             const allAlexTasks = Object.values(alexTasksByOwner).flat();
+                            backfillMissingManualTaskDates(allAlexTasks);
                             tasks = mergeTasksById([...tasks.filter(t => !t.manual), ...allAlexTasks]);
                             try { localStorage.setItem('worksync_manual_tasks', JSON.stringify(allAlexTasks)); } catch (e) { }
                             populateAssigneeFilter();
@@ -55679,6 +55792,7 @@ async function openNewGroupModal() {
                                 endTask().catch(e => console.warn('Failed to end remote completed shoot task:', e));
                             }
                         }
+                        backfillMissingManualTaskDates(manual);
                         tasks = mergeTasksById([...tasks.filter(t => !t.manual), ...manual]);
                         try { localStorage.setItem('worksync_manual_tasks', JSON.stringify(manual)); } catch (e) { }
                         populateAssigneeFilter();
