@@ -933,8 +933,15 @@
     // CSV
     // ─────────────────────────────────────────────────────────────
 
+    function ensureLeaveDataLoaded() {
+        return Promise.all([
+            !state.requests ? ensureRequestsLoaded() : Promise.resolve(state.requests),
+            !state.officialLeaves ? ensureOfficialLeavesLoaded() : Promise.resolve(state.officialLeaves)
+        ]);
+    }
+
     async function exportCsv() {
-        if (!state.requests) await ensureRequestsLoaded();
+        if (!state.requests || !state.officialLeaves) await ensureLeaveDataLoaded();
         const m = buildModel() || state.model;
         if (!m) return;
         const q = v => {
@@ -959,9 +966,9 @@
     // ─────────────────────────────────────────────────────────────
 
     async function exportExcel() {
-        if (!state.requests) {
+        if (!state.requests || !state.officialLeaves) {
             setBusy('or-btn-xlsx', true, 'Loading leaves…');
-            await ensureRequestsLoaded();
+            await ensureLeaveDataLoaded();
         }
         const m = buildModel() || state.model;
         if (!m) {
@@ -1248,6 +1255,8 @@
         wsBreak.getCell(bTot, 1).value = 'TOTAL';
         wsBreak.getCell(bTot, 5).value = f(`SUM(E${bFirst}:E${bLast})`, hrs(m.kpis.totalSec));
         wsBreak.getCell(bTot, 5).numFmt = FMT_H;
+        wsBreak.getCell(bTot, 6).value = f(`IF(IF(ISNUMBER(E${bTot}),E${bTot},0)=0,"N/A",1)`, m.kpis.totalSec ? 1 : 'N/A');
+        wsBreak.getCell(bTot, 6).numFmt = FMT_PCT;
         totalRow(wsBreak, bTot, 6);
         if (m.taskBreakdown.length) wsBreak.autoFilter = { from: { row: B_HEAD, column: 1 }, to: { row: bLast, column: 6 } };
 
@@ -1263,9 +1272,17 @@
             });
             const aLast = 4 + m.attendance.rows.length;
             styleBody(wsAtt, 5, aLast, 8);
+            const attTot = m.attendance.rows.reduce((a, r) => ({
+                p: a.p + r.presentDays,
+                l: a.l + (r.leaveDays || 0),
+                lt: a.lt + r.lateArrivals,
+                br: a.br + r.breakSec,
+                wk: a.wk + r.workSec,
+                mc: a.mc + r.missingCheckout
+            }), { p: 0, l: 0, lt: 0, br: 0, wk: 0, mc: 0 });
             wsAtt.getCell(aLast + 1, 1).value = 'TOTAL';
-            ['C', 'D', 'E', 'F', 'G', 'H'].forEach(col => {
-                wsAtt.getCell(`${col}${aLast + 1}`).value = { formula: `SUM(${col}5:${col}${aLast})` };
+            [['C', attTot.p], ['D', attTot.l], ['E', attTot.lt], ['F', hrs(attTot.br)], ['G', hrs(attTot.wk)], ['H', attTot.mc]].forEach(([col, val]) => {
+                wsAtt.getCell(`${col}${aLast + 1}`).value = f(`SUM(${col}5:${col}${aLast})`, val);
                 if (col === 'F' || col === 'G') wsAtt.getCell(`${col}${aLast + 1}`).numFmt = FMT_H;
             });
             totalRow(wsAtt, aLast + 1, 8);
@@ -1496,9 +1513,9 @@
     };
 
     async function exportPdf() {
-        if (!state.requests) {
+        if (!state.requests || !state.officialLeaves) {
             setBusy('or-btn-pdf', true, 'Loading leaves…');
-            await ensureRequestsLoaded();
+            await ensureLeaveDataLoaded();
         }
         const m = buildModel() || state.model;
         if (!m) {
@@ -1741,12 +1758,12 @@
 
             // ════════════════ Detail sections ════════════════
             newPage();
-            const tt = m.team.reduce((a, r) => ({ av: a.av + r.availableSec, lg: a.lg + r.loggedSec, cl: a.cl + r.clientSec, in: a.in + r.internalSec, bd: a.bd + r.bdSec }), { av: 0, lg: 0, cl: 0, in: 0, bd: 0 });
+            const tt = m.team.reduce((a, r) => ({ av: a.av + r.availableSec, lg: a.lg + r.loggedSec, cl: a.cl + r.clientSec, in: a.in + r.internalSec, bd: a.bd + r.bdSec, lv: a.lv === null || r.leaveDays === null ? null : a.lv + r.leaveDays }), { av: 0, lg: 0, cl: 0, in: 0, bd: 0, lv: 0 });
             section('Team summary', 'Available versus logged hours per employee, split by type of work.');
             table({
                 head: ['Employee', 'Available', 'Logged', 'Client', 'Internal', 'Bus. dev.', 'Leave', 'Utilization'],
                 body: m.team.map(r => [r.employee, fmtH(r.availableSec), fmtH(r.loggedSec), fmtH(r.clientSec), fmtH(r.internalSec), fmtH(r.bdSec), fmtNum(r.leaveDays), fmtPct(r.utilization)]),
-                foot: ['Total', fmtH(tt.av), fmtH(tt.lg), fmtH(tt.cl), fmtH(tt.in), fmtH(tt.bd), '', fmtPct(k.utilization)],
+                foot: ['Total', fmtH(tt.av), fmtH(tt.lg), fmtH(tt.cl), fmtH(tt.in), fmtH(tt.bd), fmtNum(tt.lv), fmtPct(k.utilization)],
                 numeric: [1, 2, 3, 4, 5, 6, 7], widths: { 0: 110 }
             });
 

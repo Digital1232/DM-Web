@@ -434,7 +434,8 @@
                         const cut = Math.min(overlap, l.seconds);
                         l.seconds -= cut;
                         overlapSecondsRemoved += cut;
-                        l.remarks = `Overlaps another session – ${Math.round(cut / 60)}m not double-counted`;
+                        const prevRemark = l.remarks ? l.remarks + ' | ' : '';
+                        l.remarks = `${prevRemark}Overlaps another session – ${Math.round(cut / 60)}m not double-counted`;
                     }
                 }
                 cursor = Math.max(cursor, end);
@@ -606,14 +607,23 @@
             if (!emails.has(email)) return;
             const ts = toTs(e.timestamp);
             if (!ts) return;
-            const date = e.date || localDateStr(ts);
+            const parsedDate = e.date ? parseDateStr(e.date) : null;
+            const date = parsedDate ? localDateStr(parsedDate.getTime()) : localDateStr(ts);
             const dTs = toTs(date);
             if (dTs < period.fromTs || dTs > period.toTs) return;
             const u = days[email] = days[email] || {};
-            const rec = u[date] = u[date] || { date, ins: [], outs: [], breakSec: 0 };
+            const rec = u[date] = u[date] || { date, ins: [], outs: [], breakIntervals: [], rawBreakSec: 0 };
             if (e.type === 'check_in') rec.ins.push(ts);
             else if (e.type === 'check_out') rec.outs.push(ts);
-            else if (e.type === 'break_end' && num(e.duration)) rec.breakSec += Math.floor(num(e.duration) / 1000);
+            else if (e.type === 'break_end' && num(e.duration) > 0) {
+                const durMs = Math.floor(num(e.duration));
+                const bStart = ts - durMs;
+                if (bStart > 0 && ts > bStart) {
+                    rec.breakIntervals.push([bStart, ts]);
+                } else {
+                    rec.rawBreakSec += Math.floor(durMs / 1000);
+                }
+            }
         });
 
         const result = {};
@@ -626,10 +636,12 @@
                 const firstIn = Math.min(...r.ins);
                 const fin = new Date(firstIn);
                 if (fin.getHours() * 60 + fin.getMinutes() > settings.lateAfterMinutes) late++;
-                breakSec += r.breakSec;
+                // Merge overlapping/duplicate break_end intervals on the same day so double-fired events aren't double-counted.
+                const dayBreakSec = (r.breakIntervals.length ? mergedIntervalSeconds(r.breakIntervals) : 0) + r.rawBreakSec;
+                breakSec += dayBreakSec;
                 const lastOut = r.outs.length ? Math.max(...r.outs) : 0;
                 if (lastOut > firstIn) {
-                    workSec += Math.max(0, Math.floor((lastOut - firstIn) / 1000) - r.breakSec);
+                    workSec += Math.max(0, Math.floor((lastOut - firstIn) / 1000) - dayBreakSec);
                 } else if (r.date !== todayStr) {
                     missingCheckout++; // hours not counted – never assumed
                 }
@@ -808,23 +820,27 @@
             (groups[gid] = groups[gid] || []).push(t);
         });
         const logsByTask = {};
-        logs.forEach(l => (logsByTask[l.taskId] = logsByTask[l.taskId] || []).push(l));
+        logs.forEach(l => {
+            const tk = String(l.taskId || '').trim().toLowerCase();
+            if (tk) (logsByTask[tk] = logsByTask[tk] || []).push(l);
+        });
         const rank = s => ['shoot cancelled', 'shoot needed', 'shoot planned', 'shoot in progress', 'shoot completed']
             .indexOf(String(s || '').toLowerCase());
 
         const rows = [];
         Object.entries(groups).forEach(([gid, list]) => {
-            const dateStr = String(list[0].duedate || list[0].dueDate || '').slice(0, 10);
+            const refTask = list.find(t => t.duedate || t.dueDate) || list[0];
+            const dateStr = String(refTask.duedate || refTask.dueDate || '').slice(0, 10);
             const dTs = toTs(dateStr);
             if (!dTs || dTs < period.fromTs || dTs > period.toTs) return;
-            const client = cleanClient(list[0].client);
+            const client = cleanClient((list.find(t => t.client) || list[0]).client);
             if (filters.client !== 'all' && client !== filters.client) return;
             const emails = [...new Set(list.map(t => normEmail(t.assigneeEmail || t.userId)).filter(Boolean))];
             const visible = emails.filter(e => inScope(scope, e));
             if (!visible.length) return;
             if (filters.employee !== 'all' && !emails.includes(filters.employee)) return;
 
-            const groupLogs = list.flatMap(t => logsByTask[t.id] || []);
+            const groupLogs = list.flatMap(t => logsByTask[String(t.id || '').trim().toLowerCase()] || []);
             const sessionLogs = groupLogs.filter(l => l.entryType === 'Session' && l.start);
             const wallSec = mergedIntervalSeconds(sessionLogs.map(l => [l.start, l.start + l.seconds * 1000]));
             const personSec = groupLogs.reduce((s, l) => s + l.seconds, 0);
