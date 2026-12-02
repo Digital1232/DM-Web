@@ -20334,9 +20334,20 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     if (t && t.id) allTodayTaskMap.set(t.id.trim().toLowerCase(), t);
                 }
 
+                const removedTaskIds = new Set();
+                const rescheduledFutureTaskIds = new Set();
+                const dateStrYmd = String(dateStr || todayIso()).slice(0, 10);
+
                 Object.entries(userPlans).forEach(([taskId, planData]) => {
-                    if (!planData || planData.removed || !planData.date) return;
                     const cleanTaskId = taskId.trim().toLowerCase();
+                    if (planData && planData.removed) {
+                        removedTaskIds.add(cleanTaskId);
+                        return;
+                    }
+                    if (!planData || !planData.date) return;
+                    if (String(planData.date).slice(0, 10) > dateStrYmd) {
+                        rescheduledFutureTaskIds.add(cleanTaskId);
+                    }
                     let task = allTodayTaskMap.get(cleanTaskId);
                     if (!task && typeof strategyEvents !== 'undefined' && strategyEvents) {
                         const ev = strategyEvents[taskId] || Object.values(strategyEvents).find(e => e && ((e.jiraId && String(e.jiraId).toLowerCase() === cleanTaskId) || e.id === taskId));
@@ -20394,6 +20405,8 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
 
                 // 2. Tasks with duedate matching dateStr
                 tasks.forEach(task => {
+                    const tidLower = String(task?.id || '').trim().toLowerCase();
+                    if (removedTaskIds.has(tidLower) || rescheduledFutureTaskIds.has(tidLower)) return;
                     if (typeof isCurrentMonthTask === 'function' && !isCurrentMonthTask(task, dateStr)) return;
                     if (assigneeMatches(task, userEmail) && task.duedate === dateStr) {
                         if (!seenIds.has(task.id)) {
@@ -20409,6 +20422,8 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 tasks
                     .filter(task => {
                         if (!task) return false;
+                        const tidLower = String(task.id || '').trim().toLowerCase();
+                        if (removedTaskIds.has(tidLower) || rescheduledFutureTaskIds.has(tidLower)) return false;
                         if (typeof isCurrentMonthTask === 'function' && !isCurrentMonthTask(task, dateStr)) return false;
                         const s = (task.status || '').trim().toLowerCase();
                         const isThumb = typeof isActualThumbnailTask === 'function' ? isActualThumbnailTask(task) : false;
@@ -20429,6 +20444,8 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 tasks
                     .filter(task => {
                         if (!task || !isInternalTask(task)) return false;
+                        const tidLower = String(task.id || '').trim().toLowerCase();
+                        if (removedTaskIds.has(tidLower) || rescheduledFutureTaskIds.has(tidLower)) return false;
                         if (typeof isCurrentMonthTask === 'function' && !isCurrentMonthTask(task, dateStr)) return false;
                         const s = (task.status || '').trim().toLowerCase();
                         const isThumb = typeof isActualThumbnailTask === 'function' ? isActualThumbnailTask(task) : false;
@@ -20478,9 +20495,20 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     if (t && t.id) taskMap.set(t.id.trim().toLowerCase(), t);
                 }
 
+                const removedTaskIds = new Set();
+                const rescheduledFutureTaskIds = new Set();
+                const dateStrYmd = String(dateStr || todayIso()).slice(0, 10);
+
                 Object.entries(userPlans).forEach(([taskId, planData]) => {
-                    if (!planData || planData.removed || !planData.date) return;
                     const cleanTaskId = taskId.trim().toLowerCase();
+                    if (planData && planData.removed) {
+                        removedTaskIds.add(cleanTaskId);
+                        return;
+                    }
+                    if (!planData || !planData.date) return;
+                    if (String(planData.date).slice(0, 10) > dateStrYmd) {
+                        rescheduledFutureTaskIds.add(cleanTaskId);
+                    }
                     let task = taskMap.get(cleanTaskId);
                     if (!task && typeof strategyEvents !== 'undefined' && strategyEvents) {
                         const ev = strategyEvents[taskId] || Object.values(strategyEvents).find(e => e && ((e.jiraId && String(e.jiraId).toLowerCase() === cleanTaskId) || e.id === taskId));
@@ -20563,6 +20591,8 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 for (let i = 0; i < allTasksList.length; i++) {
                     const task = allTasksList[i];
                     if (!task || !task.id) continue;
+                    const tidLower = String(task.id).trim().toLowerCase();
+                    if (removedTaskIds.has(tidLower) || rescheduledFutureTaskIds.has(tidLower)) continue;
 
                     const taskStatusLower = (task.status || '').trim().toLowerCase();
                     const isThumbnailTask = typeof isActualThumbnailTask === 'function' ? isActualThumbnailTask(task) : false;
@@ -20630,7 +20660,8 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
 
                 // SAFETY NET: If activeTaskId is running for this user, ensure it is ALWAYS included!
                 if (activeTaskId && currentUser && currentUser.email && currentUser.email.toLowerCase() === userEmail.toLowerCase()) {
-                    const runningTask = taskMap.get(String(activeTaskId).trim().toLowerCase());
+                    const activeTidLower = String(activeTaskId).trim().toLowerCase();
+                    const runningTask = !removedTaskIds.has(activeTidLower) ? taskMap.get(activeTidLower) : null;
                     if (runningTask && !plannedTasks.some(pt => pt.id === runningTask.id)) {
                         plannedTasks.unshift({
                             ...runningTask,
@@ -58563,7 +58594,7 @@ async function openNewGroupModal() {
             window.updateDpSelectionState = updateDpSelectionState;
 
             function openDpBatchEditModal() {
-                if (!isAdmin()) return toast('Only admins can edit plan entries', 'error');
+                if (!currentUser?.email) return toast('Please sign in to edit plan entries', 'error');
                 if (!selectedDpTasks.size) return toast('Please select tasks first', 'warning');
 
                 const summaryEl = document.getElementById('dp-batch-edit-summary');
@@ -58594,7 +58625,7 @@ async function openNewGroupModal() {
             window.openDpBatchEditModal = openDpBatchEditModal;
 
             async function saveDpBatchEdit() {
-                if (!isAdmin()) return toast('Only admins can edit plan entries', 'error');
+                if (!currentUser?.email) return toast('Please sign in to edit plan entries', 'error');
                 if (!selectedDpTasks.size) return toast('No tasks selected', 'warning');
 
                 const newAssignee = document.getElementById('dp-batch-assignee').value;
@@ -58615,17 +58646,25 @@ async function openNewGroupModal() {
                     for (const item of selectedList) {
                         const targetUser = newAssignee || item.userEmail;
                         const targetDate = newDate || item.date || todayIso();
-
-                        // Update daily plan entry
-                        updates[`worksync/daily_plans/${eKey(targetUser)}/${item.taskId}`] = {
+                        const targetKey = eKey(targetUser.toLowerCase());
+                        const oldKey = eKey((item.userEmail || '').toLowerCase());
+                        const entryPayload = {
                             date: targetDate,
                             assignedBy: currentUser.email,
                             assignedAt: Date.now()
                         };
 
-                        // If reassigned to another user, remove from old user
-                        if (newAssignee && newAssignee.toLowerCase() !== item.userEmail.toLowerCase()) {
-                            updates[`worksync/daily_plans/${eKey(item.userEmail)}/${item.taskId}`] = null;
+                        // Update daily plan entry
+                        updates[`worksync/daily_plans/${targetKey}/${item.taskId}`] = entryPayload;
+                        if (!dailyPlans[targetKey]) dailyPlans[targetKey] = {};
+                        dailyPlans[targetKey][item.taskId] = entryPayload;
+
+                        // If reassigned to another user, mark removed from old user so auto-include doesn't resurrect it
+                        if (newAssignee && newAssignee.toLowerCase() !== (item.userEmail || '').toLowerCase() && oldKey) {
+                            const remPayload = { removed: true, removedAt: Date.now(), removedBy: currentUser.email };
+                            updates[`worksync/daily_plans/${oldKey}/${item.taskId}`] = remPayload;
+                            if (!dailyPlans[oldKey]) dailyPlans[oldKey] = {};
+                            dailyPlans[oldKey][item.taskId] = remPayload;
                         }
 
                         // Status update if selected
@@ -58634,7 +58673,8 @@ async function openNewGroupModal() {
                             if (task) {
                                 if (task.manual || isInternalTask(task)) {
                                     task.status = newStatus;
-                                    updates[`worksync/manual_tasks/${item.taskId}/status`] = newStatus;
+                                    const ownerKey = task._firebaseOwnerKey || eKey((task.userId || task.assigneeEmail || targetUser).toLowerCase());
+                                    updates[`worksync/manual_tasks/${ownerKey}/${item.taskId}/status`] = newStatus;
                                 } else {
                                     // Jira task status transition
                                     updateTaskStatus(item.taskId, newStatus).catch(e => console.warn('Jira status update warning:', e));
@@ -58644,6 +58684,7 @@ async function openNewGroupModal() {
                     }
 
                     await update(ref(db), updates);
+                    try { localStorage.setItem('worksync_daily_plans', JSON.stringify(dailyPlans)); } catch (e) { }
                     clearDpSelection();
                     document.getElementById('dpBatchEditModal').close();
                     renderTasks();
@@ -58661,7 +58702,7 @@ async function openNewGroupModal() {
             window.saveDpBatchEdit = saveDpBatchEdit;
 
             async function batchDeleteFromDailyPlan() {
-                if (!isAdmin()) return toast('Only admins can remove tasks from plans', 'error');
+                if (!currentUser?.email) return toast('Please sign in to remove tasks from plans', 'error');
                 const count = selectedDpTasks.size;
                 if (!count) return toast('Please select tasks first', 'warning');
 
@@ -58672,14 +58713,15 @@ async function openNewGroupModal() {
                     const selectedList = Array.from(selectedDpTasks.values());
 
                     selectedList.forEach(item => {
-                        const uKey = eKey((item.userEmail || '').toLowerCase());
-                        const removalPayload = { removed: true, removedAt: Date.now(), removedBy: currentUser?.email || 'Admin' };
+                        const uKey = eKey((item.userEmail || currentUser.email || '').toLowerCase());
+                        const removalPayload = { removed: true, removedAt: Date.now(), removedBy: currentUser?.email || 'User' };
                         updates[`worksync/daily_plans/${uKey}/${item.taskId}`] = removalPayload;
                         if (!dailyPlans[uKey]) dailyPlans[uKey] = {};
                         dailyPlans[uKey][item.taskId] = removalPayload;
                     });
 
                     await update(ref(db), updates);
+                    try { localStorage.setItem('worksync_daily_plans', JSON.stringify(dailyPlans)); } catch (e) { }
                     clearDpSelection();
                     renderTasks();
                     renderDailyPlan();
@@ -62030,13 +62072,27 @@ async function openNewGroupModal() {
             }
 
             async function removeFromDailyPlan(taskId, userEmail) {
-                if (!isAdmin()) return toast('Only admins can remove tasks from plans', 'error');
+                if (!currentUser?.email) return toast('Please sign in to remove tasks from plans', 'error');
+                const targetEmail = String(userEmail || currentUser.email || '').trim().toLowerCase();
+                if (!taskId || !targetEmail) return;
+                if (typeof activeTaskId !== 'undefined' && activeTaskId && isSameTaskId(activeTaskId, taskId) && targetEmail === String(currentUser.email || '').trim().toLowerCase()) {
+                    return toast('Please stop or hold the active timer before removing this task from your plan.', 'warning');
+                }
                 if (!confirm('Remove this task from the plan?')) return;
                 try {
-                    const uKey = eKey((userEmail || '').toLowerCase());
-                    await remove(ref(db, `worksync/daily_plans/${uKey}/${taskId}`));
-                    if (dailyPlans[uKey]) {
-                        delete dailyPlans[uKey][taskId];
+                    const uKey = eKey(targetEmail);
+                    const removalPayload = {
+                        removed: true,
+                        removedAt: Date.now(),
+                        removedBy: currentUser.email
+                    };
+                    await set(ref(db, `worksync/daily_plans/${uKey}/${taskId}`), removalPayload);
+                    if (!dailyPlans[uKey]) dailyPlans[uKey] = {};
+                    dailyPlans[uKey][taskId] = removalPayload;
+                    try { localStorage.setItem('worksync_daily_plans', JSON.stringify(dailyPlans)); } catch (e) { }
+                    if (typeof selectedDpTasks !== 'undefined' && selectedDpTasks && typeof selectedDpTasks.delete === 'function') {
+                        selectedDpTasks.delete(taskId);
+                        if (typeof updateDpSelectionState === 'function') updateDpSelectionState();
                     }
                     renderTasks();
                     renderDailyPlan();
@@ -63625,21 +63681,34 @@ async function openNewGroupModal() {
             let _dpEditCtx = {};   // holds { taskId, oldUserEmail, planData } while modal is open
 
             function openDpEditModal(taskId, currentUserEmail, planDate) {
-                if (!isAdmin()) return toast('Only admins can edit plan entries', 'error');
+                if (!currentUser?.email) return toast('Please sign in to edit plan entries', 'error');
                 const task = tasks.find(t => t.id === taskId);
+                const resolvedUserEmail = String(currentUserEmail || task?.assigneeEmail || task?.userId || currentUser.email || '').trim();
 
-                _dpEditCtx = { taskId, oldUserEmail: currentUserEmail, planDate };
+                _dpEditCtx = { taskId, oldUserEmail: resolvedUserEmail, planDate };
 
                 // Populate task info
                 document.getElementById('dp-edit-task-id').textContent = taskId;
                 document.getElementById('dp-edit-task-desc').textContent = task?.desc || taskId;
 
-                // Populate assignee dropdown
+                // Populate assignee dropdown (merge allUsersMap, USERS, and currentUser fallback)
+                const mergedMap = new Map();
+                if (typeof USERS !== 'undefined' && Array.isArray(USERS)) {
+                    USERS.forEach(u => u && u.email && mergedMap.set(u.email.toLowerCase(), u));
+                }
+                if (typeof allUsersMap !== 'undefined' && allUsersMap) {
+                    Array.from(allUsersMap.values()).forEach(u => {
+                        if (u && u.email && u.email !== '123') mergedMap.set(u.email.toLowerCase(), u);
+                    });
+                }
+                if (resolvedUserEmail && !mergedMap.has(resolvedUserEmail.toLowerCase())) {
+                    mergedMap.set(resolvedUserEmail.toLowerCase(), { email: resolvedUserEmail, name: resolvedUserEmail });
+                }
+
                 const sel = document.getElementById('dp-edit-assignee');
-                sel.innerHTML = Array.from(allUsersMap.values())
-                    .filter(u => u.email && u.email !== '123')
-                    .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
-                    .map(u => `<option value="${u.email}" ${u.email.toLowerCase() === currentUserEmail.toLowerCase() ? 'selected' : ''}>${escapeHtml(u.name || u.email)}</option>`)
+                sel.innerHTML = Array.from(mergedMap.values())
+                    .sort((a, b) => (a.name || a.email || '').localeCompare(b.name || b.email || ''))
+                    .map(u => `<option value="${u.email}" ${u.email.toLowerCase() === resolvedUserEmail.toLowerCase() ? 'selected' : ''}>${escapeHtml(u.name || u.email)}</option>`)
                     .join('');
 
                 // Populate date
@@ -63649,7 +63718,7 @@ async function openNewGroupModal() {
             }
 
             async function saveDpEdit() {
-                if (!isAdmin()) return toast('Only admins can edit plan entries', 'error');
+                if (!currentUser?.email) return toast('Please sign in to edit plan entries', 'error');
                 const { taskId, oldUserEmail } = _dpEditCtx;
                 const newUserEmail = document.getElementById('dp-edit-assignee').value;
                 const newDate = document.getElementById('dp-edit-date').value;
@@ -63660,35 +63729,62 @@ async function openNewGroupModal() {
                 if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
 
                 try {
-                    const updates = {};
-                    // Write new entry
-                    updates[`worksync/daily_plans/${eKey(newUserEmail)}/${taskId}`] = {
+                    const oldKey = eKey((oldUserEmail || '').toLowerCase());
+                    const newKey = eKey(newUserEmail.toLowerCase());
+                    const isReassigned = oldUserEmail && newUserEmail.toLowerCase() !== oldUserEmail.toLowerCase();
+                    const planEntry = {
                         date: newDate,
                         assignedBy: currentUser.email,
                         assignedAt: Date.now()
                     };
-                    // Remove old entry if assignee changed
-                    if (newUserEmail.toLowerCase() !== oldUserEmail.toLowerCase()) {
-                        updates[`worksync/daily_plans/${eKey(oldUserEmail)}/${taskId}`] = null;
-                    }
-                    await update(ref(db), updates);
 
-                    // For manual tasks, sync the task's own assignee fields when reassigned
                     const task = tasks.find(t => t.id === taskId);
-                    if (task?.manual && newUserEmail.toLowerCase() !== oldUserEmail.toLowerCase()) {
-                        const oldKey = eKey(oldUserEmail);
-                        const newKey = eKey(newUserEmail);
-                        if (oldKey !== newKey) {
-                            const user = allUsersMap.get(newUserEmail.toLowerCase()) || knownUserByEmail(newUserEmail);
-                            const updatedTask = { ...task, assigneeEmail: newUserEmail, userId: newUserEmail, assignee: user?.name || newUserEmail.split('@')[0] };
-                            updates[`worksync/manual_tasks/${newKey}/${taskId}`] = updatedTask;
-                            updates[`worksync/manual_tasks/${oldKey}/${taskId}`] = null;
-                            await update(ref(db), updates);
+                    const isManualOrInternal = Boolean(task && (task.manual || isInternalTask(task)));
+
+                    const updates = {};
+                    updates[`worksync/daily_plans/${newKey}/${taskId}`] = planEntry;
+                    if (isReassigned && oldKey) {
+                        if (isManualOrInternal) {
+                            updates[`worksync/daily_plans/${oldKey}/${taskId}`] = null;
+                        } else {
+                            updates[`worksync/daily_plans/${oldKey}/${taskId}`] = {
+                                removed: true,
+                                removedAt: Date.now(),
+                                removedBy: currentUser.email
+                            };
                         }
                     }
 
+                    if (isManualOrInternal && isReassigned && oldKey !== newKey) {
+                        const user = (typeof allUsersMap !== 'undefined' && allUsersMap.get(newUserEmail.toLowerCase())) || (typeof knownUserByEmail === 'function' ? knownUserByEmail(newUserEmail) : null);
+                        const newName = user?.name || newUserEmail.split('@')[0];
+                        const updatedTask = { ...task, assigneeEmail: newUserEmail, userId: newUserEmail, assignee: newName, _firebaseOwnerKey: newKey };
+                        updates[`worksync/manual_tasks/${newKey}/${taskId}`] = updatedTask;
+                        updates[`worksync/manual_tasks/${oldKey}/${taskId}`] = null;
+                        Object.assign(task, updatedTask);
+                    }
+
+                    await update(ref(db), updates);
+
+                    if (!dailyPlans[newKey]) dailyPlans[newKey] = {};
+                    dailyPlans[newKey][taskId] = planEntry;
+                    if (isReassigned && oldKey) {
+                        if (!dailyPlans[oldKey]) dailyPlans[oldKey] = {};
+                        if (isManualOrInternal) {
+                            delete dailyPlans[oldKey][taskId];
+                        } else {
+                            dailyPlans[oldKey][taskId] = updates[`worksync/daily_plans/${oldKey}/${taskId}`];
+                        }
+                    }
+                    try { localStorage.setItem('worksync_daily_plans', JSON.stringify(dailyPlans)); } catch (e) { }
+
+                    renderTasks();
+                    renderDailyPlan();
+                    if (isInternalTabActive()) renderInternalTasks();
+                    updateStats();
+
                     document.getElementById('dpEditModal').close();
-                    const newUser = allUsersMap.get(newUserEmail.toLowerCase()) || knownUserByEmail(newUserEmail);
+                    const newUser = (typeof allUsersMap !== 'undefined' && allUsersMap.get(newUserEmail.toLowerCase())) || (typeof knownUserByEmail === 'function' ? knownUserByEmail(newUserEmail) : null);
                     toast(`Plan updated — assigned to ${newUser?.name || newUserEmail}`, 'success');
                 } catch (err) {
                     toast('Failed to save: ' + err.message, 'error');

@@ -674,7 +674,7 @@
         return true;
     }
 
-    function auditTasks(ctx, email, period, filters, nowTs) {
+    function auditTasks(ctx, email, period, filters, nowTs, qcFailsByTask) {
         const E = engine();
         const all = (ctx.tasks || []).filter(t => t && !t.parentId);
         const mine = all.filter(t => taskMatchesEmail(t, email) && taskPasses(t, filters));
@@ -685,7 +685,19 @@
         const isRework = s => E ? E.isReworkStatus(s) : /rework|revision|correction/i.test(String(s || ''));
         const isCancelled = s => /cancel/i.test(String(s || ''));
 
-        const res = { assigned: 0, completed: 0, pending: 0, inProgress: 0, overdue: 0, rework: 0 };
+        const res = {
+            assigned: 0,
+            jiraAssigned: 0,
+            internalAssigned: 0,
+            completed: 0,
+            onTimeCompleted: 0,
+            pending: 0,
+            inProgress: 0,
+            overdue: 0,
+            rework: 0,
+            reworkLoops: 0,
+            deliveryScore: null
+        };
         mine.forEach(t => {
             if (isCancelled(t.status)) return;
             const created = toTs(t.createdAt || t.created);
@@ -696,22 +708,37 @@
             const inRange = v => v >= period.fromTs && v <= period.toTs;
             const touches = inRange(created) || inRange(updated) || inRange(completed) || inRange(due);
             const done = isDone(t.status);
+            const internal = isInternalTaskObj(t, t.id || t.taskId);
 
             if (done) {
                 const when = completed || updated || due;
                 if (!(when ? inRange(when) : touches)) return;
                 res.completed++;
                 res.assigned++;
+                if (internal) res.internalAssigned++; else res.jiraAssigned++;
+                const compTs = completed || updated;
+                if (due > 0 && compTs > 0) {
+                    if (compTs <= (due + DAY_MS - 1)) res.onTimeCompleted++;
+                } else {
+                    res.onTimeCompleted++;
+                }
             } else {
                 // Open tasks are "assigned" if they existed by the end of the period.
                 if (created && created > period.toTs) return;
                 res.assigned++;
+                if (internal) res.internalAssigned++; else res.jiraAssigned++;
                 res.pending++;
                 if (isProg(t.status)) res.inProgress++;
                 if (due && dueStr < (period.toTs < nowTs ? localDateStr(period.toTs) : localDateStr(nowTs))) res.overdue++;
             }
-            if (isRework(t.status) || (Number(t.reworkCount) > 0 && touches)) res.rework++;
+            if (isRework(t.status) || (Number(t.reworkCount) > 0 && touches)) {
+                res.rework++;
+                const tidKey = String(t.id || t.taskId || '').trim().toLowerCase();
+                const qcRounds = (qcFailsByTask && qcFailsByTask[tidKey]) || 0;
+                res.reworkLoops += Math.max(1, Number(t.reworkCount) || qcRounds || 1);
+            }
         });
+        res.deliveryScore = res.completed > 0 ? Math.round((res.onTimeCompleted / res.completed) * 100) : null;
         return res;
     }
 
@@ -771,7 +798,9 @@
             rows.push({
                 id: r.id || r.key || '',
                 creator: creator ? nameOf(creator) : (r.assignee || '—'),
+                creatorEmail: creator,
                 reviewer: reviewer ? nameOf(reviewer) : (r.qcUser || '—'),
+                reviewerEmail: reviewer,
                 submissionId: r.taskId || r.id || '—',
                 description: r.taskDesc || (task && task.desc) || '',
                 client,
@@ -782,7 +811,8 @@
                 failureReason: passed === false ? (reasons.join('; ') || fallbackNote || 'Not recorded') : '',
                 reworkRounds: r._roundsSoFar,
                 qcSeconds: Math.max(0, Math.floor(num(r.durationSeconds) || 0)),
-                score: num(r.qcScore)
+                score: num(r.qcScore),
+                rating: num(r.rating)
             });
         });
         rows.sort((a, b) => a.dateTs - b.dateTs);
@@ -794,8 +824,40 @@
             passed,
             failed,
             passRate: (passed + failed) > 0 ? passed / (passed + failed) : null,
-            qcSeconds: rows.reduce((s, r) => s + r.qcSeconds, 0)
+            qcSeconds: rows.reduce((s, r) => s + r.qcSeconds, 0),
+            failsByTask
         };
+    }
+
+    function resolvePrevPeriod(period) {
+        if (period.isFullMonth) {
+            const pStart = parseDateStr(period.fromStr);
+            const prevFrom = new Date(pStart.getFullYear(), pStart.getMonth() - 1, 1);
+            const prevTo = new Date(pStart.getFullYear(), pStart.getMonth(), 0);
+            return {
+                fromTs: new Date(prevFrom.getFullYear(), prevFrom.getMonth(), prevFrom.getDate()).getTime(),
+                toTs: new Date(prevTo.getFullYear(), prevTo.getMonth(), prevTo.getDate(), 23, 59, 59, 999).getTime()
+            };
+        }
+        const spanMs = Math.max(DAY_MS, period.toTs - period.fromTs + 1);
+        const prevToTs = period.fromTs - 1;
+        return { fromTs: prevToTs - spanMs + 1, toTs: prevToTs };
+    }
+
+    function summarizeQcRows(rows) {
+        const list = rows || [];
+        const passed = list.filter(r => r.result === 'Pass').length;
+        const failed = list.filter(r => r.result === 'Fail').length;
+        const passRate = (passed + failed) > 0 ? passed / (passed + failed) : null;
+        const scored = list.filter(r => r.score !== null && isFinite(r.score));
+        const qcScore = scored.length
+            ? Math.round(scored.reduce((s, r) => s + r.score, 0) / scored.length)
+            : (passRate !== null ? Math.round(passRate * 100) : null);
+        const rated = list.filter(r => r.rating !== null && r.rating > 0);
+        const qcRating = rated.length
+            ? Math.round((rated.reduce((s, r) => s + r.rating, 0) / rated.length) * 10) / 10
+            : null;
+        return { reviews: list.length, passed, failed, qcScore, qcRating };
     }
 
     function mergedIntervalSeconds(intervals) {
@@ -1025,16 +1087,16 @@
         const categoryTotals = {};
         entries.forEach(l => { categoryTotals[l.category] = (categoryTotals[l.category] || 0) + l.seconds; });
 
-        // ── Task performance
-        const performance = reportEmails.map(email => Object.assign({ employee: nameOf(email), email }, auditTasks(ctx, email, period, f, nowTs)));
-        const perfTotals = performance.reduce((t, r) => {
-            ['assigned', 'completed', 'pending', 'inProgress', 'overdue', 'rework'].forEach(k => { t[k] += r[k]; });
-            return t;
-        }, { assigned: 0, completed: 0, pending: 0, inProgress: 0, overdue: 0, rework: 0 });
-
         // ── QC & shoots
         const qc = buildQc(ctx, scope, f, period, taskMap, dir);
         const shoots = buildShoots(ctx, scope, f, period, periodLogs.filter(l => f.employee === 'all' || l.email === f.employee), dir);
+
+        // ── Task performance
+        const performance = reportEmails.map(email => Object.assign({ employee: nameOf(email), email }, auditTasks(ctx, email, period, f, nowTs, qc.failsByTask)));
+        const perfTotals = performance.reduce((t, r) => {
+            ['assigned', 'jiraAssigned', 'internalAssigned', 'completed', 'onTimeCompleted', 'pending', 'inProgress', 'overdue', 'rework', 'reworkLoops'].forEach(k => { t[k] += r[k]; });
+            return t;
+        }, { assigned: 0, jiraAssigned: 0, internalAssigned: 0, completed: 0, onTimeCompleted: 0, pending: 0, inProgress: 0, overdue: 0, rework: 0, reworkLoops: 0 });
 
         // ── Attendance rows
         const attendanceRows = team.map(r => ({
@@ -1049,6 +1111,132 @@
             missingCheckout: r.attendance ? r.attendance.missingCheckout : 0
         }));
         const attendanceHasData = attendanceRows.some(r => r.presentDays > 0);
+
+        // ── Employee Scorecard (Monthly Report style summary + per-employee rows)
+        const prevPeriod = resolvePrevPeriod(period);
+        const prevPeriodLogs = scopedLogs.filter(l => l.dateTs >= prevPeriod.fromTs && l.dateTs <= prevPeriod.toTs);
+        const prevEntries = prevPeriodLogs.filter(l =>
+            (f.employee === 'all' || l.email === f.employee) &&
+            (f.client === 'all' || l.client === f.client) &&
+            (f.category === 'all' || l.category === f.category) &&
+            (f.source === 'all' || l.source === f.source)
+        );
+        const prevSecByEmail = {};
+        prevEntries.forEach(l => { prevSecByEmail[l.email] = (prevSecByEmail[l.email] || 0) + l.seconds; });
+
+        const perfByEmail = new Map(performance.map(p => [p.email, p]));
+        const attByEmail = new Map(attendanceRows.map(a => [a.email, a]));
+        const qcByCreator = new Map();
+        qc.rows.forEach(r => {
+            if (!r.creatorEmail) return;
+            if (!qcByCreator.has(r.creatorEmail)) qcByCreator.set(r.creatorEmail, []);
+            qcByCreator.get(r.creatorEmail).push(r);
+        });
+
+        const scorecardRows = team.map(r => {
+            const p = perfByEmail.get(r.email) || { assigned: 0, jiraAssigned: 0, internalAssigned: 0, completed: 0, onTimeCompleted: 0, pending: 0, inProgress: 0, overdue: 0, rework: 0, reworkLoops: 0, deliveryScore: null };
+            const a = attByEmail.get(r.email) || { workingDays: r.workingDays, presentDays: 0, leaveDays: r.leaveDays, lateArrivals: 0, breakSec: 0, workSec: 0, missingCheckout: 0 };
+            const empQc = summarizeQcRows(qcByCreator.get(r.email) || []);
+            const absentDays = Math.max(0, (a.workingDays || 0) - (a.presentDays || 0));
+            const avgDailyBreakMins = a.presentDays > 0 ? Math.round(a.breakSec / 60 / a.presentDays) : 0;
+            const prevLoggedSec = prevSecByEmail[r.email] || 0;
+            const prevAudit = auditTasks(ctx, r.email, prevPeriod, f, nowTs, qc.failsByTask);
+            const hasPrevData = prevLoggedSec > 0 || prevAudit.completed > 0;
+            return {
+                email: r.email,
+                employee: r.employee,
+                role: r.role,
+                totalAssigned: p.assigned,
+                jiraAssigned: p.jiraAssigned,
+                internalAssigned: p.internalAssigned,
+                completed: p.completed,
+                onTimeCompleted: p.onTimeCompleted,
+                pending: p.pending,
+                inProgress: p.inProgress,
+                overdue: p.overdue,
+                rework: p.rework,
+                reworkLoops: p.reworkLoops,
+                loggedSec: r.loggedSec,
+                loggedHours: round2(hours(r.loggedSec)),
+                workingDays: a.workingDays,
+                presentDays: a.presentDays,
+                absentDays,
+                lateArrivals: a.lateArrivals,
+                leaveDays: r.leaveDays,
+                breakSec: a.breakSec,
+                avgDailyBreakMins,
+                qcReviews: empQc.reviews,
+                qcPassed: empQc.passed,
+                qcFailed: empQc.failed,
+                qcScore: empQc.qcScore,
+                qcRating: empQc.qcRating,
+                deliveryScore: p.deliveryScore,
+                comparison: {
+                    prevLoggedSec,
+                    prevCompleted: prevAudit.completed,
+                    deltaCompleted: hasPrevData ? p.completed - prevAudit.completed : null,
+                    deltaWorkPct: prevLoggedSec > 0 ? Math.round(((r.loggedSec - prevLoggedSec) / prevLoggedSec) * 100) : null,
+                    hasPrevData
+                }
+            };
+        });
+
+        const sumAgg = scorecardRows.reduce((acc, r) => {
+            acc.workingDays += r.workingDays;
+            acc.presentDays += r.presentDays;
+            acc.absentDays += r.absentDays;
+            acc.lateArrivals += r.lateArrivals;
+            acc.breakSec += r.breakSec;
+            acc.prevLoggedSec += r.comparison.prevLoggedSec;
+            acc.prevCompleted += r.comparison.prevCompleted;
+            return acc;
+        }, { workingDays: 0, presentDays: 0, absentDays: 0, lateArrivals: 0, breakSec: 0, prevLoggedSec: 0, prevCompleted: 0 });
+
+        const summaryQcRows = f.employee === 'all' ? qc.rows : (qcByCreator.get(f.employee) || []);
+        const summaryQc = summarizeQcRows(summaryQcRows);
+        const summaryHasPrev = sumAgg.prevLoggedSec > 0 || sumAgg.prevCompleted > 0;
+        const todayStart = new Date(new Date(nowTs).getFullYear(), new Date(nowTs).getMonth(), new Date(nowTs).getDate()).getTime();
+        const periodStatus = period.mode === 'custom'
+            ? 'Custom Range Period'
+            : (period.inProgress ? 'In-Progress Period' : (period.toTs < todayStart ? 'Completed Period' : 'Upcoming Period'));
+
+        const scorecard = {
+            periodStatus,
+            summary: {
+                totalAssigned: perfTotals.assigned,
+                jiraAssigned: perfTotals.jiraAssigned,
+                internalAssigned: perfTotals.internalAssigned,
+                completed: perfTotals.completed,
+                onTimeCompleted: perfTotals.onTimeCompleted,
+                pending: perfTotals.pending,
+                inProgress: perfTotals.inProgress,
+                overdue: perfTotals.overdue,
+                rework: perfTotals.rework,
+                reworkLoops: perfTotals.reworkLoops,
+                loggedSec: totalSec,
+                loggedHours: round2(hours(totalSec)),
+                workingDays: sumAgg.workingDays,
+                presentDays: sumAgg.presentDays,
+                absentDays: sumAgg.absentDays,
+                lateArrivals: sumAgg.lateArrivals,
+                breakSec: sumAgg.breakSec,
+                avgDailyBreakMins: sumAgg.presentDays > 0 ? Math.round(sumAgg.breakSec / 60 / sumAgg.presentDays) : 0,
+                qcReviews: summaryQc.reviews,
+                qcPassed: summaryQc.passed,
+                qcFailed: summaryQc.failed,
+                qcScore: summaryQc.qcScore,
+                qcRating: summaryQc.qcRating,
+                deliveryScore: perfTotals.completed > 0 ? Math.round((perfTotals.onTimeCompleted / perfTotals.completed) * 100) : null,
+                comparison: {
+                    prevLoggedSec: sumAgg.prevLoggedSec,
+                    prevCompleted: sumAgg.prevCompleted,
+                    deltaCompleted: summaryHasPrev ? perfTotals.completed - sumAgg.prevCompleted : null,
+                    deltaWorkPct: sumAgg.prevLoggedSec > 0 ? Math.round(((totalSec - sumAgg.prevLoggedSec) / sumAgg.prevLoggedSec) * 100) : null,
+                    hasPrevData: summaryHasPrev
+                }
+            },
+            rows: scorecardRows
+        };
 
         const sessions = entries.filter(l => l.entryType === 'Session').length;
 
@@ -1172,6 +1360,7 @@
             shoots,
             attendance: { rows: attendanceRows, hasData: attendanceHasData },
             leavesSummary,
+            scorecard,
             notes
         };
     }

@@ -19,6 +19,7 @@
     const CHART_COLORS = ['#4F46E5', '#0EA5E9', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899', '#14B8A6', '#64748B', '#84CC16', '#F97316', '#06B6D4'];
     const TABS = [
         ['overview', 'Overview & Charts'],
+        ['scorecard', 'Employee Scorecard'],
         ['team', 'Team Summary'],
         ['leaves', 'Leave Summary'],
         ['clients', 'Client Summary'],
@@ -58,6 +59,10 @@
     }
     const h2 = sec => (sec / 3600);
     const fmtH = sec => (sec === null || sec === undefined) ? 'N/A' : `${h2(sec).toFixed(2)} h`;
+    const fmtHm = sec => {
+        const s = Math.max(0, Math.floor(sec || 0));
+        return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+    };
     const fmtPct = v => (v === null || v === undefined) ? 'N/A' : `${(v * 100).toFixed(1)}%`;
     const fmtNum = v => (v === null || v === undefined) ? 'N/A' : String(v);
     const fmtTime = ts => ts ? new Date(ts).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true }) : '—';
@@ -487,6 +492,7 @@
         const body = $('or-tab-body');
         const r = {
             overview: renderOverview,
+            scorecard: renderScorecard,
             team: renderTeam,
             leaves: renderLeaveSummary,
             clients: renderClients,
@@ -500,6 +506,234 @@
         }[state.tab] || renderOverview;
         body.innerHTML = r(m);
         if (state.tab === 'overview') drawCharts(m);
+    }
+
+    function resolvePeriodJiraKey(m) {
+        if (m.period.isFullMonth && m.period.fromStr) {
+            const [y, mo] = m.period.fromStr.split('-').map(Number);
+            const mappings = Array.isArray(window.jiraProjectMappings) ? window.jiraProjectMappings : [];
+            const match = mappings.find(mp => Number(mp.month) === mo && (mp.year === 'all' || !mp.year || Number(mp.year) === y) && mp.projectKey);
+            if (match) return String(match.projectKey).toUpperCase();
+            return new Date(y, mo - 1, 1).toLocaleDateString('en-US', { month: 'short' }).toUpperCase();
+        }
+        return (window.JIRA && window.JIRA.projectKey) ? String(window.JIRA.projectKey).toUpperCase() : 'ALL';
+    }
+
+    function renderScorecard(m) {
+        const sc = m.scorecard || { summary: {}, rows: [], periodStatus: 'Reporting Period' };
+        const s = sc.summary || {};
+        const prev = s.comparison || {};
+        const isAll = m.filters.employee === 'all';
+        const singleRow = !isAll && sc.rows.length === 1 ? sc.rows[0] : null;
+        const empName = singleRow ? singleRow.employee : (isAll ? 'All Employees' : ((m.options.employees.find(e => e.email === m.filters.employee) || {}).name || m.filters.employee));
+        const empRole = singleRow ? (singleRow.role || 'Team Member') : `${m.kpis.employeeCount} team member${m.kpis.employeeCount === 1 ? '' : 's'} in scope`;
+
+        const statusBadgeCls = sc.periodStatus === 'Completed Period'
+            ? 'bg-purple-50 text-purple-700 border-purple-200'
+            : sc.periodStatus === 'In-Progress Period'
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : 'bg-indigo-50 text-indigo-700 border-indigo-200';
+
+        const lastUpdatedStr = new Date(m.generatedAt || Date.now()).toLocaleString('en-US', {
+            day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true
+        });
+        const jiraKey = resolvePeriodJiraKey(m);
+
+        const banner = `
+            <div class="bg-slate-50/90 rounded-2xl px-4 py-3 border border-slate-200/70 flex flex-col xl:flex-row items-start xl:items-center justify-between gap-2.5 text-xs mb-5">
+                <div class="flex items-center gap-2.5 flex-wrap">
+                    <div class="flex items-center gap-1.5 text-slate-600">
+                        <span class="font-bold text-slate-400 uppercase text-[10px] tracking-wider">Reporting Period:</span>
+                        <strong class="text-slate-800 font-bold">${esc(m.period.label)} (${esc(m.period.fromStr)} – ${esc(m.period.toStr)})</strong>
+                    </div>
+                    <span class="text-slate-300 hidden sm:inline">|</span>
+                    <div class="flex items-center gap-1.5 text-slate-600">
+                        <span class="font-bold text-slate-400 uppercase text-[10px] tracking-wider">Employee:</span>
+                        <strong class="text-purple-700 font-bold">${esc(empName)}</strong>
+                        <span class="text-slate-500 text-[11px]">(${esc(empRole)})</span>
+                    </div>
+                    <span class="text-slate-300 hidden sm:inline">|</span>
+                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border ${statusBadgeCls}">
+                        ${esc(sc.periodStatus || 'Reporting Period')}
+                    </span>
+                </div>
+                <div class="flex items-center gap-3 flex-wrap text-slate-500 text-[11px]">
+                    <span class="flex items-center gap-1 font-medium">
+                        <iconify-icon icon="solar:clock-circle-linear" width="13" class="text-slate-400"></iconify-icon>
+                        Last Updated: ${esc(lastUpdatedStr)} (Asia/Kolkata)
+                    </span>
+                    <span class="flex items-center gap-1.5 text-emerald-700 font-semibold bg-emerald-50 px-2.5 py-0.5 rounded-lg border border-emerald-200/80">
+                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                        Jira Synced: ${esc(jiraKey)}
+                    </span>
+                </div>
+            </div>`;
+
+        const compCompletedSub = prev.hasPrevData && prev.deltaCompleted !== null
+            ? `${prev.deltaCompleted >= 0 ? '+' : ''}${prev.deltaCompleted} vs last month`
+            : 'Completed in period';
+        const compWorkSub = prev.hasPrevData && prev.deltaWorkPct !== null
+            ? `${prev.deltaWorkPct >= 0 ? '+' : ''}${prev.deltaWorkPct}% vs last month`
+            : `${m.kpis.timeEntries} work sessions`;
+        const attSub = m.period.inProgress
+            ? `${s.absentDays} absent so far, ${s.lateArrivals} late`
+            : `${s.absentDays} absent, ${s.lateArrivals} late`;
+        const qcSub = s.qcRating !== null
+            ? `Avg rating: ${Number(s.qcRating).toFixed(1)}/5.0`
+            : (s.qcReviews ? `${s.qcPassed} pass / ${s.qcFailed} fail` : 'No QC evaluations');
+
+        const cards = [
+            { label: 'Total Assigned Tasks', val: fmtNum(s.totalAssigned || 0), sub: `${s.jiraAssigned || 0} Jira + ${s.internalAssigned || 0} Internal`, icon: 'solar:clipboard-list-bold-duotone', color: 'text-purple-600 bg-purple-50' },
+            { label: 'Jira Assigned Tasks', val: fmtNum(s.jiraAssigned || 0), sub: 'Client deliverables', icon: 'solar:widget-bold-duotone', color: 'text-indigo-600 bg-indigo-50' },
+            { label: 'Internal Assigned Tasks', val: fmtNum(s.internalAssigned || 0), sub: 'Learning, meetings, admin', icon: 'solar:document-text-bold-duotone', color: 'text-fuchsia-600 bg-fuchsia-50' },
+            { label: 'Completed Tasks', val: fmtNum(s.completed || 0), sub: compCompletedSub, icon: 'solar:check-circle-bold-duotone', color: 'text-emerald-600 bg-emerald-50' },
+            { label: 'Pending Tasks', val: fmtNum(s.pending || 0), sub: `${s.inProgress || 0} currently in-progress`, icon: 'solar:hourglass-bold-duotone', color: 'text-amber-600 bg-amber-50' },
+            { label: 'In-Progress Tasks', val: fmtNum(s.inProgress || 0), sub: 'Active work in pipeline', icon: 'solar:stopwatch-play-bold-duotone', color: 'text-blue-600 bg-blue-50' },
+            { label: 'Rework Tasks', val: fmtNum(s.rework || 0), sub: `${s.reworkLoops || 0} total rework loops`, icon: 'solar:refresh-circle-bold-duotone', color: 'text-rose-600 bg-rose-50' },
+            { label: 'Total Working Hours', val: `${Number(s.loggedHours || 0).toFixed(1)}h`, sub: compWorkSub, icon: 'solar:clock-circle-bold-duotone', color: 'text-purple-600 bg-purple-50' },
+            { label: 'Attendance Days', val: `${s.presentDays || 0} / ${s.workingDays || 0}`, sub: attSub, icon: 'solar:calendar-check-bold-duotone', color: 'text-teal-600 bg-teal-50' },
+            { label: 'Total Break Time', val: fmtHm(s.breakSec || 0), sub: `Avg ${s.avgDailyBreakMins || 0}m / present day`, icon: 'solar:cup-bold-duotone', color: 'text-orange-600 bg-orange-50' },
+            { label: 'QC Score', val: s.qcScore !== null && s.qcScore !== undefined ? `${s.qcScore}%` : 'N/A', sub: qcSub, icon: 'solar:shield-check-bold-duotone', color: 'text-violet-600 bg-violet-50' },
+            { label: 'Delivery Score', val: s.deliveryScore !== null && s.deliveryScore !== undefined ? `${s.deliveryScore}%` : 'N/A', sub: s.completed ? 'On-time delivery performance' : 'No completed tasks', icon: 'solar:rocket-bold-duotone', color: 'text-emerald-600 bg-emerald-50' }
+        ];
+
+        const cardsHtml = `
+            <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3.5 mb-6">
+                ${cards.map(c => `
+                    <div class="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm hover:shadow-md transition-all flex flex-col justify-between">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-xs font-semibold text-slate-500 leading-snug">${esc(c.label)}</span>
+                            <div class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${c.color}">
+                                <iconify-icon icon="${c.icon}" width="18"></iconify-icon>
+                            </div>
+                        </div>
+                        <div class="mt-3">
+                            <p class="text-2xl font-black text-slate-900 tracking-tight">${esc(c.val)}</p>
+                            <p class="text-[11px] font-medium text-slate-400 mt-0.5 truncate" title="${esc(c.sub)}">${esc(c.sub)}</p>
+                        </div>
+                    </div>`).join('')}
+            </div>`;
+
+        if (!isAll) {
+            const backBtn = m.scope.level !== 'employee'
+                ? `<div class="mb-4 flex items-center justify-between">
+                        <h4 class="text-xs font-black uppercase tracking-wider text-slate-500">Individual Employee Breakdown</h4>
+                        <button type="button" onclick="OneReport.setFilter('employee', 'all')"
+                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 transition-all cursor-pointer">
+                            <iconify-icon icon="solar:users-group-rounded-bold" width="14"></iconify-icon>
+                            Show All Employees
+                        </button>
+                   </div>`
+                : '';
+
+            const teamRow = m.team[0];
+            const topClientsHtml = m.clients.length
+                ? m.clients.slice(0, 6).map(c => `
+                    <div class="flex items-center justify-between py-2 border-b border-slate-100 last:border-0 text-xs">
+                        <span class="font-semibold text-slate-800 truncate pr-2">${esc(c.client)}</span>
+                        <span class="font-bold text-slate-600 tabular-nums whitespace-nowrap">${esc(fmtH(c.seconds))} <span class="text-slate-400 font-normal">(${esc(fmtPct(c.share))})</span></span>
+                    </div>`).join('')
+                : '<p class="text-xs text-slate-400 py-4 text-center">No client hours logged in this period.</p>';
+
+            const detailSplit = `
+                ${backBtn}
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                    <div class="rounded-2xl border border-slate-100 p-4 bg-slate-50/40">
+                        <h4 class="text-xs font-black uppercase tracking-wider text-slate-500 mb-3">Client & Work-Type Time Allocation</h4>
+                        <div class="grid grid-cols-3 gap-2.5 mb-3">
+                            <div class="rounded-xl bg-white p-2.5 border border-slate-100">
+                                <div class="text-[10px] font-bold uppercase text-slate-400">Client</div>
+                                <div class="text-sm font-black text-indigo-600">${esc(fmtH(m.kpis.clientSec))}</div>
+                            </div>
+                            <div class="rounded-xl bg-white p-2.5 border border-slate-100">
+                                <div class="text-[10px] font-bold uppercase text-slate-400">Internal</div>
+                                <div class="text-sm font-black text-slate-700">${esc(fmtH(m.kpis.internalSec))}</div>
+                            </div>
+                            <div class="rounded-xl bg-white p-2.5 border border-slate-100">
+                                <div class="text-[10px] font-bold uppercase text-slate-400">Business Dev.</div>
+                                <div class="text-sm font-black text-emerald-600">${esc(fmtH(m.kpis.bdSec))}</div>
+                            </div>
+                        </div>
+                        <div class="bg-white rounded-xl border border-slate-100 px-3 py-1">${topClientsHtml}</div>
+                    </div>
+                    <div class="rounded-2xl border border-slate-100 p-4 bg-slate-50/40">
+                        <h4 class="text-xs font-black uppercase tracking-wider text-slate-500 mb-3">Delivery, Quality & Capacity Snapshot</h4>
+                        <div class="grid grid-cols-2 gap-2.5">
+                            <div class="rounded-xl bg-white p-3 border border-slate-100">
+                                <div class="text-[10px] font-bold uppercase text-slate-400">On-Time Completions</div>
+                                <div class="text-sm font-black text-emerald-700">${esc(`${s.onTimeCompleted || 0} / ${s.completed || 0}`)}</div>
+                            </div>
+                            <div class="rounded-xl bg-white p-3 border border-slate-100">
+                                <div class="text-[10px] font-bold uppercase text-slate-400">Overdue Open Tasks</div>
+                                <div class="text-sm font-black text-rose-600">${esc(fmtNum(s.overdue || 0))}</div>
+                            </div>
+                            <div class="rounded-xl bg-white p-3 border border-slate-100">
+                                <div class="text-[10px] font-bold uppercase text-slate-400">QC Pass / Fail</div>
+                                <div class="text-sm font-black text-slate-800">${esc(s.qcReviews ? `${s.qcPassed} / ${s.qcFailed}` : 'N/A')}</div>
+                            </div>
+                            <div class="rounded-xl bg-white p-3 border border-slate-100">
+                                <div class="text-[10px] font-bold uppercase text-slate-400">Leave Days / Capacity</div>
+                                <div class="text-sm font-black text-slate-800">${esc(teamRow ? `${fmtNum(teamRow.leaveDays)}d · ${fmtH(teamRow.availableSec)}` : 'N/A')}</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>`;
+            return banner + cardsHtml + detailSplit;
+        }
+
+        const rowsHtml = sc.rows.map(r => {
+            const qcLabel = r.qcScore !== null ? `${r.qcScore}%${r.qcRating !== null ? ` (${r.qcRating.toFixed(1)}★)` : ''}` : 'N/A';
+            const delLabel = r.deliveryScore !== null ? `${r.deliveryScore}%` : 'N/A';
+            const attLabel = `${r.presentDays} / ${r.workingDays}${r.lateArrivals ? ` (${r.lateArrivals}L)` : ''}`;
+            return [
+                `<div class="font-semibold text-slate-900">${esc(r.employee)}</div><div class="text-[11px] text-slate-400">${esc(r.role)}</div>`,
+                r.totalAssigned,
+                r.jiraAssigned,
+                r.internalAssigned,
+                r.completed,
+                r.pending,
+                r.inProgress,
+                `${r.rework} (${r.reworkLoops})`,
+                `${r.loggedHours.toFixed(1)}h`,
+                attLabel,
+                fmtHm(r.breakSec),
+                qcLabel,
+                delLabel,
+                `<button type="button" onclick="OneReport.setFilter('employee', '${esc(r.email)}')" class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-bold cursor-pointer">View</button>`
+            ];
+        });
+
+        const foot = [
+            'Total / Avg',
+            s.totalAssigned || 0,
+            s.jiraAssigned || 0,
+            s.internalAssigned || 0,
+            s.completed || 0,
+            s.pending || 0,
+            s.inProgress || 0,
+            `${s.rework || 0} (${s.reworkLoops || 0})`,
+            `${Number(s.loggedHours || 0).toFixed(1)}h`,
+            `${s.presentDays || 0} / ${s.workingDays || 0}`,
+            fmtHm(s.breakSec || 0),
+            s.qcScore !== null && s.qcScore !== undefined ? `${s.qcScore}%` : 'N/A',
+            s.deliveryScore !== null && s.deliveryScore !== undefined ? `${s.deliveryScore}%` : 'N/A',
+            ''
+        ];
+
+        const tbl = `
+            <div class="mt-2">
+                <div class="flex items-center justify-between mb-3">
+                    <h4 class="text-xs font-black uppercase tracking-wider text-slate-500">Employee Monthly Scorecard Breakdown (${sc.rows.length})</h4>
+                    <span class="text-[11px] text-slate-400">Click "View" on any employee to inspect their individual 12-card scorecard</span>
+                </div>
+                ${table(
+                    ['Employee', 'Total', 'Jira', 'Internal', 'Completed', 'Pending', 'In Prog.', 'Rework (Loops)', 'Hours', 'Attendance', 'Break Time', 'QC Score', 'Delivery', 'Action'],
+                    rowsHtml,
+                    { right: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], foot }
+                )}
+            </div>`;
+
+        return banner + cardsHtml + tbl;
     }
 
     function canManageOneReportLeaves() {
@@ -1066,6 +1300,7 @@
         const wsPerf = wb.addWorksheet('Task Performance');
         const wsQc = wb.addWorksheet('QC Report');
         const wsShoot = wb.addWorksheet('Shoot Report');
+        const wsScorecard = wb.addWorksheet('Employee Scorecard');
 
         // ── Setup
         title(wsSetup, 'Report Setup', subtitle, 7);
@@ -1382,6 +1617,54 @@
         wsShoot.getCell(`A${sNote}`).value = 'Shoot duration counts overlapping crew time once. Production hours = person-hours logged on the shoot. Editing hours are N/A: edit tasks are not linked to shoots in the source data.';
         wsShoot.getCell(`A${sNote}`).font = { italic: true, size: 9, color: { argb: 'FF64748B' } };
 
+        // ── Employee Scorecard
+        const sc = m.scorecard || { summary: {}, rows: [] };
+        const scRows = sc.rows || [];
+        title(wsScorecard, 'Employee Scorecard', subtitle, 21);
+        header(wsScorecard, 4, [
+            'Employee', 'Email', 'Role', 'Total Assigned', 'Jira Assigned', 'Internal Assigned',
+            'Completed', 'Pending', 'In Progress', 'Rework Tasks', 'Rework Loops',
+            'Working Hours (h)', 'Present Days', 'Working Days', 'Absent Days', 'Late Arrivals',
+            'Break Time (h)', 'Avg Break (m/day)', 'QC Score (%)', 'QC Rating', 'Delivery Score (%)'
+        ], [24, 28, 28, 13, 13, 15, 11, 10, 11, 13, 13, 16, 12, 13, 12, 12, 14, 16, 13, 11, 15]);
+        if (scRows.length) {
+            scRows.forEach((sr, i) => {
+                const rr = 5 + i;
+                const row = wsScorecard.getRow(rr);
+                row.values = [
+                    sr.employee, sr.email, sr.role, sr.totalAssigned, sr.jiraAssigned, sr.internalAssigned,
+                    sr.completed, sr.pending, sr.inProgress, sr.rework, sr.reworkLoops,
+                    hrs(sr.loggedSec), sr.presentDays, sr.workingDays, sr.absentDays, sr.lateArrivals,
+                    hrs(sr.breakSec), sr.avgDailyBreakMins,
+                    sr.qcScore === null ? 'N/A' : sr.qcScore,
+                    sr.qcRating === null ? 'N/A' : sr.qcRating,
+                    sr.deliveryScore === null ? 'N/A' : sr.deliveryScore
+                ];
+                row.getCell(12).numFmt = FMT_H;
+                row.getCell(17).numFmt = FMT_H;
+            });
+            const scLast = 4 + scRows.length;
+            styleBody(wsScorecard, 5, scLast, 21);
+            const scTot = scLast + 1;
+            const scSum = sc.summary || {};
+            wsScorecard.getCell(scTot, 1).value = 'TOTAL / AVG';
+            [['D', scSum.totalAssigned || 0], ['E', scSum.jiraAssigned || 0], ['F', scSum.internalAssigned || 0],
+                ['G', scSum.completed || 0], ['H', scSum.pending || 0], ['I', scSum.inProgress || 0],
+                ['J', scSum.rework || 0], ['K', scSum.reworkLoops || 0], ['L', hrs(scSum.loggedSec || 0)],
+                ['M', scSum.presentDays || 0], ['N', scSum.workingDays || 0], ['O', scSum.absentDays || 0],
+                ['P', scSum.lateArrivals || 0], ['Q', hrs(scSum.breakSec || 0)]].forEach(([col, val]) => {
+                wsScorecard.getCell(`${col}${scTot}`).value = f(`SUM(${col}5:${col}${scLast})`, val);
+                if (col === 'L' || col === 'Q') wsScorecard.getCell(`${col}${scTot}`).numFmt = FMT_H;
+            });
+            wsScorecard.getCell(`R${scTot}`).value = scSum.avgDailyBreakMins || 0;
+            wsScorecard.getCell(`S${scTot}`).value = scSum.qcScore === null || scSum.qcScore === undefined ? 'N/A' : scSum.qcScore;
+            wsScorecard.getCell(`T${scTot}`).value = scSum.qcRating === null || scSum.qcRating === undefined ? 'N/A' : scSum.qcRating;
+            wsScorecard.getCell(`U${scTot}`).value = scSum.deliveryScore === null || scSum.deliveryScore === undefined ? 'N/A' : scSum.deliveryScore;
+            totalRow(wsScorecard, scTot, 21);
+        } else {
+            wsScorecard.getCell('A5').value = 'No scorecard data for the selected filters.';
+        }
+
         // ── Report Overview
         title(wsOverview, `${BRAND.name} – One Report`, subtitle, 4);
         wsOverview.getColumn(1).width = 34;
@@ -1460,6 +1743,7 @@
             ['Task Performance', 'Assigned, completed, pending, in-progress, overdue and rework task counts per employee.'],
             ['QC Report', 'Every QC review in the period with pass/fail result, failure reasons, rework rounds and QC time.'],
             ['Shoot Report', 'Shoots scheduled in the period. Shoot duration counts overlapping crew time once.'],
+            ['Employee Scorecard', 'Per-employee executive scorecard: Jira vs Internal task counts, rework loops, hours, attendance days, break time, QC score and on-time delivery score.'],
             ['Entry Type', `"${window.OneReportEngine.AGGREGATE_LABEL}" rows are imported monthly totals, not individual work sessions. They count towards hours but have no start/end time.`],
             ['Breaks', 'Breaks are never counted as work hours.']
         ].forEach(([k, v], i) => {
@@ -1828,6 +2112,38 @@
                 head: ['Employee', 'Working days', 'Official leaves', 'Sat. off', 'Leave days', 'Available'],
                 body: lsPdf.perEmployee.map(r => [r.employee, r.workingDays, r.officialLeaveDays || 0, r.saturdayOffDays || 0, fmtNum(r.leaveDays), fmtH(r.availableSec)]),
                 numeric: [1, 2, 3, 4, 5], widths: { 0: 140 }
+            });
+
+            const scPdf = m.scorecard || { summary: {}, rows: [] };
+            const scSumPdf = scPdf.summary || {};
+            section('Employee scorecard', 'Task mix (Jira vs Internal), rework loops, attendance, breaks, QC score and on-time delivery.');
+            table({
+                head: ['Employee', 'Tasks (J/I)', 'Done / Pend', 'Rework', 'Hours', 'Attendance', 'Break', 'QC', 'Delivery'],
+                body: (scPdf.rows || []).map(sr => [
+                    sr.employee,
+                    `${sr.totalAssigned} (${sr.jiraAssigned}/${sr.internalAssigned})`,
+                    `${sr.completed} / ${sr.pending}`,
+                    `${sr.rework} (${sr.reworkLoops})`,
+                    `${sr.loggedHours.toFixed(1)}h`,
+                    `${sr.presentDays}/${sr.workingDays}`,
+                    fmtHm(sr.breakSec),
+                    sr.qcScore === null ? 'N/A' : `${sr.qcScore}%`,
+                    sr.deliveryScore === null ? 'N/A' : `${sr.deliveryScore}%`
+                ]),
+                foot: (scPdf.rows || []).length ? [
+                    'Total / Avg',
+                    `${scSumPdf.totalAssigned || 0} (${scSumPdf.jiraAssigned || 0}/${scSumPdf.internalAssigned || 0})`,
+                    `${scSumPdf.completed || 0} / ${scSumPdf.pending || 0}`,
+                    `${scSumPdf.rework || 0} (${scSumPdf.reworkLoops || 0})`,
+                    `${Number(scSumPdf.loggedHours || 0).toFixed(1)}h`,
+                    `${scSumPdf.presentDays || 0}/${scSumPdf.workingDays || 0}`,
+                    fmtHm(scSumPdf.breakSec || 0),
+                    scSumPdf.qcScore === null || scSumPdf.qcScore === undefined ? 'N/A' : `${scSumPdf.qcScore}%`,
+                    scSumPdf.deliveryScore === null || scSumPdf.deliveryScore === undefined ? 'N/A' : `${scSumPdf.deliveryScore}%`
+                ] : null,
+                numeric: [1, 2, 3, 4, 5, 6, 7, 8],
+                widths: { 0: 95 },
+                empty: 'No employee scorecard data for this period.'
             });
 
             // ════════════════ Running header & footer ════════════════

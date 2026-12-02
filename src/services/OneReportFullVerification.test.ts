@@ -321,24 +321,34 @@ describe('One Report – Full End-to-End Accuracy & Export Verification', () => 
         expect(muthuAtt.workSec).toBe(0);
     });
 
-    it('renders all 11 UI tabs cleanly with matching totals and zero errors', async () => {
+    it('renders all 12 UI tabs cleanly with matching totals and zero errors', async () => {
         await win.OneReport.reloadLeaves();
         win.OneReport.setPeriodMode('month');
         win.OneReport.setPeriodValue('month', '2026-11');
 
-        const tabs = ['overview', 'team', 'leaves', 'clients', 'matrix', 'breakdown', 'timelog', 'performance', 'qc', 'shoots', 'attendance'];
+        const tabs = ['overview', 'scorecard', 'team', 'leaves', 'clients', 'matrix', 'breakdown', 'timelog', 'performance', 'qc', 'shoots', 'attendance'];
         tabs.forEach(tab => {
             win.OneReport.switchTab(tab);
             const body = win.document.getElementById('or-tab-body')!.innerHTML;
             expect(body.length).toBeGreaterThan(50);
         });
 
+        // Verify Employee Scorecard tab renders the 12 KPI cards, reporting period banner, and per-employee breakdown
+        win.OneReport.switchTab('scorecard');
+        const scorecardHtml = win.document.getElementById('or-tab-body')!.textContent!;
+        expect(scorecardHtml).toContain('Reporting Period:');
+        expect(scorecardHtml).toContain('Total Assigned Tasks');
+        expect(scorecardHtml).toContain('Jira Assigned Tasks');
+        expect(scorecardHtml).toContain('Internal Assigned Tasks');
+        expect(scorecardHtml).toContain('Delivery Score');
+        expect(scorecardHtml).toContain('Total Break Time');
+
         // Verify KPI cards reflect engine totals (15.50 h total = 55800s; 30m break deducted from Karthika's overlapping session)
         const kpisText = win.document.getElementById('or-kpis')!.textContent!;
         expect(kpisText).toContain('15.50 h');
     });
 
-    it('builds all 13 Excel sheets with reconciled formulas, cached totals, and exact figures', async () => {
+    it('builds all 14 Excel sheets with reconciled formulas, cached totals, and exact figures', async () => {
         await win.OneReport.reloadLeaves();
         win.OneReport.setPeriodMode('month');
         win.OneReport.setPeriodValue('month', '2026-11');
@@ -350,7 +360,8 @@ describe('One Report – Full End-to-End Accuracy & Export Verification', () => 
         expect(wb.sheets.map((s: any) => s.name)).toEqual([
             'Report Overview', 'How to Use', 'Setup', 'Time Log', 'Team Summary',
             'Client Summary', 'Member x Client', 'Task Breakdown', 'Attendance',
-            'Leave Summary', 'Task Performance', 'QC Report', 'Shoot Report'
+            'Leave Summary', 'Task Performance', 'QC Report', 'Shoot Report',
+            'Employee Scorecard'
         ]);
 
         const totalHrs = m.kpis.totalSec / 3600; // 15.5h (3.5 + 3 + 1 + 3 + 3 + 2)
@@ -421,6 +432,14 @@ describe('One Report – Full End-to-End Accuracy & Export Verification', () => 
         const wsShoot = wb.getWorksheet('Shoot Report')!;
         expect(wsShoot.cellVal('F5')).toBeCloseTo(3, 6); // wall duration 3h (not 6h)
         expect(wsShoot.cellVal('G5')).toBeCloseTo(6, 6); // person-hours 6h
+
+        // 7. Employee Scorecard sheet totals & formulas reconcile
+        const wsScorecard = wb.getWorksheet('Employee Scorecard')!;
+        const scTotRow = 4 + m.scorecard.rows.length + 1;
+        expect(wsScorecard.cellVal(`D${scTotRow}`)).toBe(m.scorecard.summary.totalAssigned);
+        expect(wsScorecard.cellVal(`E${scTotRow}`)).toBe(m.scorecard.summary.jiraAssigned);
+        expect(wsScorecard.cellVal(`F${scTotRow}`)).toBe(m.scorecard.summary.internalAssigned);
+        expect(wsScorecard.cellVal(`L${scTotRow}`)).toBeCloseTo(totalHrs, 6);
     });
 
     it('exports CSV with exact totals and formula-injection protection', async () => {
@@ -501,10 +520,40 @@ describe('One Report – Full End-to-End Accuracy & Export Verification', () => 
 
         await win.OneReport.exportPdf();
         expect(savedFiles).toEqual(['VilPower_One_Report_November_2026.pdf']);
-        // 8 detail tables: Team, Client, Task categories, Task perf, QC, Shoots, Attendance, Leave summary
-        expect(autoTableCalls).toHaveLength(8);
+        // 9 detail tables: Team, Client, Task categories, Task perf, QC, Shoots, Attendance, Leave summary, Employee scorecard
+        expect(autoTableCalls).toHaveLength(9);
         // Team summary foot includes total leave days '11'
         expect(autoTableCalls[0].foot[0]).toContain('11');
+    });
+
+    it('computes individual Employee Scorecard metrics (Jira/Internal split, rework loops, QC & delivery score, prev month delta)', async () => {
+        await win.OneReport.reloadLeaves();
+        win.OneReport.setPeriodMode('month');
+        win.OneReport.setPeriodValue('month', '2026-11');
+        win.OneReport.setFilter('employee', 'karthikavilpower@gmail.com');
+        win.OneReport.switchTab('scorecard');
+
+        const m = win.OneReport.getModel();
+        expect(m.scorecard.periodStatus).toBe('Completed Period');
+        expect(m.scorecard.rows).toHaveLength(1);
+        const s = m.scorecard.summary;
+        expect(s.totalAssigned).toBe(1);
+        expect(s.jiraAssigned).toBe(1);
+        expect(s.internalAssigned).toBe(0);
+        expect(s.completed).toBe(1);
+        expect(s.deliveryScore).toBe(100);
+        expect(s.presentDays).toBe(1);
+        expect(s.workingDays).toBe(23);
+        expect(s.absentDays).toBe(22);
+        expect(s.breakSec).toBe(1800);
+        expect(s.avgDailyBreakMins).toBe(30);
+        expect(s.qcReviews).toBe(2);
+        expect(s.qcScore).toBe(50);
+
+        const bodyText = win.document.getElementById('or-tab-body')!.textContent!;
+        expect(bodyText).toContain('Karthika K');
+        expect(bodyText).toContain('Completed Period');
+        expect(bodyText).toContain('Show All Employees');
     });
 
     it('maps half-day leaveDurationLabel ("1st Half" / "2nd Half") properly in openEditLeaveOrgModal', () => {
