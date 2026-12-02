@@ -14183,7 +14183,7 @@
                             <label
                                 class="block text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1.5">Plan
                                 Date</label>
-                            <input id="ap-date" type="date"
+                            <input id="ap-date" type="date" onchange="filterAssignPlanTasks()"
                                 class="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs outline-none focus:ring-4 focus:ring-indigo-500/10 transition-all">
                         </div>
                     </div>
@@ -16926,14 +16926,16 @@
             ];
 
             const DEFAULT_JIRA_PROJECT_MAPPINGS = [
-                { id: 'map-nov', projectKey: 'NOV', month: 11, monthName: 'November', year: '2026', isActive: true },
+                { id: 'map-dec', projectKey: 'DEC', month: 12, monthName: 'December', year: '2026', isActive: true },
+                { id: 'map-nov', projectKey: 'NOV', month: 11, monthName: 'November', year: '2026', isActive: false, forReportingOnly: true },
                 { id: 'map-oct', projectKey: 'OCT', month: 10, monthName: 'October', year: '2026', isActive: false, forReportingOnly: true }
             ];
 
             let jiraProjectMappings = (function () {
-                const novMapping = { id: 'map-nov', projectKey: 'NOV', month: 11, monthName: 'November', year: '2026', isActive: true };
+                const decMapping = { id: 'map-dec', projectKey: 'DEC', month: 12, monthName: 'December', year: '2026', isActive: true };
+                const novMapping = { id: 'map-nov', projectKey: 'NOV', month: 11, monthName: 'November', year: '2026', isActive: false, forReportingOnly: true };
                 const octMapping = { id: 'map-oct', projectKey: 'OCT', month: 10, monthName: 'October', year: '2026', isActive: false, forReportingOnly: true };
-                const defaultMappings = [novMapping, octMapping];
+                const defaultMappings = [decMapping, novMapping, octMapping];
                 try {
                     const cached = localStorage.getItem('worksync_jira_project_mappings');
                     if (cached !== null) {
@@ -16946,7 +16948,7 @@
                 } catch (e) { }
                 try {
                     localStorage.setItem('worksync_jira_project_mappings', JSON.stringify(defaultMappings));
-                    localStorage.setItem('worksync_jira_active_project_key', 'NOV');
+                    localStorage.setItem('worksync_jira_active_project_key', 'DEC');
                 } catch (e) { }
                 return defaultMappings;
             })();
@@ -16959,9 +16961,9 @@
                         if (cached) return cached;
                     } catch (e) { }
                     const activeMap = (jiraProjectMappings || []).find(m => m.isActive);
-                    return activeMap ? activeMap.projectKey : 'NOV';
+                    return activeMap ? activeMap.projectKey : 'DEC';
                 })(),
-                projectKeys: ['NOV', 'OCT'],
+                projectKeys: ['DEC', 'NOV', 'OCT'],
                 apiUrl: '/api/jira',
                 gsUrl: 'https://script.google.com/macros/s/AKfycbwk85wuNOnEYt675Rf-6IMwPJFxmLHW2ONQYigtni6AxU-gIdiNY497wxJHDtmd_XD-/exec',
                 useLocalApi: false
@@ -17806,35 +17808,73 @@
             }
             window.isPlanDateInPeriod = isPlanDateInPeriod;
 
+            const STANDARD_JIRA_MONTH_NUM = {
+                JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUNE: 6,
+                JUL: 7, JULY: 7, AUG: 8, SEP: 9, SEPT: 9, OCT: 10, NOV: 11, DEC: 12
+            };
+
             function isCurrentMonthTask(t, refDateStr, allowFutureMonths) {
                 if (!t || !t.id) return false;
                 const curMonthKey = (refDateStr || (typeof todayIso === 'function' ? todayIso() : new Date().toLocalYMD())).slice(0, 7); // 'YYYY-MM'
+                const curYearNum = parseInt(curMonthKey.slice(0, 4), 10) || new Date().getFullYear();
+                const curMonthNum = parseInt(curMonthKey.slice(5, 7), 10) || (new Date().getMonth() + 1);
                 const tIdUp = String(t.id).toUpperCase().trim();
 
-                // 1. Jira tasks: check project key prefix against registered mappings
-                if (!t.manual && t.taskType !== 'internal' && tIdUp.includes('-')) {
+                // 1. Jira tasks: only match real Jira keys like DEC-1822 (not Firebase push IDs starting with '-')
+                if (!t.manual && t.taskType !== 'internal' && /^[A-Z][A-Z0-9_]*-\d+$/i.test(tIdUp)) {
                     const taskPrefix = tIdUp.split('-')[0].trim();
                     const mappings = (typeof jiraProjectMappings !== 'undefined' && Array.isArray(jiraProjectMappings)) ? jiraProjectMappings : [];
                     const entry = mappings.find(m => String(m.projectKey || '').toUpperCase().trim() === taskPrefix);
                     if (entry) {
                         if (entry.forReportingOnly) return false;
-                        const entryYM = String(entry.year || '2026').padStart(4, '0') + '-' + String(entry.month || '').padStart(2, '0');
+                        const rawYear = String(entry.year || '').trim().toLowerCase();
+                        const resolvedYear = (!rawYear || rawYear === 'all') ? String(curYearNum) : String(entry.year).padStart(4, '0');
+                        const entryYM = resolvedYear + '-' + String(entry.month || '').padStart(2, '0');
                         return allowFutureMonths ? entryYM >= curMonthKey : entryYM === curMonthKey;
+                    }
+                    // Unmapped standard month prefix (e.g. SEP-1188 or DEC-1822 when only OCT/NOV are in Config):
+                    // block past months like SEP and allow current month like DEC.
+                    const stdMonthNum = STANDARD_JIRA_MONTH_NUM[taskPrefix];
+                    if (stdMonthNum) {
+                        let inferredYear = curYearNum;
+                        if (t.postDate && /^\d{4}-\d{2}/.test(String(t.postDate).trim())) {
+                            inferredYear = parseInt(String(t.postDate).trim().slice(0, 4), 10) || curYearNum;
+                        } else if (stdMonthNum === 1 && curMonthNum === 12) {
+                            inferredYear = curYearNum + 1;
+                        } else if (stdMonthNum === 12 && curMonthNum === 1) {
+                            inferredYear = curYearNum - 1;
+                        }
+                        const inferredYM = String(inferredYear).padStart(4, '0') + '-' + String(stdMonthNum).padStart(2, '0');
+                        return allowFutureMonths ? inferredYM >= curMonthKey : inferredYM === curMonthKey;
                     }
                     const activeKey = (typeof JIRA !== 'undefined' && JIRA.projectKey) ? String(JIRA.projectKey).toUpperCase() : 'NOV';
                     return taskPrefix === activeKey;
                 }
 
-                // 2. Manual / Internal tasks: exclude tasks dated or created in past months
+                // 2. Strategy Events (non-Jira ID) / Manual / Internal tasks:
+                // Check postDate / strategy date first when present (a Dec 3 post can have a Nov 29 due date).
+                const postOrStratDate = t.postDate || (t.isStrategyEvent ? t.date : '');
+                if (postOrStratDate) {
+                    const postYM = String(postOrStratDate).trim().slice(0, 7);
+                    if (/^\d{4}-\d{2}$/.test(postYM)) {
+                        return allowFutureMonths ? postYM >= curMonthKey : postYM === curMonthKey;
+                    }
+                }
                 if (t.duedate && String(t.duedate).slice(0, 7) < curMonthKey) {
                     return false;
                 }
-                if (t.postDate && String(t.postDate).slice(0, 7) < curMonthKey) {
-                    return false;
+                // Monthly internal task IDs: e.g. SEP-26-001, OCT-26-002, DEC-26-001
+                const internalMonthMatch = tIdUp.match(/^([A-Z]{3,4})-(\d{2})-\d+$/);
+                if (internalMonthMatch && Object.prototype.hasOwnProperty.call(STANDARD_JIRA_MONTH_NUM, internalMonthMatch[1])) {
+                    const idMonth = STANDARD_JIRA_MONTH_NUM[internalMonthMatch[1]];
+                    const idYear = 2000 + parseInt(internalMonthMatch[2], 10);
+                    const idYM = String(idYear).padStart(4, '0') + '-' + String(idMonth).padStart(2, '0');
+                    return allowFutureMonths ? idYM >= curMonthKey : idYM === curMonthKey;
                 }
                 const cr = Number(t.createdAt || (t.id && /^M-(\d{13})$/i.test(t.id) ? t.id.slice(2) : 0));
                 if (cr > 0) {
-                    const cDate = new Date(cr).toISOString().slice(0, 7);
+                    const crDateObj = new Date(cr);
+                    const cDate = (typeof crDateObj.toLocalYMD === 'function' ? crDateObj.toLocalYMD() : crDateObj.toISOString()).slice(0, 7);
                     if (cDate < curMonthKey) return false;
                 }
 
@@ -20060,6 +20100,8 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
             function collectAllTodayTasksForUser(userEmail, dateStr = todayIso()) {
                 const selectedDate = new Date(dateStr);
                 selectedDate.setHours(0, 0, 0, 0);
+                const curMonthKey = (dateStr || todayIso()).slice(0, 7);
+                const curMonthStart = new Date(curMonthKey + '-01T00:00:00').getTime();
                 const userPlans = dailyPlans[eKey(userEmail)] || {};
                 let plannedTasks = [];
                 const seenIds = new Set();
@@ -20073,6 +20115,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 }
 
                 Object.entries(userPlans).forEach(([taskId, planData]) => {
+                    if (!planData || planData.removed || !planData.date) return;
                     const cleanTaskId = taskId.trim().toLowerCase();
                     let task = allTodayTaskMap.get(cleanTaskId);
                     if (!task && typeof strategyEvents !== 'undefined' && strategyEvents) {
@@ -20098,6 +20141,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         }
                     }
                     if (!task) return;
+                    if (typeof isCurrentMonthTask === 'function' && !isCurrentMonthTask(task, dateStr, true)) return;
 
                     const effectiveTask = { ...task };
                     const linkedJiraId = (effectiveTask.jiraId || (effectiveTask.isStrategyEvent && effectiveTask.id) || '').trim().toLowerCase();
@@ -20112,6 +20156,11 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
 
                     const planDate = new Date(planData.date);
                     planDate.setHours(0, 0, 0, 0);
+                    const tIdUpper = String(effectiveTask.id || '').toUpperCase().trim();
+                    const isExplicitCurOrFutureMonthTask =
+                        (!effectiveTask.manual && effectiveTask.taskType !== 'internal' && /^[A-Z][A-Z0-9_]*-\d+$/i.test(tIdUpper)) ||
+                        Boolean((effectiveTask.postDate || (effectiveTask.isStrategyEvent && effectiveTask.date)) && String(effectiveTask.postDate || effectiveTask.date).slice(0, 7) >= curMonthKey);
+                    if (planDate.getTime() < curMonthStart && !isExplicitCurOrFutureMonthTask) return;
 
                     const isExactDate = planDate.getTime() === selectedDate.getTime();
                     const isCompleted = isDailyPlanCompletedTask(effectiveTask.status);
@@ -20125,6 +20174,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
 
                 // 2. Tasks with duedate matching dateStr
                 tasks.forEach(task => {
+                    if (typeof isCurrentMonthTask === 'function' && !isCurrentMonthTask(task, dateStr)) return;
                     if (assigneeMatches(task, userEmail) && task.duedate === dateStr) {
                         if (!seenIds.has(task.id)) {
                             plannedTasks.push(task);
@@ -20139,6 +20189,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 tasks
                     .filter(task => {
                         if (!task) return false;
+                        if (typeof isCurrentMonthTask === 'function' && !isCurrentMonthTask(task, dateStr)) return false;
                         const s = (task.status || '').trim().toLowerCase();
                         const isThumb = typeof isActualThumbnailTask === 'function' ? isActualThumbnailTask(task) : false;
                         const isRework = s.includes('rework');
@@ -20158,6 +20209,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 tasks
                     .filter(task => {
                         if (!task || !isInternalTask(task)) return false;
+                        if (typeof isCurrentMonthTask === 'function' && !isCurrentMonthTask(task, dateStr)) return false;
                         const s = (task.status || '').trim().toLowerCase();
                         const isThumb = typeof isActualThumbnailTask === 'function' ? isActualThumbnailTask(task) : false;
                         const isRework = s.includes('rework');
@@ -20207,6 +20259,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 }
 
                 Object.entries(userPlans).forEach(([taskId, planData]) => {
+                    if (!planData || planData.removed || !planData.date) return;
                     const cleanTaskId = taskId.trim().toLowerCase();
                     let task = taskMap.get(cleanTaskId);
                     if (!task && typeof strategyEvents !== 'undefined' && strategyEvents) {
@@ -20240,8 +20293,13 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     planDate.setHours(0, 0, 0, 0);
                     const planDateTime = planDate.getTime();
 
-                    // Block carry-overs that originated before the current month started
-                    if (planDateTime < curMonthStart) return;
+                    // Block carry-overs that originated before the current month started,
+                    // unless the task explicitly belongs to the current/upcoming month (e.g. DEC-1822 planned in late Nov)
+                    const tIdUpper = String(task.id || '').toUpperCase().trim();
+                    const isExplicitCurOrFutureMonthTask =
+                        (!task.manual && task.taskType !== 'internal' && /^[A-Z][A-Z0-9_]*-\d+$/i.test(tIdUpper)) ||
+                        Boolean((task.postDate || (task.isStrategyEvent && task.date)) && String(task.postDate || task.date).slice(0, 7) >= curMonthKey);
+                    if (planDateTime < curMonthStart && !isExplicitCurOrFutureMonthTask) return;
 
                     // Use the actual task status from Jira, not local overrides
                     // Always display the current status synced from Jira
@@ -56820,7 +56878,7 @@ async function openNewGroupModal() {
                 let uniquePlans;
                 const dateStr = document.getElementById('dp-date')?.value || todayIso();
                 if (preCollected && Array.isArray(preCollected)) {
-                    uniquePlans = [...preCollected].filter(t => typeof _isCurrentMonthTask === 'function' ? _isCurrentMonthTask(t, dateStr) : true);
+                    uniquePlans = [...preCollected].filter(t => typeof isCurrentMonthTask === 'function' ? isCurrentMonthTask(t, dateStr, true) : true);
                 } else {
                     uniquePlans = [];
                     getDailyPlanTargetUserEmails().forEach(userEmail => {
@@ -60348,40 +60406,60 @@ async function openNewGroupModal() {
                 const dueDateFrom = document.getElementById('ap-due-from')?.value || '';
                 const dueDateTo = document.getElementById('ap-due-to')?.value || '';
 
-                // Pool all tasks including Strategy Events with fast Set lookup
-                let allTaskPool = [...tasks];
+                const refDateStr = document.getElementById('ap-date')?.value || document.getElementById('dp-date')?.value || (typeof todayIso === 'function' ? todayIso() : new Date().toLocalYMD());
+                const isEligibleForPlanMonth = (t) => {
+                    if (!taskEligibleForDailyPlanAllocation(t)) return false;
+                    return typeof isCurrentMonthTask === 'function' ? isCurrentMonthTask(t, refDateStr, true) : true;
+                };
+
+                // Pool current/upcoming-month eligible tasks, then merge Strategy Events scoped to the same month
+                let allTaskPool = (tasks || []).filter(isEligibleForPlanMonth);
                 if (typeof strategyEvents !== 'undefined' && strategyEvents) {
                     const existingTaskIds = new Set();
-                    const existingTaskDescs = new Set();
+                    const existingTaskClientDescKeys = new Set();
                     for (let i = 0; i < allTaskPool.length; i++) {
                         const t = allTaskPool[i];
-                        if (t && t.id) existingTaskIds.add(t.id.toLowerCase());
-                        if (t && t.desc) existingTaskDescs.add(t.desc.toLowerCase());
+                        if (t && t.id) existingTaskIds.add(String(t.id).trim().toLowerCase());
+                        if (t && t.desc) {
+                            existingTaskClientDescKeys.add(`${String(t.client || '').trim().toLowerCase()}__${String(t.desc).trim().toLowerCase()}`);
+                        }
                     }
                     Object.entries(strategyEvents).forEach(([id, ev]) => {
                         if (!ev || !ev.title) return;
-                        const hasJiraMatch = ev.jiraId && existingTaskIds.has(ev.jiraId.toLowerCase());
-                        const hasDescMatch = ev.title && existingTaskDescs.has(ev.title.toLowerCase());
+                        const evId = ev.jiraId || id;
+                        const calculatedDue = ev.duedate || calculateDueDate4DaysBefore(ev.date);
+                        const ownerRaw = String(ev.owner || '').trim();
+                        const ownerUser = (ownerRaw && typeof allUsersMap !== 'undefined')
+                            ? (allUsersMap.get(ownerRaw.toLowerCase()) || null)
+                            : null;
+                        const candidate = {
+                            id: evId,
+                            desc: ev.title,
+                            summary: ev.title,
+                            status: ev.status || 'To Do',
+                            client: ev.client || '',
+                            assignee: ownerUser?.name || ownerRaw,
+                            assigneeEmail: ownerUser?.email || (ownerRaw.includes('@') ? ownerRaw : ''),
+                            owner: ownerRaw,
+                            duedate: calculatedDue,
+                            postDate: ev.date,
+                            isStrategyEvent: true,
+                            eventId: id
+                        };
+                        if (!isEligibleForPlanMonth(candidate)) return;
+
+                        const hasJiraMatch = ev.jiraId && existingTaskIds.has(String(ev.jiraId).trim().toLowerCase());
+                        const clientDescKey = `${String(ev.client || '').trim().toLowerCase()}__${String(ev.title).trim().toLowerCase()}`;
+                        const hasDescMatch = existingTaskClientDescKeys.has(clientDescKey);
                         if (!hasJiraMatch && !hasDescMatch) {
-                            const calculatedDue = ev.duedate || calculateDueDate4DaysBefore(ev.date);
-                            allTaskPool.push({
-                                id: ev.jiraId || id,
-                                desc: ev.title,
-                                summary: ev.title,
-                                status: ev.status || 'To Do',
-                                client: ev.client || '',
-                                assignee: ev.owner || '',
-                                owner: ev.owner || '',
-                                duedate: calculatedDue,
-                                postDate: ev.date,
-                                isStrategyEvent: true,
-                                eventId: id
-                            });
+                            allTaskPool.push(candidate);
+                            existingTaskIds.add(String(evId).trim().toLowerCase());
+                            existingTaskClientDescKeys.add(clientDescKey);
                         }
                     });
                 }
 
-                let filtered = allTaskPool.filter(taskEligibleForDailyPlanAllocation);
+                let filtered = allTaskPool;
 
                 if (clientFilter) filtered = filtered.filter(t => (typeof isMatchingClient === 'function' ? isMatchingClient(t.client, clientFilter) : (t.client === clientFilter)));
                 if (statusFilter) filtered = filtered.filter(t => t.status === statusFilter);
@@ -60438,7 +60516,7 @@ async function openNewGroupModal() {
                     return new Date(a.duedate) - new Date(b.duedate);
                 });
 
-                filtered = filtered.slice(0, 200);
+                filtered = filtered.slice(0, 500);
 
                 if (!filtered.length) {
                     list.innerHTML = `<p class="p-4 text-center text-xs text-slate-400 italic">No tasks found.</p>`;
@@ -60574,7 +60652,12 @@ async function openNewGroupModal() {
                         await Promise.all(selectedTaskIds.map(async taskId => {
                             let task = tasks.find(t => t && t.id && t.id.trim().toLowerCase() === taskId.trim().toLowerCase());
                             if (!task && typeof strategyEvents !== 'undefined' && strategyEvents) {
-                                const ev = strategyEvents[taskId];
+                                const cleanTaskId = String(taskId).trim().toLowerCase();
+                                const matchedEntry = strategyEvents[taskId]
+                                    ? [taskId, strategyEvents[taskId]]
+                                    : Object.entries(strategyEvents).find(([, e]) => e && ((e.jiraId && String(e.jiraId).trim().toLowerCase() === cleanTaskId) || e.id === taskId));
+                                const matchedEventId = matchedEntry ? matchedEntry[0] : taskId;
+                                const ev = matchedEntry ? matchedEntry[1] : null;
                                 if (ev) {
                                     const calculatedDue = ev.duedate || calculateDueDate4DaysBefore(ev.date);
                                     task = {
@@ -60588,7 +60671,7 @@ async function openNewGroupModal() {
                                         duedate: calculatedDue,
                                         postDate: ev.date,
                                         isStrategyEvent: true,
-                                        eventId: taskId
+                                        eventId: matchedEventId
                                     };
                                 }
                             }
@@ -60615,7 +60698,7 @@ async function openNewGroupModal() {
                                 applyLocalTaskAssignee(taskId, userEmail);
                                 if (task.isStrategyEvent) {
                                     try {
-                                        const eventRef = ref(db, `worksync/strategy_events/${taskId}`);
+                                        const eventRef = ref(db, `worksync/strategy_events/${task.eventId || taskId}`);
                                         await update(eventRef, { owner: userEmail });
                                     } catch (e) {
                                         console.error('Failed to update strategy event owner:', e);
