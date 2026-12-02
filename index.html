@@ -8332,7 +8332,7 @@
                                         <span id="chat-members-tab-count"
                                             class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-300">0
                                             members</span>
-                                        <button id="chat-members-edit-btn" type="button" onclick="openEditGroupModal(activeConvId)"
+                                        <button id="chat-members-edit-btn" type="button" onclick="openEditGroupModal(window.activeConvId)"
                                             class="hidden items-center gap-1 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline">
                                             <iconify-icon icon="solar:user-plus-bold" width="14"></iconify-icon> Edit / Remove Members
                                         </button>
@@ -13277,6 +13277,19 @@
                                 class="absolute top-1 right-1 w-5 h-5 rounded-full bg-white shadow transition-all"></span>
                         </button>
                     </div>
+                    <div class="flex items-center justify-between gap-4 mb-4 pb-4 border-b border-slate-200">
+                        <div>
+                            <p class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Chat Bubble (All Users)
+                            </p>
+                            <p class="text-xs text-slate-600 leading-relaxed">Show floating Team Chat bubble for all users.</p>
+                        </div>
+                        <button id="chat-bubble-toggle" type="button" onclick="toggleChatBubbleForAllUsers()"
+                            class="w-12 h-7 rounded-full bg-emerald-500 relative transition-colors shrink-0 cursor-pointer"
+                            aria-label="Toggle chat bubble for all users">
+                            <span id="chat-bubble-knob"
+                                class="absolute top-1 right-1 w-5 h-5 rounded-full bg-white shadow transition-all"></span>
+                        </button>
+                    </div>
                     <div class="flex items-center justify-between gap-4">
                         <div>
                             <p class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Water Widget
@@ -17318,6 +17331,15 @@
             let wasPausedByDiscussionHold = false;
             let shootCalendarDate = new Date();
             let activeConvId = null;
+            try {
+                Object.defineProperty(window, 'activeConvId', {
+                    get: () => activeConvId,
+                    set: v => { activeConvId = v; },
+                    configurable: true
+                });
+            } catch (e) {
+                window.activeConvId = activeConvId;
+            }
             let activeConvMessageLimit = 30;
             let currentConvMessages = {};
             let activeConvOldestTimestamp = null;
@@ -22105,6 +22127,8 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 document.getElementById('cfg-domain').textContent = JIRA.domain;
                 document.getElementById('cfg-project').textContent = 'Active: ' + (JIRA?.projectKey || 'NOV');
                 renderChatMuteToggle();
+                renderChatBubbleToggle();
+                if (typeof renderWaterWidgetToggle === 'function') renderWaterWidgetToggle();
                 document.getElementById('setting-shift').value = localStorage.getItem('worksync_shift') || '18:00';
                 renderJiraProjectMappingsSettings();
                 document.getElementById('settingsModal').showModal();
@@ -22360,6 +22384,76 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     console.error('saveSetting error:', e);
                 }
             }
+
+            let chatBubbleEnabled = (() => {
+                try {
+                    return localStorage.getItem('worksync_chat_bubble_enabled') !== 'false';
+                } catch (e) {
+                    return true;
+                }
+            })();
+            window.chatBubbleEnabled = chatBubbleEnabled;
+
+            function isChatBubbleEnabled() {
+                return chatBubbleEnabled !== false && window.chatBubbleEnabled !== false;
+            }
+            window.isChatBubbleEnabled = isChatBubbleEnabled;
+
+            function renderChatBubbleToggle() {
+                const toggle = document.getElementById('chat-bubble-toggle');
+                const knob = document.getElementById('chat-bubble-knob');
+                if (!toggle || !knob) return;
+                const enabled = isChatBubbleEnabled();
+                toggle.className = `w-12 h-7 rounded-full relative transition-colors shrink-0 cursor-pointer ${enabled ? 'bg-emerald-500' : 'bg-slate-300'}`;
+                knob.className = `absolute top-1 w-5 h-5 rounded-full bg-white shadow transition-all ${enabled ? 'right-1' : 'left-1'}`;
+                toggle.setAttribute('aria-pressed', String(enabled));
+            }
+            window.renderChatBubbleToggle = renderChatBubbleToggle;
+
+            function applyChatBubbleSetting(enabled) {
+                chatBubbleEnabled = enabled !== false;
+                window.chatBubbleEnabled = chatBubbleEnabled;
+                try {
+                    localStorage.setItem('worksync_chat_bubble_enabled', String(chatBubbleEnabled));
+                } catch (e) { }
+                renderChatBubbleToggle();
+                if (!chatBubbleEnabled) {
+                    if (typeof hideFloatBtn === 'function') {
+                        hideFloatBtn();
+                    } else {
+                        const btn = document.getElementById('float-chat-btn');
+                        const panel = document.getElementById('float-chat-panel');
+                        const hu = document.getElementById('float-chat-headsup');
+                        if (btn) btn.style.setProperty('display', 'none', 'important');
+                        if (panel) panel.style.setProperty('display', 'none', 'important');
+                        if (hu) hu.style.display = 'none';
+                    }
+                } else if (typeof showFloatBtn === 'function') {
+                    showFloatBtn();
+                }
+            }
+            window.applyChatBubbleSetting = applyChatBubbleSetting;
+
+            async function toggleChatBubbleForAllUsers() {
+                if (!isAdmin()) {
+                    toast('Only admins can change this setting', 'error');
+                    return;
+                }
+                const prevVal = isChatBubbleEnabled();
+                const nextVal = !prevVal;
+                applyChatBubbleSetting(nextVal);
+                try {
+                    if (typeof db !== 'undefined' && db && typeof ref === 'function' && typeof set === 'function') {
+                        await set(ref(db, 'worksync/settings/chat_bubble_enabled'), nextVal);
+                    }
+                    toast(nextVal ? 'Chat bubble enabled for all users' : 'Chat bubble disabled for all users', 'success');
+                } catch (e) {
+                    console.error('Failed to save chat_bubble_enabled:', e);
+                    applyChatBubbleSetting(prevVal);
+                    toast('Failed to update chat bubble setting: ' + (e?.message || 'Permission denied'), 'error');
+                }
+            }
+            window.toggleChatBubbleForAllUsers = toggleChatBubbleForAllUsers;
 
             function renderChatMuteToggle() {
                 const toggle = document.getElementById('chat-mute-toggle');
@@ -23776,8 +23870,10 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     }
                 } else {
                     document.documentElement.classList.remove('chat-page-active');
-                    if (floatChatBtn && currentUser) {
+                    if (floatChatBtn && currentUser && isChatBubbleEnabled()) {
                         floatChatBtn.style.display = 'flex';
+                    } else if (typeof hideFloatBtn === 'function') {
+                        hideFloatBtn();
                     }
                 }
 
@@ -31076,6 +31172,10 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     }
                     if (settings.jira_active_project_key) {
                         safeSetLocalStorage('worksync_jira_active_project_key', settings.jira_active_project_key);
+                    }
+                    const bubbleEnabled = settings.chat_bubble_enabled !== false;
+                    if (typeof applyChatBubbleSetting === 'function') {
+                        applyChatBubbleSetting(bubbleEnabled);
                     }
                     console.log('[ClientSettings] Loaded:', customClients.length, 'clients');
 
@@ -38482,6 +38582,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 if (typeof c.members === 'object') {
                     if (c.members[key] || c.members[email] || c.members[norm]) return true;
                     return Object.keys(c.members).some(k => {
+                        if (!c.members[k]) return false;
                         const lk = k.toLowerCase().trim();
                         return lk === key || lk === email || lk === norm;
                     });
@@ -40852,12 +40953,12 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                             <p class="text-[10px] text-slate-400 truncate">${escapeHtml(u.role || 'Member')} · ${escapeHtml(u.email || '')}</p>
                         </div>
                         <div class="flex items-center gap-1 shrink-0">
-                            ${u.email !== currentUser.email ? `
-                            <button onclick="openDm('${u.email}')" class="p-2 text-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 rounded-xl transition-colors" title="Direct Message">
+                            ${(u.email || '').toLowerCase() !== (currentUser.email || '').toLowerCase() ? `
+                            <button onclick="openDm('${escapeHtml(u.email).replace(/'/g, "\\'")}')" class="p-2 text-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 rounded-xl transition-colors" title="Direct Message">
                                 <iconify-icon icon="solar:chat-round-line-bold" width="16"></iconify-icon>
                             </button>` : ''}
-                            ${(isGroup && canManage && u.email !== currentUser.email) ? `
-                            <button onclick="removeGroupMember('${activeConvId}', '${escapeHtml(u.email)}')" class="p-2 text-rose-500 bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 hover:text-rose-700 rounded-xl transition-colors" title="Remove from Group">
+                            ${(isGroup && canManage && (u.email || '').toLowerCase() !== (currentUser.email || '').toLowerCase()) ? `
+                            <button type="button" onclick="removeGroupMember('${escapeHtml(activeConvId).replace(/'/g, "\\'")}', '${escapeHtml(u.email).replace(/'/g, "\\'")}')" class="p-2 text-rose-500 bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 hover:text-rose-700 rounded-xl transition-colors" title="Remove from Group">
                                 <iconify-icon icon="solar:user-cross-bold" width="16"></iconify-icon>
                             </button>` : ''}
                         </div>
@@ -42758,13 +42859,15 @@ async function openNewGroupModal() {
                 }
             }
 
-            async function openEditGroupModal(convId) {
-                const snap = await get(ref(db, `worksync/conversations/${convId}`));
+            async function openEditGroupModal(convId = activeConvId) {
+                const targetConvId = convId || activeConvId;
+                if (!targetConvId) return toast('No group selected', 'error');
+                const snap = await get(ref(db, `worksync/conversations/${targetConvId}`));
                 if (!snap.exists()) return toast('Group not found', 'error');
                 const group = snap.val() || {};
                 if (!canManageGroup(group, currentUser)) return toast('Only group members, managers, or admins can edit this group', 'error');
 
-                document.getElementById('edit-group-id').value = convId;
+                document.getElementById('edit-group-id').value = targetConvId;
                 document.getElementById('edit-group-name-input').value = group.name || '';
                 const picImg = document.getElementById('edit-group-pic');
                 if (picImg) {
@@ -42860,6 +42963,8 @@ async function openNewGroupModal() {
                             renderChatMembersList();
                         }
                     }
+                    if (typeof renderChatSidebar === 'function') renderChatSidebar();
+                    if (typeof fcpRenderList === 'function' && window.fcpIsOpen && window.fcpIsOpen()) fcpRenderList();
                 } catch (err) {
                     console.error('Group update failed:', err);
                     toast('Group update failed: ' + err.message, 'error');
@@ -42867,8 +42972,9 @@ async function openNewGroupModal() {
             }
 
             async function removeGroupMember(convId, memberEmail) {
-                if (!convId || !memberEmail) return;
-                const snap = await get(ref(db, `worksync/conversations/${convId}`));
+                const targetConvId = convId || activeConvId;
+                if (!targetConvId || !memberEmail) return;
+                const snap = await get(ref(db, `worksync/conversations/${targetConvId}`));
                 if (!snap.exists()) return toast('Group not found', 'error');
                 const group = snap.val() || {};
                 if (!canManageGroup(group, currentUser)) {
@@ -42881,14 +42987,28 @@ async function openNewGroupModal() {
                 if (!confirm(`Are you sure you want to remove ${memberName} from this group?`)) return;
 
                 try {
-                    const memKey = eKey(memberEmail);
-                    const normKey = memberEmail.replace(/[@.]/g, '_');
+                    const lowerEmail = String(memberEmail).toLowerCase().trim();
+                    const memKey = eKey(lowerEmail);
+                    const normKey = lowerEmail.replace(/[@.]/g, '_');
 
-                    const currentMembers = Object.assign({}, group.members || {});
-                    delete currentMembers[memKey];
-                    delete currentMembers[normKey];
-                    delete currentMembers[memberEmail];
-                    delete currentMembers[memberEmail.toLowerCase()];
+                    const currentMembers = {};
+                    if (Array.isArray(group.members)) {
+                        group.members.forEach(m => {
+                            const raw = String(m || '').trim();
+                            const lm = raw.toLowerCase();
+                            if (lm && lm !== lowerEmail && lm !== memKey && lm !== normKey) {
+                                currentMembers[eKey(lm)] = true;
+                            }
+                        });
+                    } else if (group.members && typeof group.members === 'object') {
+                        Object.entries(group.members).forEach(([k, v]) => {
+                            if (!v) return;
+                            const lk = String(k).toLowerCase().trim();
+                            if (lk !== lowerEmail && lk !== memKey && lk !== normKey) {
+                                currentMembers[k] = v;
+                            }
+                        });
+                    }
 
                     const remainingCount = Object.keys(currentMembers).length;
                     if (remainingCount < 1) {
@@ -42896,12 +43016,12 @@ async function openNewGroupModal() {
                     }
 
                     // Directly overwrite members in RTDB to guarantee removal
-                    await set(ref(db, `worksync/conversations/${convId}/members`), currentMembers);
-                    await update(ref(db, `worksync/conversations/${convId}`), { memberCount: remainingCount });
+                    await set(ref(db, `worksync/conversations/${targetConvId}/members`), currentMembers);
+                    await update(ref(db, `worksync/conversations/${targetConvId}`), { memberCount: remainingCount });
 
-                    if (typeof chatConversations !== 'undefined' && chatConversations[convId]) {
-                        chatConversations[convId].members = currentMembers;
-                        chatConversations[convId].memberCount = remainingCount;
+                    if (typeof chatConversations !== 'undefined' && chatConversations[targetConvId]) {
+                        chatConversations[targetConvId].members = currentMembers;
+                        chatConversations[targetConvId].memberCount = remainingCount;
                     }
 
                     if (allUsersMap && allUsersMap.size) {
@@ -42915,6 +43035,9 @@ async function openNewGroupModal() {
                     if (typeof renderChatMembersList === 'function') {
                         renderChatMembersList();
                     }
+                    if (typeof renderChatSidebar === 'function') {
+                        renderChatSidebar();
+                    }
 
                     toast(`${memberName} removed from group`, 'success');
                 } catch (err) {
@@ -42924,20 +43047,27 @@ async function openNewGroupModal() {
             }
             window.removeGroupMember = removeGroupMember;
 
-            async function deleteGroup(convId) {
-                const snap = await get(ref(db, `worksync/conversations/${convId}`));
+            async function deleteGroup(convId = activeConvId) {
+                const targetConvId = convId || activeConvId;
+                if (!targetConvId) return toast('No group selected', 'error');
+                const snap = await get(ref(db, `worksync/conversations/${targetConvId}`));
                 const group = snap.val() || {};
                 const isCreator = group.createdBy && currentUser?.email && String(group.createdBy).toLowerCase().trim() === String(currentUser.email).toLowerCase().trim();
                 if (!isAdmin() && !isCreator) return toast('Only admins or the group creator can delete this group', 'error');
                 if (!confirm('Are you sure you want to delete this group permanently?')) return;
                 try {
-                    await remove(ref(db, `worksync/conversations/${convId}`));
-                    await remove(ref(db, `worksync/messages/${convId}`));
-                    delete chatMessageCache[convId];
+                    await remove(ref(db, `worksync/conversations/${targetConvId}`));
+                    await remove(ref(db, `worksync/messages/${targetConvId}`));
+                    delete chatMessageCache[targetConvId];
+                    if (typeof chatConversations !== 'undefined' && chatConversations[targetConvId]) {
+                        delete chatConversations[targetConvId];
+                    }
                     toast('Group deleted successfully', 'success');
-                    if (activeConvId === convId) {
+                    if (activeConvId === targetConvId) {
                         closeChat();
                     }
+                    if (typeof renderChatSidebar === 'function') renderChatSidebar();
+                    if (typeof fcpRenderList === 'function' && window.fcpIsOpen && window.fcpIsOpen()) fcpRenderList();
                 } catch (err) {
                     console.error('Group deletion failed:', err);
                     toast('Group deletion failed: ' + err.message, 'error');
@@ -68583,7 +68713,16 @@ async function openNewGroupModal() {
         function _toast(m, t) { if (window._fcpToast) window._fcpToast(m, t); else if (typeof toast === 'function') toast(m, t); }
         function _upload(f) { return window._fcpUpload ? window._fcpUpload(f) : (typeof uploadToCloudinary !== 'undefined' ? uploadToCloudinary(f) : Promise.reject('no upload')); }
         function _f2b64(f) { return window._fcpFileToBase64 ? window._fcpFileToBase64(f) : (typeof fileToBase64 !== 'undefined' ? fileToBase64(f) : Promise.reject('no f2b')); }
+        function _fcpBubbleEnabled() {
+            if (typeof window.isChatBubbleEnabled === 'function') return window.isChatBubbleEnabled();
+            if (typeof window.chatBubbleEnabled === 'boolean') return window.chatBubbleEnabled;
+            try { return localStorage.getItem('worksync_chat_bubble_enabled') !== 'false'; } catch (e) { return true; }
+        }
         function showFloatBtn() {
+            if (!_fcpBubbleEnabled()) {
+                hideFloatBtn();
+                return;
+            }
             var isChatView = (typeof activeView !== 'undefined' && activeView === 'chat');
             var chatPanel = document.getElementById('view-chat-panel');
             if (!isChatView && chatPanel) {
@@ -68608,6 +68747,10 @@ async function openNewGroupModal() {
         }
 
         function toggleFloatChat() {
+            if (!_fcpBubbleEnabled()) {
+                hideFloatBtn();
+                return;
+            }
             var isChatView = (typeof activeView !== 'undefined' && activeView === 'chat');
             var chatPanel = document.getElementById('view-chat-panel');
             if (!isChatView && chatPanel) {
@@ -68973,6 +69116,7 @@ async function openNewGroupModal() {
 
             var cu = _fcpCU();
             if (!cu || !cu.email) return;
+            if (!_fcpBubbleEnabled()) return;
 
             var isGroup = conv?.type === 'group' || (!convId.startsWith('dm_') && conv?.type !== 'dm');
             var convName = isGroup ? (conv?.name || 'Group') : (msg.senderName || 'Teammate');
@@ -69004,7 +69148,7 @@ async function openNewGroupModal() {
         window.fcpAutoOpenMessage = fcpAutoOpenMessage;
 
         function fcpShowHeadsUp(convId, convName, convType, avatar, msg) {
-            if (fcpOpen) return;
+            if (fcpOpen || !_fcpBubbleEnabled()) return;
             var hu = document.getElementById('float-chat-headsup');
             if (!hu) return;
             fcpPendingHeadsUpConv = { convId: convId, name: convName, type: convType, avatar: avatar };
@@ -69035,6 +69179,10 @@ async function openNewGroupModal() {
         window.fcpDismissHeadsUp = fcpDismissHeadsUp;
 
         function fcpOpenFromHeadsUp() {
+            if (!_fcpBubbleEnabled()) {
+                fcpDismissHeadsUp();
+                return;
+            }
             var pending = fcpPendingHeadsUpConv;
             fcpDismissHeadsUp();
             var btn = document.getElementById('float-chat-btn');
@@ -69475,8 +69623,10 @@ async function openNewGroupModal() {
                     fcpOpen = false;
                 } else {
                     document.documentElement.classList.remove('chat-page-active');
-                    if (btn && _fcpCU()) {
+                    if (btn && _fcpCU() && _fcpBubbleEnabled()) {
                         btn.style.display = 'flex';
+                    } else {
+                        hideFloatBtn();
                     }
                 }
             }

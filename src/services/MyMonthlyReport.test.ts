@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 
@@ -7,6 +7,10 @@ describe('MyMonthlyReport Module Verification', () => {
     let MMR: any;
 
     beforeEach(() => {
+        // Fixtures in this suite are for November 2026; pin the clock so tests stay deterministic across months
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date(2026, 10, 15, 12, 0, 0));
+
         mockWindow = {
             currentUser: {
                 email: 'karthikavilpower@gmail.com',
@@ -164,6 +168,10 @@ describe('MyMonthlyReport Module Verification', () => {
         new Function('window', mmrCode)(mockWindow);
 
         MMR = mockWindow.MyMonthlyReport;
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
     });
 
     it('should strictly enforce RBAC: a normal employee can only see their own report', () => {

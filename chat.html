@@ -536,7 +536,7 @@
                                         <span id="chat-members-tab-count"
                                             class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-300">0
                                             members</span>
-                                        <button id="chat-members-edit-btn" type="button" onclick="openEditGroupModal(activeConvId)"
+                                        <button id="chat-members-edit-btn" type="button" onclick="openEditGroupModal(window.activeConvId)"
                                             class="hidden items-center gap-1 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline">
                                             <iconify-icon icon="solar:user-plus-bold" width="14"></iconify-icon> Edit / Remove Members
                                         </button>
@@ -786,6 +786,15 @@
         let currentUser = null;
         let allUsersMap = new Map();
         let activeConvId = null;
+        try {
+            Object.defineProperty(window, 'activeConvId', {
+                get: () => activeConvId,
+                set: v => { activeConvId = v; },
+                configurable: true
+            });
+        } catch (e) {
+            window.activeConvId = activeConvId;
+        }
         let msgListener = null;
         let altMsgListener = null;
         let readReceiptsListener = null;
@@ -893,6 +902,7 @@
             if (typeof c.members === 'object') {
                 if (c.members[key] || c.members[email] || c.members[norm]) return true;
                 return Object.keys(c.members).some(k => {
+                    if (!c.members[k]) return false;
                     const lk = k.toLowerCase().trim();
                     return lk === key || lk === email || lk === norm;
                 });
@@ -3712,12 +3722,12 @@ let AVATAR_MAX_PX = 256;
                             <p class="text-[10px] text-slate-400 truncate">${escapeHtml(u.role || 'Member')} · ${escapeHtml(u.email || '')}</p>
                         </div>
                         <div class="flex items-center gap-1 shrink-0">
-                            ${u.email !== currentUser.email ? `
-                            <button onclick="openDm('${u.email}')" class="p-2 text-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 rounded-xl transition-colors" title="Direct Message">
+                            ${(u.email || '').toLowerCase() !== (currentUser.email || '').toLowerCase() ? `
+                            <button onclick="openDm('${escapeHtml(u.email).replace(/'/g, "\\'")}')" class="p-2 text-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 rounded-xl transition-colors" title="Direct Message">
                                 <iconify-icon icon="solar:chat-round-line-bold" width="16"></iconify-icon>
                             </button>` : ''}
-                            ${(isGroup && canManage && u.email !== currentUser.email) ? `
-                            <button onclick="removeGroupMember('${activeConvId}', '${escapeHtml(u.email)}')" class="p-2 text-rose-500 bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 hover:text-rose-700 rounded-xl transition-colors" title="Remove from Group">
+                            ${(isGroup && canManage && (u.email || '').toLowerCase() !== (currentUser.email || '').toLowerCase()) ? `
+                            <button type="button" onclick="removeGroupMember('${escapeHtml(activeConvId).replace(/'/g, "\\'")}', '${escapeHtml(u.email).replace(/'/g, "\\'")}')" class="p-2 text-rose-500 bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 hover:text-rose-700 rounded-xl transition-colors" title="Remove from Group">
                                 <iconify-icon icon="solar:user-cross-bold" width="16"></iconify-icon>
                             </button>` : ''}
                         </div>
@@ -5602,13 +5612,15 @@ let AVATAR_MAX_PX = 256;
                 }
             }
 
-            async function openEditGroupModal(convId) {
-                const snap = await get(ref(db, `worksync/conversations/${convId}`));
+            async function openEditGroupModal(convId = activeConvId) {
+                const targetConvId = convId || activeConvId;
+                if (!targetConvId) return toast('No group selected', 'error');
+                const snap = await get(ref(db, `worksync/conversations/${targetConvId}`));
                 if (!snap.exists()) return toast('Group not found', 'error');
                 const group = snap.val() || {};
                 if (!canManageGroup(group, currentUser)) return toast('Only group members, managers, or admins can edit this group', 'error');
 
-                document.getElementById('edit-group-id').value = convId;
+                document.getElementById('edit-group-id').value = targetConvId;
                 document.getElementById('edit-group-name-input').value = group.name || '';
                 const picImg = document.getElementById('edit-group-pic');
                 if (picImg) {
@@ -5698,6 +5710,7 @@ let AVATAR_MAX_PX = 256;
                             renderChatMembersList();
                         }
                     }
+                    if (typeof renderChatSidebar === 'function') renderChatSidebar();
                 } catch (err) {
                     console.error('Group update failed:', err);
                     toast('Group update failed: ' + err.message, 'error');
@@ -5705,8 +5718,9 @@ let AVATAR_MAX_PX = 256;
             }
 
             async function removeGroupMember(convId, memberEmail) {
-                if (!convId || !memberEmail) return;
-                const snap = await get(ref(db, `worksync/conversations/${convId}`));
+                const targetConvId = convId || activeConvId;
+                if (!targetConvId || !memberEmail) return;
+                const snap = await get(ref(db, `worksync/conversations/${targetConvId}`));
                 if (!snap.exists()) return toast('Group not found', 'error');
                 const group = snap.val() || {};
                 if (!canManageGroup(group, currentUser)) {
@@ -5719,14 +5733,28 @@ let AVATAR_MAX_PX = 256;
                 if (!confirm(`Are you sure you want to remove ${memberName} from this group?`)) return;
 
                 try {
-                    const memKey = eKey(memberEmail);
-                    const normKey = memberEmail.replace(/[@.]/g, '_');
+                    const lowerEmail = String(memberEmail).toLowerCase().trim();
+                    const memKey = eKey(lowerEmail);
+                    const normKey = lowerEmail.replace(/[@.]/g, '_');
 
-                    const currentMembers = Object.assign({}, group.members || {});
-                    delete currentMembers[memKey];
-                    delete currentMembers[normKey];
-                    delete currentMembers[memberEmail];
-                    delete currentMembers[memberEmail.toLowerCase()];
+                    const currentMembers = {};
+                    if (Array.isArray(group.members)) {
+                        group.members.forEach(m => {
+                            const raw = String(m || '').trim();
+                            const lm = raw.toLowerCase();
+                            if (lm && lm !== lowerEmail && lm !== memKey && lm !== normKey) {
+                                currentMembers[eKey(lm)] = true;
+                            }
+                        });
+                    } else if (group.members && typeof group.members === 'object') {
+                        Object.entries(group.members).forEach(([k, v]) => {
+                            if (!v) return;
+                            const lk = String(k).toLowerCase().trim();
+                            if (lk !== lowerEmail && lk !== memKey && lk !== normKey) {
+                                currentMembers[k] = v;
+                            }
+                        });
+                    }
 
                     const remainingCount = Object.keys(currentMembers).length;
                     if (remainingCount < 1) {
@@ -5734,12 +5762,12 @@ let AVATAR_MAX_PX = 256;
                     }
 
                     // Directly overwrite members in RTDB to guarantee removal
-                    await set(ref(db, `worksync/conversations/${convId}/members`), currentMembers);
-                    await update(ref(db, `worksync/conversations/${convId}`), { memberCount: remainingCount });
+                    await set(ref(db, `worksync/conversations/${targetConvId}/members`), currentMembers);
+                    await update(ref(db, `worksync/conversations/${targetConvId}`), { memberCount: remainingCount });
 
-                    if (typeof chatConversations !== 'undefined' && chatConversations[convId]) {
-                        chatConversations[convId].members = currentMembers;
-                        chatConversations[convId].memberCount = remainingCount;
+                    if (typeof chatConversations !== 'undefined' && chatConversations[targetConvId]) {
+                        chatConversations[targetConvId].members = currentMembers;
+                        chatConversations[targetConvId].memberCount = remainingCount;
                     }
 
                     if (allUsersMap && allUsersMap.size) {
@@ -5753,6 +5781,9 @@ let AVATAR_MAX_PX = 256;
                     if (typeof renderChatMembersList === 'function') {
                         renderChatMembersList();
                     }
+                    if (typeof renderChatSidebar === 'function') {
+                        renderChatSidebar();
+                    }
 
                     toast(`${memberName} removed from group`, 'success');
                 } catch (err) {
@@ -5762,20 +5793,26 @@ let AVATAR_MAX_PX = 256;
             }
             window.removeGroupMember = removeGroupMember;
 
-            async function deleteGroup(convId) {
-                const snap = await get(ref(db, `worksync/conversations/${convId}`));
+            async function deleteGroup(convId = activeConvId) {
+                const targetConvId = convId || activeConvId;
+                if (!targetConvId) return toast('No group selected', 'error');
+                const snap = await get(ref(db, `worksync/conversations/${targetConvId}`));
                 const group = snap.val() || {};
                 const isCreator = group.createdBy && currentUser?.email && String(group.createdBy).toLowerCase().trim() === String(currentUser.email).toLowerCase().trim();
                 if (!isAdmin() && !isCreator) return toast('Only admins or the group creator can delete this group', 'error');
                 if (!confirm('Are you sure you want to delete this group permanently?')) return;
                 try {
-                    await remove(ref(db, `worksync/conversations/${convId}`));
-                    await remove(ref(db, `worksync/messages/${convId}`));
-                    delete chatMessageCache[convId];
+                    await remove(ref(db, `worksync/conversations/${targetConvId}`));
+                    await remove(ref(db, `worksync/messages/${targetConvId}`));
+                    delete chatMessageCache[targetConvId];
+                    if (typeof chatConversations !== 'undefined' && chatConversations[targetConvId]) {
+                        delete chatConversations[targetConvId];
+                    }
                     toast('Group deleted successfully', 'success');
-                    if (activeConvId === convId) {
+                    if (activeConvId === targetConvId) {
                         closeChat();
                     }
+                    if (typeof renderChatSidebar === 'function') renderChatSidebar();
                 } catch (err) {
                     console.error('Group deletion failed:', err);
                     toast('Group deletion failed: ' + err.message, 'error');
