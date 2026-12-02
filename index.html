@@ -28,7 +28,7 @@
     <link rel="preconnect" href="https://www.gstatic.com">
     <!-- Tailwind CSS v4, prebuilt from src/input.css (npm run build:css). This file styles the app;
          the cdn.tailwindcss.com script was removed because it generated no CSS. -->
-    <link rel="stylesheet" href="dist/output.css?v=1.1.02">
+    <link rel="stylesheet" href="dist/output.css?v=1.1.03">
     <link rel="stylesheet" href="mobile-app.css">
     <link rel="stylesheet" href="app-realistic-ui.css">
     <script>
@@ -20472,7 +20472,16 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     registerOnline(); initChat(); preloadChatView(); initAnnouncements(); loadHrBadge(); initReportFilters();
                     restoreTimerState();
                     checkinGateArmed = false;
-                    restoreCheckinFromFirebase().finally(() => { checkinGateArmed = true; updateCheckinGate(); });
+                    const armGateOnce = () => {
+                        if (checkinGateArmed) return;
+                        checkinGateArmed = true;
+                        updateCheckinGate();
+                    };
+                    const gateFallbackTimer = setTimeout(armGateOnce, 5000);
+                    restoreCheckinFromFirebase().finally(() => {
+                        clearTimeout(gateFallbackTimer);
+                        armGateOnce();
+                    });
                     restoreActiveTaskFromLocal();
                     initLiveAttendanceSync();
                     initDailyReportScheduler();
