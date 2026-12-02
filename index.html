@@ -13137,7 +13137,7 @@
             </div>
             <div class="space-y-6 overflow-y-auto pr-1 flex-1">
                 <!-- Enterprise JIRA & Month Project Key Linking -->
-                <div class="bg-slate-50 p-5 rounded-2xl border border-slate-100 space-y-4">
+                <div id="cfg-jira-section" class="bg-slate-50 p-5 rounded-2xl border border-slate-100 space-y-4">
                     <div class="flex items-center justify-between">
                         <div>
                             <p class="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Enterprise JIRA &
@@ -13251,7 +13251,7 @@
                         Jira and Sheets API integrations are locked to corporate credentials.</p>
                 </div>
                 <div class="bg-slate-50 p-5 rounded-2xl border border-slate-100">
-                    <div class="flex items-center justify-between gap-4 mb-4 pb-4 border-b border-slate-200">
+                    <div id="cfg-shift-row" class="flex items-center justify-between gap-4 mb-4 pb-4 border-b border-slate-200">
                         <div>
                             <p class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Shift Timing
                             </p>
@@ -13279,9 +13279,9 @@
                     </div>
                     <div class="flex items-center justify-between gap-4 mb-4 pb-4 border-b border-slate-200">
                         <div>
-                            <p class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Chat Bubble (All Users)
+                            <p id="cfg-chat-bubble-title" class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Chat Bubble (All Users)
                             </p>
-                            <p class="text-xs text-slate-600 leading-relaxed">Show floating Team Chat bubble for all users.</p>
+                            <p id="cfg-chat-bubble-desc" class="text-xs text-slate-600 leading-relaxed">Show floating Team Chat bubble for all users.</p>
                         </div>
                         <button id="chat-bubble-toggle" type="button" onclick="toggleChatBubbleForAllUsers()"
                             class="w-12 h-7 rounded-full bg-emerald-500 relative transition-colors shrink-0 cursor-pointer"
@@ -21063,8 +21063,8 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 const showAdminNav = isAdmin() || canViewClientsAdmin();
                 const adminNavEl = document.getElementById('admin-nav');
                 if (adminNavEl) {
-                    adminNavEl.classList.toggle('hidden', !showAdminNav);
-                    document.getElementById('nav-config')?.classList.toggle('hidden', !isAdmin());
+                    adminNavEl.classList.remove('hidden');
+                    document.getElementById('nav-config')?.classList.remove('hidden');
                     document.getElementById('nav-meta-integration')?.classList.toggle('hidden', !isAdmin());
                     document.getElementById('nav-users')?.classList.toggle('hidden', !isAdmin());
                     document.getElementById('nav-clients-admin')?.classList.toggle('hidden', !canViewClientsAdmin());
@@ -22124,13 +22124,30 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
             }
 
             function openSettings() {
-                document.getElementById('cfg-domain').textContent = JIRA.domain;
-                document.getElementById('cfg-project').textContent = 'Active: ' + (JIRA?.projectKey || 'NOV');
+                const adminOnly = typeof isAdmin === 'function' && isAdmin();
+                document.getElementById('cfg-jira-section')?.classList.toggle('hidden', !adminOnly);
+                document.getElementById('cfg-shift-row')?.classList.toggle('hidden', !adminOnly);
+
+                const cfgDomain = document.getElementById('cfg-domain');
+                if (cfgDomain) cfgDomain.textContent = JIRA.domain;
+                const cfgProject = document.getElementById('cfg-project');
+                if (cfgProject) cfgProject.textContent = 'Active: ' + (JIRA?.projectKey || 'DEC');
+
+                const bubbleTitle = document.getElementById('cfg-chat-bubble-title');
+                const bubbleDesc = document.getElementById('cfg-chat-bubble-desc');
+                if (bubbleTitle) bubbleTitle.textContent = adminOnly ? 'Chat Bubble (All Users)' : 'Chat Bubble';
+                if (bubbleDesc) {
+                    bubbleDesc.textContent = adminOnly
+                        ? 'Show floating Team Chat bubble for all users.'
+                        : (window.globalChatBubbleDisabled ? 'Currently disabled workspace-wide by administrator.' : 'Show floating Team Chat bubble on your workspace.');
+                }
+
                 renderChatMuteToggle();
                 renderChatBubbleToggle();
                 if (typeof renderWaterWidgetToggle === 'function') renderWaterWidgetToggle();
-                document.getElementById('setting-shift').value = localStorage.getItem('worksync_shift') || '18:00';
-                renderJiraProjectMappingsSettings();
+                const shiftEl = document.getElementById('setting-shift');
+                if (shiftEl) shiftEl.value = localStorage.getItem('worksync_shift') || '18:00';
+                if (adminOnly) renderJiraProjectMappingsSettings();
                 document.getElementById('settingsModal').showModal();
             }
 
@@ -22435,13 +22452,18 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
             window.applyChatBubbleSetting = applyChatBubbleSetting;
 
             async function toggleChatBubbleForAllUsers() {
-                if (!isAdmin()) {
-                    toast('Only admins can change this setting', 'error');
+                const adminUser = typeof isAdmin === 'function' && isAdmin();
+                if (!adminUser && window.globalChatBubbleDisabled) {
+                    toast('Chat bubble is currently disabled workspace-wide by administrator', 'info');
                     return;
                 }
                 const prevVal = isChatBubbleEnabled();
                 const nextVal = !prevVal;
                 applyChatBubbleSetting(nextVal);
+                if (!adminUser) {
+                    toast(nextVal ? 'Chat bubble enabled' : 'Chat bubble disabled', 'info');
+                    return;
+                }
                 try {
                     if (typeof db !== 'undefined' && db && typeof ref === 'function' && typeof set === 'function') {
                         await set(ref(db, 'worksync/settings/chat_bubble_enabled'), nextVal);
@@ -31147,6 +31169,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 }
             }
 
+            let _lastRemoteChatBubble = undefined;
             function initClientSettings() {
                 if (!db) return;
                 console.time('[PERF] initClientSettings');
@@ -31173,10 +31196,18 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     if (settings.jira_active_project_key) {
                         safeSetLocalStorage('worksync_jira_active_project_key', settings.jira_active_project_key);
                     }
-                    const bubbleEnabled = settings.chat_bubble_enabled !== false;
+                    const remoteBubbleSetting = settings.chat_bubble_enabled;
+                    window.globalChatBubbleDisabled = (remoteBubbleSetting === false);
                     if (typeof applyChatBubbleSetting === 'function') {
-                        applyChatBubbleSetting(bubbleEnabled);
+                        if (remoteBubbleSetting === false) {
+                            applyChatBubbleSetting(false);
+                        } else if (_lastRemoteChatBubble === false || localStorage.getItem('worksync_chat_bubble_enabled') === null) {
+                            applyChatBubbleSetting(true);
+                        } else {
+                            renderChatBubbleToggle();
+                        }
                     }
+                    _lastRemoteChatBubble = remoteBubbleSetting;
                     console.log('[ClientSettings] Loaded:', customClients.length, 'clients');
 
                     // CRITICAL: Re-render strategy calendar tabs if it's already initialized
@@ -32257,7 +32288,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                             ? `<span class="flex items-center gap-1.5 text-rose-600 font-bold"><iconify-icon icon="solar:danger-triangle-bold" width="14"></iconify-icon>${ds}</span>`
                             : `<span class="text-slate-600">${ds}</span>`;
                     }
-                    const actions = isActive ? `
+                    const actions = `<div class="flex items-center justify-end gap-1">${internal ? `<button type="button" onclick="openEditTaskModal('${escapeHtml(t.id).replace(/'/g, "\\'")}')" class="p-2 text-slate-400 hover:text-indigo-600 rounded-lg transition-colors" title="Edit Task"><iconify-icon icon="solar:pen-linear" width="16"></iconify-icon></button>${!isMorningLearningTask(t) ? `<button type="button" onclick="deleteInternalTask('${escapeHtml(t.id).replace(/'/g, "\\'")}')" class="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors" title="Delete Task"><iconify-icon icon="solar:trash-bin-trash-linear" width="16"></iconify-icon></button>` : ''}` : ''}${isActive ? `
                         <div class="flex items-center justify-end gap-2">
                             <button onclick="${taskOnHold ? 'resumeTaskTimer()' : 'holdTask()'}" class="flex items-center gap-1 text-[10px] font-bold px-3 py-1.5 rounded-xl transition-all ${taskOnHold ? 'bg-emerald-50 text-emerald-600 hover:bg-emerald-100' : 'bg-amber-50 text-amber-600 hover:bg-amber-100'}">
                                 <iconify-icon icon="${taskOnHold ? 'solar:play-circle-bold' : 'solar:pause-circle-bold'}" width="16"></iconify-icon> ${taskOnHold ? 'Resume' : 'Hold'}
@@ -32268,7 +32299,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         </div>` : `
                         <button onclick="toggleActiveTask('${t.id}')" class="flex items-center gap-1 text-[10px] font-bold px-3 py-1.5 rounded-xl transition-all ${t.isOnHold ? 'bg-amber-50 text-amber-600 hover:bg-amber-100' : 'bg-slate-100 text-slate-500 hover:bg-indigo-100 hover:text-indigo-600'}">
                             <iconify-icon icon="solar:play-circle-bold" width="16"></iconify-icon> ${t.isOnHold ? 'Resume' : 'Start'}
-                        </button>`;
+                        </button>`}</div>`;
                     return `
                     <tr data-task-id="${t.id}" class="task-row group hover:bg-slate-50 transition-colors ${isActive ? 'bg-indigo-50/30' : ''} ${overdue ? 'bg-rose-50/30' : ''}">
                         <td class="px-4 py-4 text-xs font-mono font-bold text-indigo-600 whitespace-nowrap">${keyHtml}</td>
@@ -32968,9 +32999,11 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                                 <div draggable="true" ondragstart="dragTask(event, '${t.id}')" ondragend="dragTaskEnd(event)" class="bg-white p-4 rounded-xl shadow-sm border cursor-grab active:cursor-grabbing hover:shadow-md transition-all group ${isOverdue ? 'border-rose-200 bg-rose-50/50' : (t.isOnHold && !isSameTaskId(activeTaskId, t.id) ? 'border-amber-200 bg-amber-50/30' : 'border-slate-100')}">
                                     <div class="flex items-start justify-between mb-2 gap-1">
                                         <button onclick="openEditTaskModal('${t.id}')" class="text-[10px] font-mono font-bold text-indigo-600 hover:underline hover:text-indigo-800 text-left leading-tight">${escapeHtml(t.id)}</button>
-                                        <div class="flex items-center gap-1.5 shrink-0 ml-2">
+                                        <div class="flex items-center gap-1 shrink-0 ml-2">
                                             ${t.isOnHold && !isSameTaskId(activeTaskId, t.id) ? `<span class="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 flex items-center gap-1"><iconify-icon icon="solar:pause-circle-bold" width="10"></iconify-icon>Hold</span>` : ''}
                                             ${dueDateHtml}
+                                            <button type="button" onclick="event.stopPropagation(); openEditTaskModal('${escapeHtml(t.id).replace(/'/g, "\\'")}')" class="p-1 text-slate-400 hover:text-indigo-600 rounded-md transition-colors" title="Edit Task"><iconify-icon icon="solar:pen-linear" width="13"></iconify-icon></button>
+                                            ${!isMorningLearningTask(t) ? `<button type="button" onclick="event.stopPropagation(); deleteInternalTask('${escapeHtml(t.id).replace(/'/g, "\\'")}')" class="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md transition-colors" title="Delete Task"><iconify-icon icon="solar:trash-bin-trash-linear" width="13"></iconify-icon></button>` : ''}
                                         </div>
                                     </div>
                                     ${renderTaskNameHtml(t, 'mb-1 leading-snug')}
@@ -33073,7 +33106,8 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     <td class="px-4 py-4 whitespace-nowrap">${renderTaskTimeCell(t)}</td>
                     <td class="px-6 py-4 text-right">
                         <div class="flex items-center justify-end gap-1">
-                            <button onclick="openEditTaskModal('${t.id}')" class="p-2 text-slate-400 hover:text-indigo-600 rounded-lg transition-colors" title="Edit Task"><iconify-icon icon="solar:pen-linear" width="16"></iconify-icon></button>
+                            <button type="button" onclick="openEditTaskModal('${escapeHtml(t.id).replace(/'/g, "\\'")}')" class="p-2 text-slate-400 hover:text-indigo-600 rounded-lg transition-colors" title="Edit Task"><iconify-icon icon="solar:pen-linear" width="16"></iconify-icon></button>
+                            ${!isMorningLearningTask(t) ? `<button type="button" onclick="deleteInternalTask('${escapeHtml(t.id).replace(/'/g, "\\'")}')" class="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors" title="Delete Task"><iconify-icon icon="solar:trash-bin-trash-linear" width="16"></iconify-icon></button>` : ''}
                             ${isSameTaskId(activeTaskId, t.id) ? `
                                 <div class="flex items-center justify-end gap-2">
                                     <button onclick="${taskOnHold ? 'resumeTaskTimer()' : 'holdTask()'}" class="flex items-center gap-1 text-[10px] font-bold px-3 py-1.5 rounded-xl transition-all ${taskOnHold ? 'bg-emerald-50 text-emerald-600 hover:bg-emerald-100' : 'bg-amber-50 text-amber-600 hover:bg-amber-100'}">
@@ -54532,7 +54566,7 @@ async function openNewGroupModal() {
                 assigneeSelect.value = task.assigneeEmail || '';
 
                 const deleteBtn = document.querySelector('#editTaskModal button[onclick="deleteManualTask()"]');
-                if (deleteBtn) deleteBtn.classList.toggle('hidden', isMorningLearningTask(task));
+                if (deleteBtn) deleteBtn.classList.toggle('hidden', isMorningLearningTask(task) || (!task.manual && !isInternalTask(task)));
 
                 // Show/hide "End Learning" button for learnings tasks
                 const endLearningBtn = document.getElementById('et-end-learning-btn');
@@ -54734,38 +54768,83 @@ async function openNewGroupModal() {
             }
             window.skipTaskLearnings = skipTaskLearnings;
 
-            async function deleteManualTask() {
-                const taskId = document.getElementById('et-id').value;
+            async function deleteManualTask(optionalTaskId = null) {
+                const taskId = String(optionalTaskId || document.getElementById('et-id')?.value || '').trim();
                 if (!taskId) return;
 
-                if (!confirm('Are you sure you want to permanently delete this task?')) return;
-
-                const taskIndex = tasks.findIndex(t => t.id === taskId);
+                const taskIndex = tasks.findIndex(t => t && isSameTaskId(t.id, taskId));
                 if (taskIndex === -1) return toast('Task not found to delete', 'error');
 
                 const task = tasks[taskIndex];
-                if (!task.manual) return toast('Cannot delete a Jira task from here.', 'error');
+                if (!task.manual && !isInternalTask(task)) return toast('Cannot delete a Jira task from here.', 'error');
                 if (isMorningLearningTask(task)) return toast('Recurring morning learning tasks cannot be deleted.', 'error');
+                if (typeof activeTaskId !== 'undefined' && activeTaskId && isSameTaskId(activeTaskId, taskId)) {
+                    return toast('Please stop or end the active timer before deleting this task.', 'warning');
+                }
+
+                const label = task.desc || task.title || task.id;
+                if (!confirm(`Are you sure you want to permanently delete "${label}"?`)) return;
 
                 try {
-                    // Remove from Firebase
-                    const userKey = eKey(task.userId || task.assigneeEmail || currentUser.email);
-                    await remove(ref(db, `worksync/manual_tasks/${userKey}/${taskId}`));
+                    const keysToRemove = new Set();
+                    if (task._firebaseOwnerKey) keysToRemove.add(task._firebaseOwnerKey);
+                    if (task.userId) keysToRemove.add(eKey(task.userId));
+                    if (task.assigneeEmail) keysToRemove.add(eKey(task.assigneeEmail));
+                    if (currentUser?.email) keysToRemove.add(eKey(currentUser.email));
 
-                    // Remove from local state
-                    tasks.splice(taskIndex, 1);
+                    const ops = Array.from(keysToRemove).filter(Boolean).map(userKey =>
+                        remove(ref(db, `worksync/manual_tasks/${userKey}/${task.id}`))
+                    );
+
+                    // Clean up matching daily plan entries if present
+                    if (typeof dailyPlans === 'object' && dailyPlans) {
+                        Object.entries(dailyPlans).forEach(([uKey, plans]) => {
+                            if (plans && typeof plans === 'object' && Object.prototype.hasOwnProperty.call(plans, task.id)) {
+                                delete plans[task.id];
+                                ops.push(remove(ref(db, `worksync/daily_plans/${uKey}/${task.id}`)));
+                            }
+                        });
+                    }
+
+                    await Promise.allSettled(ops);
+
+                    // Remove from local state and localStorage cache
+                    tasks = tasks.filter(t => !(t && isSameTaskId(t.id, task.id)));
+                    try {
+                        localStorage.setItem('worksync_tasks', JSON.stringify(tasks));
+                        const remainingManual = tasks.filter(t => t && (t.manual || isInternalTask(t)));
+                        localStorage.setItem('worksync_manual_tasks', JSON.stringify(remainingManual));
+                    } catch (e) { }
 
                     // Re-render UI
-                    PerfOptimizer.invalidateCache('filterTasks');
-                    PerfOptimizer.queueRender(() => renderTasks(), 'high');
-                    PerfOptimizer.queueRender(() => updateStats(), 'normal');
-                    if (isInternalTabActive()) PerfOptimizer.queueRender(() => renderInternalTasks(), 'high');
-                    if (activeView === 'shoots') PerfOptimizer.queueRender(() => renderShootCalendar(), 'high');
+                    if (typeof PerfOptimizer !== 'undefined') {
+                        PerfOptimizer.invalidateCache('filterTasks');
+                        PerfOptimizer.queueRender(() => renderTasks(), 'high');
+                        PerfOptimizer.queueRender(() => updateStats(), 'normal');
+                        if (isInternalTabActive()) PerfOptimizer.queueRender(() => renderInternalTasks(), 'high');
+                        if (activeView === 'shoots') PerfOptimizer.queueRender(() => renderShootCalendar(), 'high');
+                        if (activeView === 'dailyplan' || (typeof isDailyPlanTabActive === 'function' && isDailyPlanTabActive())) {
+                            PerfOptimizer.queueRender(() => renderDailyPlan(), 'normal');
+                        }
+                    } else {
+                        if (typeof renderTasks === 'function') renderTasks();
+                        if (typeof renderInternalTasks === 'function') renderInternalTasks();
+                        if (typeof updateStats === 'function') updateStats();
+                    }
 
-                    document.getElementById('editTaskModal').close();
-                    populateClientFilter();
-                    toast('Task deleted successfully', 'success');
-                } catch (err) { console.error('Failed to delete task:', err); toast('Failed to delete task: ' + err.message, 'error'); }
+                    const editModal = document.getElementById('editTaskModal');
+                    if (editModal && editModal.open) editModal.close();
+                    if (typeof populateClientFilter === 'function') populateClientFilter();
+                    if (typeof populateInternalClientFilter === 'function') populateInternalClientFilter();
+                    toast('Internal task deleted successfully', 'success');
+                } catch (err) {
+                    console.error('Failed to delete task:', err);
+                    toast('Failed to delete task: ' + err.message, 'error');
+                }
+            }
+
+            async function deleteInternalTask(taskId) {
+                return deleteManualTask(taskId);
             }
 
             function loadManualTasks() {
@@ -62903,7 +62982,7 @@ async function openNewGroupModal() {
             window.selectSaturday = (val, btn) => { selectedSaturday = val; document.querySelectorAll('.sat-btn').forEach(b => b.classList.remove('bg-indigo-600', 'text-white')); btn.classList.add('bg-indigo-600', 'text-white'); };
             window.sendReportEmail = sendReportEmail; window.toggleEmailReportSetting = toggleEmailReportSetting;
             window.holdTask = holdTask; window.resumeTaskTimer = resumeTaskTimer; window.endTask = endTask;
-            window.openAddTaskModal = openAddTaskModal; window.submitManualTask = submitManualTask; window.openEditTaskModal = openEditTaskModal; window.submitTaskUpdate = submitTaskUpdate; window.endLearningTask = endLearningTask; window.deleteManualTask = deleteManualTask;
+            window.openAddTaskModal = openAddTaskModal; window.submitManualTask = submitManualTask; window.openEditTaskModal = openEditTaskModal; window.submitTaskUpdate = submitTaskUpdate; window.endLearningTask = endLearningTask; window.deleteManualTask = deleteManualTask; window.deleteInternalTask = deleteInternalTask;
             window.openScheduleDiscussionModal = openScheduleDiscussionModal; window.submitScheduleDiscussion = submitScheduleDiscussion; window.submitStartLiveDiscussion = submitStartLiveDiscussion; window.submitLogPastDiscussion = submitLogPastDiscussion; window.setDiscussionMode = setDiscussionMode; window.joinDiscussion = joinDiscussion; window.joinDiscussionById = joinDiscussionById; window.dismissDiscussionPopup = dismissDiscussionPopup; window.editScheduledDiscussion = editScheduledDiscussion; window.startScheduledDiscussion = startScheduledDiscussion; window.cancelScheduledDiscussion = cancelScheduledDiscussion; window.holdCurrentDiscussionLive = holdCurrentDiscussionLive; window.resumeCurrentDiscussionLive = resumeCurrentDiscussionLive; window.endCurrentDiscussionLive = endCurrentDiscussionLive;
             window.loadUsersList = loadUsersList; window.openAdminUserModal = openAdminUserModal; window.saveAdminUser = saveAdminUser; window.auUploadPhoto = auUploadPhoto; window.deleteAdminUser = deleteAdminUser;
             window.switchUserMgmtTab = switchUserMgmtTab; window.filterUserPermissionsTable = filterUserPermissionsTable; window.renderUserPermissionsTable = renderUserPermissionsTable; window.toggleUserFeaturePermission = toggleUserFeaturePermission; window.resetUserFeaturePermissions = resetUserFeaturePermissions; window.openUserPermissionsModal = openUserPermissionsModal; window.renderUserPermissionsModalContent = renderUserPermissionsModalContent;
@@ -72242,12 +72321,19 @@ async function openNewGroupModal() {
 
         <!-- Drawer Footer Actions -->
         <div
-            class="px-5 py-3 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 flex items-center justify-between">
-            <button type="button" onclick="toggleDarkModeTheme()"
-                class="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm">
-                <iconify-icon icon="solar:moon-bold-duotone" width="16"></iconify-icon>
-                <span>Theme</span>
-            </button>
+            class="px-5 py-3 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+                <button type="button" onclick="toggleDarkModeTheme()"
+                    class="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm">
+                    <iconify-icon icon="solar:moon-bold-duotone" width="16"></iconify-icon>
+                    <span>Theme</span>
+                </button>
+                <button type="button" id="mob-nav-config" onclick="if (typeof closeMobileAppMenu === 'function') closeMobileAppMenu(); if (typeof openSettings === 'function') openSettings();"
+                    class="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm">
+                    <iconify-icon icon="solar:settings-bold-duotone" width="16"></iconify-icon>
+                    <span>Config</span>
+                </button>
+            </div>
 
             <button type="button" onclick="logout()"
                 class="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-rose-600 bg-rose-50 dark:bg-rose-950/40 border border-rose-100 dark:border-rose-900/30">

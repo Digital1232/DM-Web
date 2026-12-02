@@ -237,5 +237,78 @@ describe('Chat Group Edit/Remove & Chat Bubble Configuration', () => {
         expect(ctx.isChatBubbleEnabled()).toBe(true);
         expect(btnStyleMap.display).toBe('flex');
         expect(toggleEl.attrs['aria-pressed']).toBe('true');
+
+        // Non-admin user can toggle their own chat bubble locally when not disabled globally
+        remoteSaved = null;
+        ctx.isAdmin = () => false;
+        ctx.globalChatBubbleDisabled = false;
+        await ctx.toggleChatBubbleForAllUsers();
+        expect(remoteSaved).toBeNull();
+        expect(ctx.isChatBubbleEnabled()).toBe(false);
+        expect(btnStyleMap.display).toBe('none');
+
+        // Non-admin user cannot override if admin disabled it globally
+        ctx.globalChatBubbleDisabled = true;
+        await ctx.toggleChatBubbleForAllUsers();
+        expect(ctx.isChatBubbleEnabled()).toBe(false);
+    });
+
+    it('exposes Configuration button to all users while hiding admin-only sections for non-admins', () => {
+        expect(indexHtml).toContain("adminNavEl.classList.remove('hidden')");
+        expect(indexHtml).toContain("document.getElementById('nav-config')?.classList.remove('hidden')");
+        expect(indexHtml).toContain('id="mob-nav-config"');
+
+        const openSettingsFn = extractFunctionSource(indexHtml, 'function openSettings(');
+        const makeClassList = () => {
+            const set = new Set<string>();
+            return {
+                set,
+                toggle: (cls: string, force?: boolean) => {
+                    if (force === undefined) {
+                        if (set.has(cls)) set.delete(cls); else set.add(cls);
+                    } else if (force) set.add(cls);
+                    else set.delete(cls);
+                }
+            };
+        };
+
+        const els: Record<string, any> = {
+            'cfg-jira-section': { classList: makeClassList() },
+            'cfg-shift-row': { classList: makeClassList() },
+            'cfg-domain': { textContent: '' },
+            'cfg-project': { textContent: '' },
+            'cfg-chat-bubble-title': { textContent: '' },
+            'cfg-chat-bubble-desc': { textContent: '' },
+            'setting-shift': { value: '' },
+            settingsModal: { showModal: vi.fn() }
+        };
+
+        const ctx: any = {
+            window: {} as any,
+            document: { getElementById: (id: string) => els[id] || null },
+            localStorage: { getItem: () => null },
+            JIRA: { domain: 'vilpowerdigitalmarketing.atlassian.net', projectKey: 'DEC' },
+            isAdmin: () => false,
+            globalChatBubbleDisabled: false,
+            renderChatMuteToggle: vi.fn(),
+            renderChatBubbleToggle: vi.fn(),
+            renderWaterWidgetToggle: vi.fn(),
+            renderJiraProjectMappingsSettings: vi.fn()
+        };
+        ctx.window = ctx;
+        vm.createContext(ctx);
+        vm.runInContext(`${openSettingsFn}\nthis.openSettings=openSettings;`, ctx);
+
+        ctx.openSettings();
+        expect(els['cfg-jira-section'].classList.set.has('hidden')).toBe(true);
+        expect(els['cfg-shift-row'].classList.set.has('hidden')).toBe(true);
+        expect(ctx.renderJiraProjectMappingsSettings).not.toHaveBeenCalled();
+        expect(els.settingsModal.showModal).toHaveBeenCalledTimes(1);
+
+        ctx.isAdmin = () => true;
+        ctx.openSettings();
+        expect(els['cfg-jira-section'].classList.set.has('hidden')).toBe(false);
+        expect(els['cfg-shift-row'].classList.set.has('hidden')).toBe(false);
+        expect(ctx.renderJiraProjectMappingsSettings).toHaveBeenCalledTimes(1);
     });
 });
