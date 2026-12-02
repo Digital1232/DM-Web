@@ -14344,13 +14344,27 @@
                             class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:ring-4 focus:ring-indigo-500/10 transition-all">
                         </select>
                     </div>
-                    <div>
+                    <div id="et-assignee-wrap">
                         <label
                             class="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">Assignee</label>
                         <select id="et-assignee"
                             class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:ring-4 focus:ring-indigo-500/10 transition-all">
                         </select>
                     </div>
+                </div>
+                <div id="et-shoot-assignees-wrap" class="hidden space-y-2">
+                    <div class="flex items-center justify-between">
+                        <label class="block text-[10px] font-bold text-slate-400 uppercase tracking-widest">Assigned
+                            Team Members (Add / Remove)</label>
+                        <span id="et-shoot-assignees-count"
+                            class="text-[10px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full">0 assigned</span>
+                    </div>
+                    <div id="et-shoot-assigned-pills" class="flex flex-wrap gap-1.5 min-h-[24px]"></div>
+                    <div id="et-shoot-assignees"
+                        class="max-h-40 overflow-y-auto bg-slate-50 border border-slate-200 rounded-xl p-2 space-y-1">
+                        <!-- Populated by JS -->
+                    </div>
+                    <p class="text-[10px] text-slate-400">Check team members to add them to this shoot, or uncheck / click × to remove them.</p>
                 </div>
                 <div class="grid grid-cols-2 gap-4">
                     <div>
@@ -14441,9 +14455,9 @@
                 <button id="et-end-learning-btn" onclick="endLearningTask()" type="button"
                     class="hidden bg-emerald-50 hover:bg-emerald-100 text-emerald-600 rounded-xl px-6 py-3.5 text-sm font-bold transition-all flex items-center justify-center gap-2">
                     <iconify-icon icon="solar:check-circle-bold" width="18"></iconify-icon> Mark Completed</button>
-                <button onclick="deleteManualTask()" type="button"
+                <button id="et-delete-btn" onclick="deleteManualTask()" type="button"
                     class="bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl px-6 py-3.5 text-sm font-bold transition-all flex items-center justify-center gap-2">
-                    <iconify-icon icon="solar:trash-bin-trash-bold" width="18"></iconify-icon> Delete</button>
+                    <iconify-icon icon="solar:trash-bin-trash-bold" width="18"></iconify-icon> <span id="et-delete-label">Delete</span></button>
                 <button onclick="submitTaskUpdate()"
                     class="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl py-3.5 text-sm font-bold shadow-lg shadow-indigo-100 transition-all">Update
                     Task</button>
@@ -20778,14 +20792,6 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     const targetView = validViews.includes(urlHashView) ? urlHashView : (validViews.includes(pathView) ? pathView : (validViews.includes(lastView) ? lastView : 'dashboard'));
                     switchView(targetView);
 
-                    // Re-render once view container is fully attached if needed
-                    setTimeout(() => {
-                        const viewsNeedingCache = ['tasks', 'internal-tasks', 'dailyplan', 'reports'];
-                        if (viewsNeedingCache.includes(activeView)) {
-                            loadTasksFromCache();
-                        }
-                    }, 50);
-
                     // PERFORMANCE: Sync Jira tasks in background without blocking initial paint
                     setTimeout(() => {
                         const hasCachedTasks = Array.isArray(tasks) && tasks.some(t => !t.manual && t.taskType !== 'internal');
@@ -21141,7 +21147,10 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                                         if (s) {
                                             const arr = JSON.parse(s);
                                             if (Array.isArray(arr)) {
-                                                localStorage.setItem(k, JSON.stringify(arr.filter(t => !isDeletedTaskItem(t))));
+                                                const filtered = arr.filter(t => !isDeletedTaskItem(t));
+                                                if (filtered.length !== arr.length) {
+                                                    localStorage.setItem(k, JSON.stringify(filtered));
+                                                }
                                             }
                                         }
                                     } catch(e){}
@@ -32017,7 +32026,10 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
 
                         tasks = mergeTasksById(Array.from(new Set(taskMap.values())));
                         if (isFinal) {
-                            safeSetLocalStorage('worksync_tasks', JSON.stringify(tasks));
+                            const snapshotForCache = tasks;
+                            setTimeout(() => {
+                                safeSetLocalStorage('worksync_tasks', JSON.stringify(snapshotForCache));
+                            }, 0);
                         }
                     };
 
@@ -33893,8 +33905,10 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                                 duedate: updates.duedate || existing.duedate || today
                             };
 
-                            for (const ok of targetOwnerKeys) {
-                                await set(ref(db, `worksync/manual_tasks/${ok}/${taskId}`), mergedTask);
+                            if (Object.keys(updates).length > 0) {
+                                for (const ok of targetOwnerKeys) {
+                                    await set(ref(db, `worksync/manual_tasks/${ok}/${taskId}`), mergedTask);
+                                }
                             }
 
                             const idx = tasks.findIndex(t => t.id === taskId);
@@ -34132,8 +34146,10 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                                 duedate: updates.duedate || existing.duedate || today
                             };
 
-                            for (const ok of targetOwnerKeys) {
-                                await set(ref(db, `worksync/manual_tasks/${ok}/${taskId}`), mergedTask);
+                            if (Object.keys(updates).length > 0) {
+                                for (const ok of targetOwnerKeys) {
+                                    await set(ref(db, `worksync/manual_tasks/${ok}/${taskId}`), mergedTask);
+                                }
                             }
 
                             const idx = tasks.findIndex(t => t.id === taskId);
@@ -34429,10 +34445,15 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
 
                     if (!started && db) {
                         try {
-                            const timeLogsSnap = await get(ref(db, 'worksync/timelogs'));
-                            const allTimeLogs = Object.values(timeLogsSnap.val() || {});
                             const userEmails = ALEX_EMAILS.includes((currentUser.email || '').toLowerCase()) ? ALEX_EMAILS : [(currentUser.email || '').toLowerCase()];
-                            const hasTimeLogToday = allTimeLogs.some(l => {
+                            let userTimeLogs = (typeof allTimeLogs !== 'undefined' && Array.isArray(allTimeLogs) && allTimeLogs.length)
+                                ? allTimeLogs
+                                : null;
+                            if (!userTimeLogs) {
+                                const timeLogsSnap = await get(query(ref(db, 'worksync/timelogs'), orderByChild('userId'), equalTo(currentUser.email)));
+                                userTimeLogs = Object.values(timeLogsSnap.val() || {});
+                            }
+                            const hasTimeLogToday = userTimeLogs.some(l => {
                                 if (!userEmails.includes((l.userId || '').toLowerCase())) return false;
                                 if (l.taskId !== task.id && !String(l.taskId || '').startsWith('LEARN-')) return false;
                                 const logDate = l.startTime ? new Date(l.startTime).toLocalYMD() : (l.endTime ? new Date(l.endTime).toLocalYMD() : null);
@@ -53460,6 +53481,17 @@ async function openNewGroupModal() {
 
             function buildLeaveCalendarDateMap(allRequests) {
                 const dateMap = {};
+                const MAX_LEAVE_DAYS = 400;
+                const parseIso = (val) => {
+                    const s = String(val || '').trim().slice(0, 10);
+                    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                    if (!m) return null;
+                    const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+                    if (y < 2000 || y > 2100 || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+                    const dt = new Date(y, mo - 1, d);
+                    if (isNaN(dt.getTime()) || dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return null;
+                    return dt;
+                };
                 (allRequests || []).forEach(r => {
                     if (!r || r.status === 'rejected') return;
                     if (r.type === 'saturday') {
@@ -53475,12 +53507,11 @@ async function openNewGroupModal() {
                         });
                     } else if (r.type === 'leave') {
                         if (!r.fromDate || !r.toDate) return;
-                        const [fy, fm, fd] = String(r.fromDate).slice(0, 10).split('-').map(Number);
-                        const [ty, tm, td] = String(r.toDate).slice(0, 10).split('-').map(Number);
-                        if (!fy || !ty) return;
-                        const cur = new Date(fy, fm - 1, fd);
-                        const end = new Date(ty, tm - 1, td);
-                        while (cur <= end) {
+                        const cur = parseIso(r.fromDate);
+                        const end = parseIso(r.toDate);
+                        if (!cur || !end || cur > end) return;
+                        let count = 0;
+                        while (cur <= end && count++ < MAX_LEAVE_DAYS) {
                             const ds = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}-${String(cur.getDate()).padStart(2, '0')}`;
                             if (!dateMap[ds]) dateMap[ds] = [];
                             dateMap[ds].push({
@@ -53499,17 +53530,26 @@ async function openNewGroupModal() {
 
             function buildOfficialLeaveDateMap(officialData) {
                 const map = {};
+                const MAX_OFFICIAL_DAYS = 400;
+                const parseIso = (val) => {
+                    const s = String(val || '').trim().slice(0, 10);
+                    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                    if (!m) return null;
+                    const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+                    if (y < 2000 || y > 2100 || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+                    const dt = new Date(y, mo - 1, d);
+                    if (isNaN(dt.getTime()) || dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return null;
+                    return dt;
+                };
                 Object.entries(officialData || {}).forEach(([key, h]) => {
                     if (!h) return;
                     const startStr = String(h.date || h.fromDate || '').slice(0, 10);
                     const endStr = String(h.endDate || h.toDate || startStr).slice(0, 10);
-                    if (!startStr) return;
-                    const [fy, fm, fd] = startStr.split('-').map(Number);
-                    const [ty, tm, td] = endStr.split('-').map(Number);
-                    if (!fy || !ty) return;
-                    const cur = new Date(fy, fm - 1, fd);
-                    const end = new Date(ty, tm - 1, td);
-                    while (cur <= end) {
+                    const cur = parseIso(startStr);
+                    const end = parseIso(endStr) || (cur ? new Date(cur.getTime()) : null);
+                    if (!cur || !end || cur > end) return;
+                    let count = 0;
+                    while (cur <= end && count++ < MAX_OFFICIAL_DAYS) {
                         const ds = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}-${String(cur.getDate()).padStart(2, '0')}`;
                         if (!map[ds]) map[ds] = [];
                         map[ds].push({
@@ -54276,12 +54316,18 @@ async function openNewGroupModal() {
                 }
             }
 
+            let myRequestsUnsub = null;
             function loadMyRequests() {
                 if (!currentUser || !currentUser.email) return;
+                if (myRequestsUnsub) {
+                    try { myRequestsUnsub(); } catch (e) { }
+                    myRequestsUnsub = null;
+                }
                 const q = query(ref(db, 'worksync/requests'), orderByChild('userId'), equalTo(currentUser.email));
-                onValue(q, snap => {
-                    const list = Object.entries(snap.val() || {}).sort((a, b) => b[1].submittedAt - a[1].submittedAt);
+                myRequestsUnsub = onValue(q, snap => {
+                    const list = Object.entries(snap.val() || {}).sort((a, b) => (b[1]?.submittedAt || 0) - (a[1]?.submittedAt || 0));
                     const el = document.getElementById('my-requests-list');
+                    if (!el) return;
                     if (!list.length) { el.innerHTML = `<p class="p-10 text-center text-xs text-slate-400 italic">No requests.</p>`; return; }
                     el.innerHTML = list.map(([id, r]) => {
                         let statusDisplay = r.status;
@@ -54308,8 +54354,8 @@ async function openNewGroupModal() {
                                     <span class="text-xs font-bold text-slate-900">${reqLabel(r)}</span>
                                     <span class="text-[8px] font-black uppercase px-2 py-0.5 rounded-full ${statusColor}">${statusDisplay}</span>
                                 </div>
-                                <p class="text-[10px] text-slate-400 font-bold">${new Date(r.submittedAt).toLocaleDateString()}</p>
-                                ${r.approvals ? `<p class="text-[9px] text-slate-500 mt-1">${r.approvals.map((a, i) => `<span class="text-[8px] font-bold px-1 py-0.5 rounded ${a.status === 'approved' ? 'bg-emerald-50 text-emerald-600' : 'bg-slate-100 text-slate-500'}">${a.approverName.split(' ')[0]}</span>`).join(' → ')}</p>` : ''}
+                                <p class="text-[10px] text-slate-400 font-bold">${new Date(r.submittedAt || 0).toLocaleDateString()}</p>
+                                ${r.approvals ? `<p class="text-[9px] text-slate-500 mt-1">${r.approvals.map((a, i) => `<span class="text-[8px] font-bold px-1 py-0.5 rounded ${a.status === 'approved' ? 'bg-emerald-50 text-emerald-600' : 'bg-slate-100 text-slate-500'}">${(a.approverName || a.approverEmail || '').split(' ')[0]}</span>`).join(' → ')}</p>` : ''}
                             </div>
                             <div class="flex items-center gap-2">
                                 <p class="text-[10px] font-bold text-slate-600">${reqDetail(r)}</p>
@@ -54327,16 +54373,22 @@ async function openNewGroupModal() {
                 });
             }
 
+            let approvalsUnsub = null;
             function loadApprovals() {
                 if (!canApproveLeaves()) return;
                 const el = document.getElementById('approvals-list');
                 if (!el) return;
-                onValue(ref(db, 'worksync/requests'), snap => {
-                    const list = Object.entries(snap.val() || {}).sort((a, b) => b[1].submittedAt - a[1].submittedAt);
+                if (approvalsUnsub) {
+                    try { approvalsUnsub(); } catch (e) { }
+                    approvalsUnsub = null;
+                }
+                approvalsUnsub = onValue(ref(db, 'worksync/requests'), snap => {
+                    const list = Object.entries(snap.val() || {}).sort((a, b) => (b[1]?.submittedAt || 0) - (a[1]?.submittedAt || 0));
                     const filterVal = document.getElementById('approval-filter')?.value || 'pending';
                     const myEmail = (currentUser?.email || '').toLowerCase();
 
                     const pendingForMe = list.filter(([, r]) => {
+                        if (!r || typeof r !== 'object') return false;
                         if (filterVal === 'pending') return isRequestPendingForApprover(r, myEmail);
                         return isUserInLeaveApprovalChain(resolveLeaveRequesterEmail(r), myEmail);
                     });
@@ -54353,17 +54405,18 @@ async function openNewGroupModal() {
                         approvalChainLabel = chainApprovals.map(a => {
                             const cls = a.status === 'approved' ? 'bg-emerald-50 text-emerald-600'
                                 : (a.status === 'rejected' ? 'bg-rose-50 text-rose-600' : 'bg-amber-50 text-amber-600');
-                            return `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded ${cls}">${a.approverName.split(' ')[0]}</span>`;
+                            return `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded ${cls}">${(a.approverName || a.approverEmail || '').split(' ')[0]}</span>`;
                         }).join(' → ');
 
                         const periodLabel = r.type === 'permission' ? 'When' : (r.type === 'leave' ? 'Leave period' : 'Date');
+                        const displayName = r.userName || r.userId || 'User';
                         return `
                         <div class="flex items-start justify-between gap-4 p-5 hover:bg-slate-50 transition-all border-b border-slate-50 last:border-0">
                             <div class="flex-1 min-w-0">
                                 <div class="flex items-center gap-2 mb-3">
-                                    <div class="w-8 h-8 bg-indigo-50 rounded-lg flex items-center justify-center text-indigo-600 font-black text-xs shrink-0">${r.userName.charAt(0)}</div>
+                                    <div class="w-8 h-8 bg-indigo-50 rounded-lg flex items-center justify-center text-indigo-600 font-black text-xs shrink-0">${displayName.charAt(0).toUpperCase()}</div>
                                     <div class="min-w-0">
-                                        <p class="text-sm font-bold text-slate-900">${r.userName} — ${reqLabel(r)}</p>
+                                        <p class="text-sm font-bold text-slate-900">${escapeHtml(displayName)} — ${reqLabel(r)}</p>
                                     </div>
                                 </div>
                                 <div class="space-y-2 ml-10 sm:ml-0 sm:pl-10">
@@ -54384,16 +54437,21 @@ async function openNewGroupModal() {
                 });
             }
 
+            let hrBadgeUnsub = null;
             function loadHrBadge() {
                 const badge = document.getElementById('hr-badge');
                 if (!badge || !canApproveLeaves()) {
                     badge?.classList.add('hidden');
                     return;
                 }
-                onValue(ref(db, 'worksync/requests'), snap => {
+                if (hrBadgeUnsub) {
+                    try { hrBadgeUnsub(); } catch (e) { }
+                    hrBadgeUnsub = null;
+                }
+                hrBadgeUnsub = onValue(ref(db, 'worksync/requests'), snap => {
                     if (!currentUser || !currentUser.email) return;
                     const list = Object.values(snap.val() || {});
-                    const count = list.filter(r => isRequestPendingForApprover(r, currentUser.email)).length;
+                    const count = list.filter(r => r && typeof r === 'object' && isRequestPendingForApprover(r, currentUser.email)).length;
                     badge.textContent = count;
                     badge.classList.toggle('hidden', count === 0);
                 });
@@ -55036,7 +55094,7 @@ async function openNewGroupModal() {
                 return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
             }
 
-            function deriveTaskCreationYmd(t) {
+            function deriveTaskCreationYmd(t, earliestLogMap = null) {
                 if (!t) return localTodayYmd();
                 const fromCreated = toLocalDateFromVal(t.createdDate);
                 if (fromCreated) return fromCreated;
@@ -55044,17 +55102,26 @@ async function openNewGroupModal() {
                 if (fromCreatedAt) return fromCreatedAt;
                 const fromStarted = toLocalDateFromVal(t.startedAt || t.lastStartedDate);
                 if (fromStarted) return fromStarted;
-                if (typeof allTimeLogs !== 'undefined' && Array.isArray(allTimeLogs) && t.id) {
-                    let earliest = Infinity;
-                    for (const log of allTimeLogs) {
-                        if (!log || !log.taskId) continue;
-                        if (String(log.taskId).trim().toLowerCase() !== String(t.id).trim().toLowerCase()) continue;
-                        const ts = Number(log.startTime || log.endTime || 0);
-                        if (ts > 0 && ts < earliest) earliest = ts;
-                    }
-                    if (earliest < Infinity) {
-                        const fromLog = toLocalDateFromVal(earliest);
-                        if (fromLog) return fromLog;
+                if (t.id) {
+                    const normId = String(t.id).trim().toLowerCase();
+                    if (earliestLogMap && typeof earliestLogMap.get === 'function') {
+                        const earliest = earliestLogMap.get(normId);
+                        if (earliest > 0) {
+                            const fromLog = toLocalDateFromVal(earliest);
+                            if (fromLog) return fromLog;
+                        }
+                    } else if (typeof allTimeLogs !== 'undefined' && Array.isArray(allTimeLogs)) {
+                        let earliest = Infinity;
+                        for (const log of allTimeLogs) {
+                            if (!log || !log.taskId) continue;
+                            if (String(log.taskId).trim().toLowerCase() !== normId) continue;
+                            const ts = Number(log.startTime || log.endTime || 0);
+                            if (ts > 0 && ts < earliest) earliest = ts;
+                        }
+                        if (earliest < Infinity) {
+                            const fromLog = toLocalDateFromVal(earliest);
+                            if (fromLog) return fromLog;
+                        }
                     }
                 }
                 const fromOther = toLocalDateFromVal(t.completedAt || t.lastCompletedDate || t.updatedAt);
@@ -55074,15 +55141,36 @@ async function openNewGroupModal() {
             }
 
             const _backfilledTaskDateKeys = new Set();
-            function backfillMissingManualTaskDates(taskList) {
+            function backfillMissingManualTaskDates(taskList, options) {
                 if (!Array.isArray(taskList) || !taskList.length) return;
+                const opts = options || {};
+
+                let earliestLogMap = null;
+                const ensureEarliestLogMap = () => {
+                    if (earliestLogMap !== null) return earliestLogMap;
+                    earliestLogMap = new Map();
+                    if (typeof allTimeLogs !== 'undefined' && Array.isArray(allTimeLogs)) {
+                        for (const log of allTimeLogs) {
+                            if (!log || !log.taskId) continue;
+                            const normId = String(log.taskId).trim().toLowerCase();
+                            const ts = Number(log.startTime || log.endTime || 0);
+                            if (ts > 0) {
+                                const prev = earliestLogMap.get(normId);
+                                if (!prev || ts < prev) earliestLogMap.set(normId, ts);
+                            }
+                        }
+                    }
+                    return earliestLogMap;
+                };
+
+                const deferredByOwner = opts.deferWrites ? new Map() : null;
                 taskList.forEach(t => {
                     if (!t || !t.id || t.isPlaceholder) return;
                     const hasDue = !!taskDueYmd(t);
                     const hasCreatedDate = /^\d{4}-\d{2}-\d{2}$/.test(String(t.createdDate || ''));
                     if (hasDue && hasCreatedDate) return;
 
-                    const derived = deriveTaskCreationYmd(t);
+                    const derived = deriveTaskCreationYmd(t, ensureEarliestLogMap());
                     if (!derived) return;
                     const patch = {};
                     if (!hasDue) {
@@ -55094,12 +55182,35 @@ async function openNewGroupModal() {
                         patch.createdDate = derived;
                     }
                     const ownerKey = t._firebaseOwnerKey || (typeof eKey === 'function' ? eKey(t.userId || t.assigneeEmail || currentUser?.email) : '');
-                    const dedupeKey = `${ownerKey}/${t.id}`;
-                    if (ownerKey && typeof db !== 'undefined' && db && typeof update === 'function' && typeof ref === 'function' && !_backfilledTaskDateKeys.has(dedupeKey)) {
+                    const taskKey = String(t._firebaseKey || t.id || '').trim();
+                    if (!ownerKey || !taskKey || /[.#$\[\]/]/.test(ownerKey) || /[.#$\[\]/]/.test(taskKey)) return;
+                    const dedupeKey = `${ownerKey}/${taskKey}`;
+                    if (typeof db !== 'undefined' && db && typeof update === 'function' && typeof ref === 'function' && !_backfilledTaskDateKeys.has(dedupeKey)) {
                         _backfilledTaskDateKeys.add(dedupeKey);
-                        update(ref(db, `worksync/manual_tasks/${ownerKey}/${t.id}`), patch).catch(() => {});
+                        if (deferredByOwner) {
+                            let ownerMap = deferredByOwner.get(ownerKey);
+                            if (!ownerMap) {
+                                ownerMap = {};
+                                deferredByOwner.set(ownerKey, ownerMap);
+                            }
+                            if (patch.duedate !== undefined) ownerMap[`${taskKey}/duedate`] = patch.duedate;
+                            if (patch.createdDate !== undefined) ownerMap[`${taskKey}/createdDate`] = patch.createdDate;
+                        } else {
+                            update(ref(db, `worksync/manual_tasks/${ownerKey}/${taskKey}`), patch).catch(() => {});
+                        }
                     }
                 });
+
+                if (deferredByOwner && deferredByOwner.size > 0) {
+                    const batches = Array.from(deferredByOwner.entries());
+                    setTimeout(() => {
+                        batches.forEach(([ownerKey, multiPatch]) => {
+                            if (Object.keys(multiPatch).length > 0) {
+                                update(ref(db, `worksync/manual_tasks/${ownerKey}`), multiPatch).catch(() => {});
+                            }
+                        });
+                    }, 50);
+                }
             }
 
             function openAddTaskModal(taskType = 'manual') {
@@ -55293,6 +55404,73 @@ async function openNewGroupModal() {
                 }
             }
 
+            function normalizeShootAssigneeEmail(email) {
+                if (window.OneDeskReportingEngine && typeof window.OneDeskReportingEngine.normalizeEmail === 'function') {
+                    return window.OneDeskReportingEngine.normalizeEmail(email);
+                }
+                return String(email || '').trim().toLowerCase();
+            }
+
+            function syncEditShootAssignedPills() {
+                const pillsEl = document.getElementById('et-shoot-assigned-pills');
+                const countEl = document.getElementById('et-shoot-assignees-count');
+                const checked = Array.from(document.querySelectorAll('#et-shoot-assignees input[name="et_shoot_assignee"]:checked'));
+                if (countEl) countEl.textContent = `${checked.length} assigned`;
+                if (!pillsEl) return;
+                if (!checked.length) {
+                    pillsEl.innerHTML = `<span class="text-[11px] text-rose-500 font-medium">No team member selected — select at least one user below.</span>`;
+                    return;
+                }
+                pillsEl.innerHTML = checked.map(cb => {
+                    const email = cb.value;
+                    const name = cb.dataset.name || email;
+                    const safeEmail = escapeHtml(email).replace(/'/g, "\\'");
+                    return `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold">
+                        ${escapeHtml(name)}
+                        <button type="button" onclick="removeShootAssigneeFromEdit('${safeEmail}')" class="text-indigo-400 hover:text-rose-600 transition-colors cursor-pointer leading-none" title="Remove ${escapeHtml(name)}">×</button>
+                    </span>`;
+                }).join('');
+            }
+
+            function removeShootAssigneeFromEdit(email) {
+                const normTarget = normalizeShootAssigneeEmail(email);
+                const boxes = Array.from(document.querySelectorAll('#et-shoot-assignees input[name="et_shoot_assignee"]'));
+                boxes.forEach(cb => {
+                    if (normalizeShootAssigneeEmail(cb.value) === normTarget || cb.value.toLowerCase() === String(email || '').toLowerCase()) {
+                        cb.checked = false;
+                    }
+                });
+                syncEditShootAssignedPills();
+            }
+
+            function renderEditShootAssigneeCheckboxes(groupTasks) {
+                const container = document.getElementById('et-shoot-assignees');
+                if (!container) return;
+                const assignedSet = new Set(
+                    (groupTasks || [])
+                        .map(t => normalizeShootAssigneeEmail(t.assigneeEmail || t.userId || ''))
+                        .filter(Boolean)
+                );
+                const users = getUniqueAssigneeUsers();
+                if (!users.length) {
+                    container.innerHTML = `<p class="text-xs text-slate-400 italic p-2">No team members available.</p>`;
+                    syncEditShootAssignedPills();
+                    return;
+                }
+                container.innerHTML = users.map(u => {
+                    const isChecked = assignedSet.has(normalizeShootAssigneeEmail(u.email));
+                    return `
+                    <label class="flex items-center gap-2.5 p-1.5 hover:bg-white rounded-lg cursor-pointer transition-colors">
+                        <input type="checkbox" name="et_shoot_assignee" value="${escapeHtml(u.email)}" data-name="${escapeHtml(u.name)}"
+                            onchange="syncEditShootAssignedPills()"
+                            class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500" ${isChecked ? 'checked' : ''}>
+                        <span class="text-xs font-bold text-slate-700">${escapeHtml(u.name)}</span>
+                        <span class="text-[10px] text-slate-400 truncate">${escapeHtml(u.email)}</span>
+                    </label>`;
+                }).join('');
+                syncEditShootAssignedPills();
+            }
+
             function openEditTaskModal(taskId) {
                 const task = tasks.find(t => t.id === taskId);
                 if (!task) return toast('Task not found', 'error');
@@ -55307,11 +55485,23 @@ async function openNewGroupModal() {
                 if (etCreatedEl) etCreatedEl.value = derivedCreated || '';
                 document.getElementById('et-duedate').value = task.duedate ? String(task.duedate).slice(0, 10) : (derivedCreated || '');
 
-                const isShoot = task.shootPlan === true || task.status === 'Shoot Needed' || task.status === 'Shoot Planned' || task.status === 'Shoot In Progress' || task.status === 'Shoot Completed' || task.status === 'Shoot Cancelled';
+                const isShoot = task.shootPlan === true || Boolean(task.shootGroupId) || task.status === 'Shoot Needed' || task.status === 'Shoot Planned' || task.status === 'Shoot In Progress' || task.status === 'Shoot Completed' || task.status === 'Shoot Cancelled';
+                const shootGroupTasks = isShoot
+                    ? (task.shootGroupId ? tasks.filter(t => t.shootGroupId === task.shootGroupId) : [task])
+                    : [];
+
+                const modalTitleEl = document.querySelector('#editTaskModal h3');
+                if (modalTitleEl) modalTitleEl.textContent = isShoot ? 'Edit Shoot Task' : 'Edit Manual Task';
+
                 const shootTimeWrap = document.getElementById('et-shoot-time-wrap');
                 if (shootTimeWrap) shootTimeWrap.classList.toggle('hidden', !isShoot);
                 const shootTimeInput = document.getElementById('et-shoot-time');
                 if (shootTimeInput) shootTimeInput.value = task.shootTime || '';
+
+                const assigneeWrap = document.getElementById('et-assignee-wrap');
+                const shootAssigneesWrap = document.getElementById('et-shoot-assignees-wrap');
+                if (assigneeWrap) assigneeWrap.classList.toggle('hidden', isShoot);
+                if (shootAssigneesWrap) shootAssigneesWrap.classList.toggle('hidden', !isShoot);
 
                 const descWrap = document.getElementById('et-description-wrap');
                 const descInput = document.getElementById('et-description');
@@ -55332,13 +55522,18 @@ async function openNewGroupModal() {
                 statusSelect.innerHTML = allStatuses.map(s => `<option value="${s}" ${s.trim().toLowerCase() === currentStatus.toLowerCase() ? 'selected' : ''}>${s}</option>`).join('');
                 statusSelect.value = task.status || (isInternalTask(task) ? 'To do' : 'To Do');
 
-                // Populate Assignee dropdown
-                const assigneeSelect = document.getElementById('et-assignee'); // Use allUsersMap
+                // Populate Assignee dropdown or Shoot multi-assignee editor
+                const assigneeSelect = document.getElementById('et-assignee');
                 assigneeSelect.innerHTML = `<option value="">Unassigned</option>` + getUniqueAssigneeUsers().map(u => `<option value="${u.email}">${u.name}</option>`).join('');
                 assigneeSelect.value = task.assigneeEmail || '';
+                if (isShoot) {
+                    renderEditShootAssigneeCheckboxes(shootGroupTasks);
+                }
 
                 const deleteBtn = document.querySelector('#editTaskModal button[onclick="deleteManualTask()"]');
                 if (deleteBtn) deleteBtn.classList.toggle('hidden', isMorningLearningTask(task) || (!task.manual && !isInternalTask(task)));
+                const deleteLabel = document.getElementById('et-delete-label');
+                if (deleteLabel) deleteLabel.textContent = (isShoot && shootGroupTasks.length > 1) ? 'Delete Shoot' : 'Delete';
 
                 // Show/hide "End Learning" button for learnings tasks
                 const endLearningBtn = document.getElementById('et-end-learning-btn');
@@ -55359,8 +55554,9 @@ async function openNewGroupModal() {
                 if (taskIndex === -1) return toast('Task not found to update', 'error');
 
                 const originalTask = { ...tasks[taskIndex] };
+                const isShoot = originalTask.shootPlan === true || Boolean(originalTask.shootGroupId) || originalTask.status === 'Shoot Needed' || originalTask.status === 'Shoot Planned' || originalTask.status === 'Shoot In Progress' || originalTask.status === 'Shoot Completed' || originalTask.status === 'Shoot Cancelled';
                 const newAssigneeEmail = document.getElementById('et-assignee').value;
-                const newAssignee = allUsersMap.get(newAssigneeEmail.toLowerCase())?.name || 'Unassigned'; // Use allUsersMap
+                const newAssignee = allUsersMap.get(newAssigneeEmail.toLowerCase())?.name || 'Unassigned';
 
                 const createdDateVal = document.getElementById('et-created-date')?.value || '';
                 const updates = {
@@ -55373,6 +55569,7 @@ async function openNewGroupModal() {
                     assigneeEmail: newAssigneeEmail,
                     attachments: window.currentTaskAttachments || []
                 };
+                if (!updates.desc) return toast('Enter a task title', 'error');
                 if (createdDateVal) {
                     updates.createdDate = createdDateVal;
                     const oldCreatedYmd = toLocalDateFromVal(originalTask.createdDate || originalTask.createdAt);
@@ -55383,8 +55580,8 @@ async function openNewGroupModal() {
                 }
                 if (isInternalTask(originalTask)) {
                     updates.description = document.getElementById('et-description')?.value.trim() || '';
+                    if (isShoot) updates.notes = updates.description;
                 }
-                const isShoot = originalTask.shootPlan === true || originalTask.status === 'Shoot Needed' || originalTask.status === 'Shoot Planned' || originalTask.status === 'Shoot In Progress' || originalTask.status === 'Shoot Completed' || originalTask.status === 'Shoot Cancelled';
                 if (isShoot) {
                     updates.shootTime = document.getElementById('et-shoot-time')?.value || '';
                 }
@@ -55410,44 +55607,156 @@ async function openNewGroupModal() {
                     return;
                 }
 
-                if (isDoneState && activeTaskId && isSameTaskId(activeTaskId, taskId)) {
-                    if (typeof endTask === 'function' && !isEndingTask) {
-                        endTask().catch(() => {});
-                    }
-                }
-                if (isDoneState) {
-                    clearCurrentTask(newAssigneeEmail || originalTask.userId || originalTask.assigneeEmail).catch(() => {});
-                }
+                if (isShoot) {
+                    const selectedEmails = Array.from(document.querySelectorAll('#et-shoot-assignees input[name="et_shoot_assignee"]:checked'))
+                        .map(cb => cb.value)
+                        .filter(Boolean);
+                    if (!selectedEmails.length) return toast('Select at least one assigned user for this shoot', 'error');
 
-                Object.assign(tasks[taskIndex], updates);
+                    const shootGroupId = originalTask.shootGroupId || ('SHOOT-' + Date.now());
+                    const groupTasks = originalTask.shootGroupId
+                        ? tasks.filter(t => t.shootGroupId === originalTask.shootGroupId)
+                        : [originalTask];
 
-                // If assignee changes for a manual task, we must move it in Firebase
-                const isInternal = originalTask.manual || isInternalTask(originalTask);
-                if (isInternal && newAssigneeEmail && originalTask.userId !== newAssigneeEmail) {
-                    tasks[taskIndex].userId = newAssigneeEmail; // Update userId on the task object
-                    const oldUserKey = originalTask._firebaseOwnerKey || eKey(originalTask.userId || originalTask.assigneeEmail || currentUser.email);
-                    const newUserKey = eKey(newAssigneeEmail);
-                    await remove(ref(db, `worksync/manual_tasks/${oldUserKey}/${taskId}`));
-                    await set(ref(db, `worksync/manual_tasks/${newUserKey}/${taskId}`), tasks[taskIndex]);
-                } else if (isInternal) {
-                    if (originalTask.shootGroupId) {
-                        const groupTasks = tasks.filter(t => t.shootGroupId === originalTask.shootGroupId);
-                        for (const gt of groupTasks) {
-                            const userKey = gt._firebaseOwnerKey || eKey(gt.userId || gt.assigneeEmail);
-                            const groupUpdates = {
-                                desc: updates.desc,
-                                client: updates.client,
-                                status: updates.status,
-                                priority: updates.priority,
-                                duedate: updates.duedate,
-                                shootTime: updates.shootTime || '',
-                                ...(isDoneState ? { lastCompletedDate: todayIso(), completedAt: Date.now(), isOnHold: false } : { lastCompletedDate: null, completedAt: null })
-                            };
-                            await update(ref(db, `worksync/manual_tasks/${userKey}/${gt.id}`), groupUpdates);
-                            const idx = tasks.findIndex(t => t.id === gt.id);
-                            if (idx !== -1) Object.assign(tasks[idx], groupUpdates);
+                    const selectedByNorm = new Map();
+                    selectedEmails.forEach(em => selectedByNorm.set(normalizeShootAssigneeEmail(em), em));
+
+                    // Validate no active timer is running on a user being removed
+                    for (const gt of groupTasks) {
+                        const gtNorm = normalizeShootAssigneeEmail(gt.assigneeEmail || gt.userId || '');
+                        if (!selectedByNorm.has(gtNorm) && typeof activeTaskId !== 'undefined' && activeTaskId && isSameTaskId(activeTaskId, gt.id)) {
+                            return toast(`Stop the active timer on ${gt.assignee || gt.id} before removing them from the shoot`, 'warning');
                         }
-                    } else {
+                    }
+
+                    if (isDoneState && typeof activeTaskId !== 'undefined' && activeTaskId && groupTasks.some(gt => isSameTaskId(gt.id, activeTaskId))) {
+                        if (typeof endTask === 'function' && !isEndingTask) {
+                            endTask().catch(() => {});
+                        }
+                    }
+
+                    const existingByNorm = new Map();
+                    let maxSuffix = -1;
+                    groupTasks.forEach(gt => {
+                        const gtNorm = normalizeShootAssigneeEmail(gt.assigneeEmail || gt.userId || '');
+                        if (gtNorm && !existingByNorm.has(gtNorm)) existingByNorm.set(gtNorm, gt);
+                        const m = String(gt.id || '').match(/-(\d+)$/);
+                        if (m) maxSuffix = Math.max(maxSuffix, Number(m[1]));
+                    });
+
+                    const removedIds = new Set();
+                    for (const gt of groupTasks) {
+                        const gtNorm = normalizeShootAssigneeEmail(gt.assigneeEmail || gt.userId || '');
+                        if (selectedByNorm.has(gtNorm)) continue;
+                        removedIds.add(gt.id);
+                        const ownerKeys = new Set();
+                        if (gt._firebaseOwnerKey) ownerKeys.add(gt._firebaseOwnerKey);
+                        if (gt.userId) ownerKeys.add(eKey(gt.userId));
+                        if (gt.assigneeEmail) ownerKeys.add(eKey(gt.assigneeEmail));
+                        await Promise.allSettled(Array.from(ownerKeys).filter(Boolean).map(ok =>
+                            remove(ref(db, `worksync/manual_tasks/${ok}/${gt.id}`))
+                        ));
+                        if (typeof dailyPlans === 'object' && dailyPlans) {
+                            for (const [uKey, plans] of Object.entries(dailyPlans)) {
+                                if (plans && typeof plans === 'object' && Object.prototype.hasOwnProperty.call(plans, gt.id)) {
+                                    delete plans[gt.id];
+                                    await remove(ref(db, `worksync/daily_plans/${uKey}/${gt.id}`)).catch(() => {});
+                                }
+                            }
+                        }
+                    }
+                    if (removedIds.size > 0) {
+                        tasks = tasks.filter(t => !removedIds.has(t.id));
+                    }
+
+                    const sharedGroupUpdates = {
+                        desc: updates.desc,
+                        client: updates.client,
+                        status: updates.status,
+                        priority: updates.priority,
+                        duedate: updates.duedate,
+                        ...(updates.createdDate ? { createdDate: updates.createdDate } : {}),
+                        ...(updates.createdAt ? { createdAt: updates.createdAt } : {}),
+                        shootTime: updates.shootTime || '',
+                        description: updates.description || '',
+                        notes: updates.notes || '',
+                        attachments: updates.attachments || [],
+                        shootPlan: true,
+                        shootGroupId,
+                        updatedAt: updates.updatedAt,
+                        ...(isDoneState ? { lastCompletedDate: updates.lastCompletedDate, completedAt: updates.completedAt, isOnHold: false } : { lastCompletedDate: null, completedAt: null })
+                    };
+
+                    // Update kept group members
+                    for (const gt of groupTasks) {
+                        if (removedIds.has(gt.id)) continue;
+                        const userKey = gt._firebaseOwnerKey || eKey(gt.userId || gt.assigneeEmail);
+                        await update(ref(db, `worksync/manual_tasks/${userKey}/${gt.id}`), sharedGroupUpdates);
+                        const idx = tasks.findIndex(t => t.id === gt.id);
+                        if (idx !== -1) Object.assign(tasks[idx], sharedGroupUpdates);
+                        if (isDoneState) clearCurrentTask(gt.userId || gt.assigneeEmail).catch(() => {});
+                    }
+
+                    // Create shoot tasks for newly added members
+                    const addedTasks = [];
+                    let nextIdx = maxSuffix + 1;
+                    for (const [normEm, rawEmail] of selectedByNorm.entries()) {
+                        if (existingByNorm.has(normEm)) continue;
+                        const newTaskId = `M-${shootGroupId}-${nextIdx++}`;
+                        const empObj = allUsersMap.get(rawEmail.toLowerCase()) || knownUserByEmail(rawEmail);
+                        const newTask = {
+                            id: newTaskId,
+                            desc: sharedGroupUpdates.desc,
+                            client: sharedGroupUpdates.client,
+                            status: sharedGroupUpdates.status,
+                            priority: sharedGroupUpdates.priority,
+                            assignee: empObj?.name || rawEmail,
+                            assigneeEmail: rawEmail,
+                            duedate: sharedGroupUpdates.duedate,
+                            createdDate: sharedGroupUpdates.createdDate || derivedYmdFallback(),
+                            createdAt: sharedGroupUpdates.createdAt || originalTask.createdAt || Date.now(),
+                            shootTime: sharedGroupUpdates.shootTime,
+                            description: sharedGroupUpdates.description,
+                            notes: sharedGroupUpdates.notes,
+                            attachments: sharedGroupUpdates.attachments,
+                            manual: true,
+                            taskType: 'internal',
+                            shootPlan: true,
+                            shootGroupId,
+                            userId: rawEmail,
+                            createdBy: originalTask.createdBy || currentUser?.email || '',
+                            updatedAt: sharedGroupUpdates.updatedAt,
+                            ...(isDoneState ? { lastCompletedDate: updates.lastCompletedDate, completedAt: updates.completedAt, isOnHold: false } : {})
+                        };
+                        const ownerKey = eKey(rawEmail);
+                        newTask._firebaseOwnerKey = ownerKey;
+                        await set(ref(db, `worksync/manual_tasks/${ownerKey}/${newTaskId}`), newTask);
+                        addedTasks.push(newTask);
+                    }
+                    if (addedTasks.length > 0) {
+                        tasks = mergeTasksById([...addedTasks, ...tasks]);
+                    }
+                } else {
+                    if (isDoneState && activeTaskId && isSameTaskId(activeTaskId, taskId)) {
+                        if (typeof endTask === 'function' && !isEndingTask) {
+                            endTask().catch(() => {});
+                        }
+                    }
+                    if (isDoneState) {
+                        clearCurrentTask(newAssigneeEmail || originalTask.userId || originalTask.assigneeEmail).catch(() => {});
+                    }
+
+                    Object.assign(tasks[taskIndex], updates);
+
+                    // If assignee changes for a manual task, we must move it in Firebase
+                    const isInternal = originalTask.manual || isInternalTask(originalTask);
+                    if (isInternal && newAssigneeEmail && originalTask.userId !== newAssigneeEmail) {
+                        tasks[taskIndex].userId = newAssigneeEmail; // Update userId on the task object
+                        const oldUserKey = originalTask._firebaseOwnerKey || eKey(originalTask.userId || originalTask.assigneeEmail || currentUser.email);
+                        const newUserKey = eKey(newAssigneeEmail);
+                        await remove(ref(db, `worksync/manual_tasks/${oldUserKey}/${taskId}`));
+                        await set(ref(db, `worksync/manual_tasks/${newUserKey}/${taskId}`), tasks[taskIndex]);
+                    } else if (isInternal) {
                         const keysToUpdate = new Set();
                         if (originalTask._firebaseOwnerKey) keysToUpdate.add(originalTask._firebaseOwnerKey);
                         if (originalTask.userId) keysToUpdate.add(eKey(originalTask.userId));
@@ -55457,11 +55766,13 @@ async function openNewGroupModal() {
                             update(ref(db, `worksync/manual_tasks/${ok}/${taskId}`), updates)
                         ));
                     }
+
+                    if (newAssigneeEmail && newAssigneeEmail !== originalTask.assigneeEmail) {
+                        await checkAndCreateThumbnailSubTask(tasks[taskIndex], newAssigneeEmail);
+                    }
                 }
 
-                if (newAssigneeEmail && newAssigneeEmail !== originalTask.assigneeEmail) {
-                    await checkAndCreateThumbnailSubTask(tasks[taskIndex], newAssigneeEmail);
-                }
+                function derivedYmdFallback() { return localTodayYmd(); }
 
                 PerfOptimizer.invalidateCache('filterTasks');
                 PerfOptimizer.queueRender(() => renderTasks(), 'high');
@@ -55469,9 +55780,11 @@ async function openNewGroupModal() {
                 if (isInternalTabActive()) PerfOptimizer.queueRender(() => renderInternalTasks(), 'high');
                 if (activeView === 'shoots') PerfOptimizer.queueRender(() => renderShootCalendar(), 'high');
                 if ((activeView === 'dailyplan' || isDailyPlanTabActive())) PerfOptimizer.queueRender(() => renderDailyPlan(), 'normal');
+                populateInternalAssigneeFilter();
+                populateAssigneeFilter();
                 document.getElementById('editTaskModal').close();
                 populateClientFilter();
-                toast('Task updated successfully', 'success');
+                toast(isShoot ? 'Shoot updated successfully' : 'Task updated successfully', 'success');
             }
 
             async function endLearningTask() {
@@ -55559,38 +55872,51 @@ async function openNewGroupModal() {
                 const task = tasks[taskIndex];
                 if (!task.manual && !isInternalTask(task)) return toast('Cannot delete a Jira task from here.', 'error');
                 if (isMorningLearningTask(task)) return toast('Recurring morning learning tasks cannot be deleted.', 'error');
-                if (typeof activeTaskId !== 'undefined' && activeTaskId && isSameTaskId(activeTaskId, taskId)) {
+
+                const isModalGroupDelete = !optionalTaskId && Boolean(task.shootGroupId);
+                const targets = isModalGroupDelete
+                    ? tasks.filter(t => t && t.shootGroupId === task.shootGroupId)
+                    : [task];
+
+                if (typeof activeTaskId !== 'undefined' && activeTaskId && targets.some(gt => isSameTaskId(activeTaskId, gt.id))) {
                     return toast('Please stop or end the active timer before deleting this task.', 'warning');
                 }
 
                 const label = task.desc || task.title || task.id;
-                if (!confirm(`Are you sure you want to permanently delete "${label}"?`)) return;
+                const confirmMsg = (isModalGroupDelete && targets.length > 1)
+                    ? `Are you sure you want to permanently delete shoot "${label}" for all ${targets.length} assigned team members?`
+                    : `Are you sure you want to permanently delete "${label}"?`;
+                if (!confirm(confirmMsg)) return;
 
                 try {
-                    const keysToRemove = new Set();
-                    if (task._firebaseOwnerKey) keysToRemove.add(task._firebaseOwnerKey);
-                    if (task.userId) keysToRemove.add(eKey(task.userId));
-                    if (task.assigneeEmail) keysToRemove.add(eKey(task.assigneeEmail));
-                    if (currentUser?.email) keysToRemove.add(eKey(currentUser.email));
+                    const ops = [];
+                    const targetIdSet = new Set();
+                    for (const gt of targets) {
+                        targetIdSet.add(String(gt.id).trim().toLowerCase());
+                        const keysToRemove = new Set();
+                        if (gt._firebaseOwnerKey) keysToRemove.add(gt._firebaseOwnerKey);
+                        if (gt.userId) keysToRemove.add(eKey(gt.userId));
+                        if (gt.assigneeEmail) keysToRemove.add(eKey(gt.assigneeEmail));
+                        if (currentUser?.email) keysToRemove.add(eKey(currentUser.email));
 
-                    const ops = Array.from(keysToRemove).filter(Boolean).map(userKey =>
-                        remove(ref(db, `worksync/manual_tasks/${userKey}/${task.id}`))
-                    );
-
-                    // Clean up matching daily plan entries if present
-                    if (typeof dailyPlans === 'object' && dailyPlans) {
-                        Object.entries(dailyPlans).forEach(([uKey, plans]) => {
-                            if (plans && typeof plans === 'object' && Object.prototype.hasOwnProperty.call(plans, task.id)) {
-                                delete plans[task.id];
-                                ops.push(remove(ref(db, `worksync/daily_plans/${uKey}/${task.id}`)));
-                            }
+                        Array.from(keysToRemove).filter(Boolean).forEach(userKey => {
+                            ops.push(remove(ref(db, `worksync/manual_tasks/${userKey}/${gt.id}`)));
                         });
+
+                        if (typeof dailyPlans === 'object' && dailyPlans) {
+                            Object.entries(dailyPlans).forEach(([uKey, plans]) => {
+                                if (plans && typeof plans === 'object' && Object.prototype.hasOwnProperty.call(plans, gt.id)) {
+                                    delete plans[gt.id];
+                                    ops.push(remove(ref(db, `worksync/daily_plans/${uKey}/${gt.id}`)));
+                                }
+                            });
+                        }
                     }
 
                     await Promise.allSettled(ops);
 
                     // Remove from local state and localStorage cache
-                    tasks = tasks.filter(t => !(t && isSameTaskId(t.id, task.id)));
+                    tasks = tasks.filter(t => !(t && targetIdSet.has(String(t.id).trim().toLowerCase())));
                     try {
                         localStorage.setItem('worksync_tasks', JSON.stringify(tasks));
                         const remainingManual = tasks.filter(t => t && (t.manual || isInternalTask(t)));
@@ -55628,8 +55954,35 @@ async function openNewGroupModal() {
                 return deleteManualTask(taskId);
             }
 
+            let manualTasksUnsubs = [];
+            let _manualCacheSaveTimer = null;
+            function applyManualTasksSnapshot(manualList) {
+                backfillMissingManualTaskDates(manualList, { deferWrites: true });
+                tasks = mergeTasksById([...tasks.filter(t => !t.manual), ...manualList]);
+                clearTimeout(_manualCacheSaveTimer);
+                const cacheSnapshot = manualList;
+                _manualCacheSaveTimer = setTimeout(() => {
+                    try { localStorage.setItem('worksync_manual_tasks', JSON.stringify(cacheSnapshot)); } catch (e) { }
+                }, 100);
+                populateAssigneeFilter();
+                populateClientFilter();
+                populateInternalAssigneeFilter();
+                populateInternalClientFilter();
+                PerfOptimizer.invalidateCache('filterTasks');
+                PerfOptimizer.queueRender(() => renderTasks(), 'high');
+                PerfOptimizer.queueRender(() => updateStats(), 'normal');
+                if (isInternalTabActive()) PerfOptimizer.queueRender(() => renderInternalTasks(), 'high');
+                if (activeView === 'shoots') PerfOptimizer.queueRender(() => renderShootCalendar(), 'high');
+                if ((activeView === 'dailyplan' || isDailyPlanTabActive())) renderDailyPlan();
+                if (activeView === 'reports' && currentReportTab === 'client') renderClientReport();
+            }
+
             function loadManualTasks() {
                 if (!currentUser) return;
+                if (manualTasksUnsubs.length) {
+                    manualTasksUnsubs.forEach(unsub => { try { unsub(); } catch (e) { } });
+                    manualTasksUnsubs = [];
+                }
                 const targetIds = REMOVED_TASK_IDS;
                 const userEmail = (currentUser.email || '').toLowerCase().trim();
                 const isMurugesh = userEmail === 'murugeshvilpower@gmail.com' || userEmail === 'murugesh@vilpower.com' || userEmail.includes('murugesh');
@@ -55638,149 +55991,75 @@ async function openNewGroupModal() {
 
                 if (isAdmin() || isMurugesh) {
                     // Admins and Murugesh load all manual tasks from all users
-                    onValue(ref(db, `worksync/manual_tasks`), snap => {
-                        // Cleanup target tasks requested by user
-                        snap.forEach(userTasksSnap => {
-                            const userKey = userTasksSnap.key;
-                            const tasksMap = userTasksSnap.val() || {};
-                            Object.keys(tasksMap).forEach(taskId => {
-                                if (targetIds.includes(taskId)) {
-                                    remove(ref(db, `worksync/manual_tasks/${userKey}/${taskId}`))
-                                        .then(() => console.log(`Successfully auto-deleted target task ${taskId}`))
-                                        .catch(err => console.error(`Failed to delete target task ${taskId}:`, err));
-                                }
-                            });
-                        });
-
+                    const unsub = onValue(ref(db, `worksync/manual_tasks`), snap => {
                         const allManualTasks = [];
-                        snap.forEach(userTasksSnap => { // Iterate through each user's manual tasks
+                        snap.forEach(userTasksSnap => {
                             const uKey = userTasksSnap.key;
                             const uMap = userTasksSnap.val() || {};
                             Object.keys(uMap).forEach(tId => {
+                                if (targetIds.includes(tId)) {
+                                    remove(ref(db, `worksync/manual_tasks/${uKey}/${tId}`))
+                                        .then(() => console.log(`Successfully auto-deleted target task ${tId}`))
+                                        .catch(err => console.error(`Failed to delete target task ${tId}:`, err));
+                                    return;
+                                }
                                 const t = uMap[tId];
                                 if (t && typeof t === 'object') {
                                     t._firebaseOwnerKey = uKey;
+                                    t._firebaseKey = tId;
                                     allManualTasks.push(t);
                                 }
                             });
                         });
-                        backfillMissingManualTaskDates(allManualTasks);
-                        tasks = mergeTasksById([...tasks.filter(t => !t.manual), ...allManualTasks]);
-                        try { localStorage.setItem('worksync_manual_tasks', JSON.stringify(allManualTasks)); } catch (e) { }
-                        populateAssigneeFilter();
-                        populateClientFilter();
-                        populateInternalAssigneeFilter();
-                        populateInternalClientFilter();
-                        PerfOptimizer.invalidateCache('filterTasks');
-                        PerfOptimizer.queueRender(() => renderTasks(), 'high');
-                        PerfOptimizer.queueRender(() => updateStats(), 'normal');
-                        if (isInternalTabActive()) PerfOptimizer.queueRender(() => renderInternalTasks(), 'high');
-                        if (activeView === 'shoots') PerfOptimizer.queueRender(() => renderShootCalendar(), 'high');
-                        if ((activeView === 'dailyplan' || isDailyPlanTabActive())) renderDailyPlan();
-                        if (activeView === 'reports' && currentReportTab === 'client') renderClientReport();
+                        applyManualTasksSnapshot(allManualTasks);
                     });
-                } else if (isAjith) {
-                    // Ajith loads from both ajithvilpower_gmail_com and ajith_vilpower_com
-                    const ajithKeys = ['ajithvilpower_gmail_com', 'ajith_vilpower_com'];
-                    const ajithTasksByOwner = {};
-                    ajithKeys.forEach(userKey => {
-                        onValue(ref(db, `worksync/manual_tasks/${userKey}`), snap => {
+                    if (typeof unsub === 'function') manualTasksUnsubs.push(unsub);
+                } else if (isAjith || isAlex) {
+                    const ownerKeys = isAjith
+                        ? ['ajithvilpower_gmail_com', 'ajith_vilpower_com']
+                        : ['alexvilpower_gmail_com', 'alex_vilpower_com'];
+                    const tasksByOwner = {};
+                    ownerKeys.forEach(userKey => {
+                        const unsub = onValue(ref(db, `worksync/manual_tasks/${userKey}`), snap => {
                             if (!currentUser || !currentUser.email) return;
-                            const ajithMap = snap.val() || {};
-                            Object.keys(ajithMap).forEach(tId => {
-                                const t = ajithMap[tId];
+                            const rawMap = snap.val() || {};
+                            const list = [];
+                            Object.keys(rawMap).forEach(tId => {
+                                const t = rawMap[tId];
                                 const d = (t?.desc || t?.summary || t?.title || '').trim().toLowerCase();
                                 if (targetIds.includes(tId) || d === 'hello' || d === 'testing task 1' || d === 'testing task 1 - thumbnail') {
                                     remove(ref(db, `worksync/manual_tasks/${userKey}/${tId}`)).catch(() => {});
+                                    return;
                                 }
-                            });
-                            const ajithTasksList = [];
-                            Object.keys(ajithMap).forEach(tId => {
-                                const t = ajithMap[tId];
                                 if (t && typeof t === 'object') {
                                     t._firebaseOwnerKey = userKey;
-                                    ajithTasksList.push(t);
+                                    t._firebaseKey = tId;
+                                    list.push(t);
                                 }
                             });
-                            ajithTasksByOwner[userKey] = ajithTasksList;
-                            const allAjithTasks = Object.values(ajithTasksByOwner).flat();
-                            backfillMissingManualTaskDates(allAjithTasks);
-                            tasks = mergeTasksById([...tasks.filter(t => !t.manual), ...allAjithTasks]);
-                            try { localStorage.setItem('worksync_manual_tasks', JSON.stringify(allAjithTasks)); } catch (e) { }
-                            populateAssigneeFilter();
-                            populateClientFilter();
-                            populateInternalAssigneeFilter();
-                            populateInternalClientFilter();
-                            PerfOptimizer.invalidateCache('filterTasks');
-                            PerfOptimizer.queueRender(() => renderTasks(), 'high');
-                            PerfOptimizer.queueRender(() => updateStats(), 'normal');
-                            if (isInternalTabActive()) PerfOptimizer.queueRender(() => renderInternalTasks(), 'high');
-                            if (activeView === 'shoots') renderShootCalendar();
-                            if ((activeView === 'dailyplan' || isDailyPlanTabActive())) renderDailyPlan();
-                            if (activeView === 'reports' && currentReportTab === 'client') renderClientReport();
+                            tasksByOwner[userKey] = list;
+                            applyManualTasksSnapshot(Object.values(tasksByOwner).flat());
                         });
-                    });
-                } else if (isAlex) {
-                    // Alex loads from both alexvilpower_gmail_com and alex_vilpower_com
-                    const alexKeys = ['alexvilpower_gmail_com', 'alex_vilpower_com'];
-                    const alexTasksByOwner = {};
-                    alexKeys.forEach(userKey => {
-                        onValue(ref(db, `worksync/manual_tasks/${userKey}`), snap => {
-                            if (!currentUser || !currentUser.email) return;
-                            const alexMap = snap.val() || {};
-                            Object.keys(alexMap).forEach(tId => {
-                                const t = alexMap[tId];
-                                const d = (t?.desc || t?.summary || t?.title || '').trim().toLowerCase();
-                                if (targetIds.includes(tId) || d === 'hello' || d === 'testing task 1' || d === 'testing task 1 - thumbnail') {
-                                    remove(ref(db, `worksync/manual_tasks/${userKey}/${tId}`)).catch(() => {});
-                                }
-                            });
-                            const alexTasksList = [];
-                            Object.keys(alexMap).forEach(tId => {
-                                const t = alexMap[tId];
-                                if (t && typeof t === 'object') {
-                                    t._firebaseOwnerKey = userKey;
-                                    alexTasksList.push(t);
-                                }
-                            });
-                            alexTasksByOwner[userKey] = alexTasksList;
-                            const allAlexTasks = Object.values(alexTasksByOwner).flat();
-                            backfillMissingManualTaskDates(allAlexTasks);
-                            tasks = mergeTasksById([...tasks.filter(t => !t.manual), ...allAlexTasks]);
-                            try { localStorage.setItem('worksync_manual_tasks', JSON.stringify(allAlexTasks)); } catch (e) { }
-                            populateAssigneeFilter();
-                            populateClientFilter();
-                            populateInternalAssigneeFilter();
-                            populateInternalClientFilter();
-                            PerfOptimizer.invalidateCache('filterTasks');
-                            PerfOptimizer.queueRender(() => renderTasks(), 'high');
-                            PerfOptimizer.queueRender(() => updateStats(), 'normal');
-                            if (isInternalTabActive()) PerfOptimizer.queueRender(() => renderInternalTasks(), 'high');
-                            if (activeView === 'shoots') renderShootCalendar();
-                            if ((activeView === 'dailyplan' || isDailyPlanTabActive())) renderDailyPlan();
-                            if (activeView === 'reports' && currentReportTab === 'client') renderClientReport();
-                        });
+                        if (typeof unsub === 'function') manualTasksUnsubs.push(unsub);
                     });
                 } else {
                     // Regular users load only their own tasks
-                    onValue(ref(db, `worksync/manual_tasks/${eKey(currentUser.email)}`), snap => {
+                    const myKey = eKey(currentUser.email);
+                    const unsub = onValue(ref(db, `worksync/manual_tasks/${myKey}`), snap => {
                         if (!currentUser || !currentUser.email) return;
-                        // Cleanup target tasks if owned by this user
                         const userTasksMap = snap.val() || {};
-                        Object.keys(userTasksMap).forEach(taskId => {
-                            if (targetIds.includes(taskId)) {
-                                remove(ref(db, `worksync/manual_tasks/${eKey(currentUser.email)}/${taskId}`))
-                                    .then(() => console.log(`Successfully auto-deleted target task ${taskId}`))
-                                    .catch(err => console.error(`Failed to delete target task ${taskId}:`, err));
-                            }
-                        });
-
-                        const myKey = eKey(currentUser.email);
                         const manual = [];
                         Object.keys(userTasksMap).forEach(taskId => {
+                            if (targetIds.includes(taskId)) {
+                                remove(ref(db, `worksync/manual_tasks/${myKey}/${taskId}`))
+                                    .then(() => console.log(`Successfully auto-deleted target task ${taskId}`))
+                                    .catch(err => console.error(`Failed to delete target task ${taskId}:`, err));
+                                return;
+                            }
                             const t = userTasksMap[taskId];
                             if (t && typeof t === 'object') {
                                 t._firebaseOwnerKey = myKey;
+                                t._firebaseKey = taskId;
                                 manual.push(t);
                             }
                         });
@@ -55792,21 +56071,9 @@ async function openNewGroupModal() {
                                 endTask().catch(e => console.warn('Failed to end remote completed shoot task:', e));
                             }
                         }
-                        backfillMissingManualTaskDates(manual);
-                        tasks = mergeTasksById([...tasks.filter(t => !t.manual), ...manual]);
-                        try { localStorage.setItem('worksync_manual_tasks', JSON.stringify(manual)); } catch (e) { }
-                        populateAssigneeFilter();
-                        populateClientFilter();
-                        populateInternalAssigneeFilter();
-                        populateInternalClientFilter();
-                        PerfOptimizer.invalidateCache('filterTasks');
-                        PerfOptimizer.queueRender(() => renderTasks(), 'high');
-                        PerfOptimizer.queueRender(() => updateStats(), 'normal');
-                        if (isInternalTabActive()) PerfOptimizer.queueRender(() => renderInternalTasks(), 'high');
-                        if (activeView === 'shoots') renderShootCalendar();
-                        if ((activeView === 'dailyplan' || isDailyPlanTabActive())) renderDailyPlan();
-                        if (activeView === 'reports' && currentReportTab === 'client') renderClientReport();
+                        applyManualTasksSnapshot(manual);
                     });
+                    if (typeof unsub === 'function') manualTasksUnsubs.push(unsub);
                 }
             }
 
@@ -59631,7 +59898,9 @@ async function openNewGroupModal() {
                     const myEmail = (currentUser?.email || '').toLowerCase();
 
                     Object.entries(data).forEach(([id, notif]) => {
-                        const targets = (notif.notifyEmails || []).map(e => e.toLowerCase());
+                        if (!notif || typeof notif !== 'object') return;
+                        const rawTargets = notif.notifyEmails || [];
+                        const targets = (Array.isArray(rawTargets) ? rawTargets : Object.values(rawTargets)).map(e => String(e || '').toLowerCase());
                         if (targets.length > 0 && !targets.includes(myEmail)) return;
 
                         const isRead = !!(notif.readBy && notif.readBy[eKey(myEmail)]);
@@ -63787,7 +64056,7 @@ async function openNewGroupModal() {
             window.selectSaturday = (val, btn) => { selectedSaturday = val; document.querySelectorAll('.sat-btn').forEach(b => b.classList.remove('bg-indigo-600', 'text-white')); btn.classList.add('bg-indigo-600', 'text-white'); };
             window.sendReportEmail = sendReportEmail; window.toggleEmailReportSetting = toggleEmailReportSetting;
             window.holdTask = holdTask; window.resumeTaskTimer = resumeTaskTimer; window.endTask = endTask;
-            window.openAddTaskModal = openAddTaskModal; window.submitManualTask = submitManualTask; window.openEditTaskModal = openEditTaskModal; window.submitTaskUpdate = submitTaskUpdate; window.endLearningTask = endLearningTask; window.deleteManualTask = deleteManualTask; window.deleteInternalTask = deleteInternalTask;
+            window.openAddTaskModal = openAddTaskModal; window.submitManualTask = submitManualTask; window.openEditTaskModal = openEditTaskModal; window.submitTaskUpdate = submitTaskUpdate; window.endLearningTask = endLearningTask; window.deleteManualTask = deleteManualTask; window.deleteInternalTask = deleteInternalTask; window.syncEditShootAssignedPills = syncEditShootAssignedPills; window.removeShootAssigneeFromEdit = removeShootAssigneeFromEdit;
             window.openScheduleDiscussionModal = openScheduleDiscussionModal; window.submitScheduleDiscussion = submitScheduleDiscussion; window.submitStartLiveDiscussion = submitStartLiveDiscussion; window.submitLogPastDiscussion = submitLogPastDiscussion; window.setDiscussionMode = setDiscussionMode; window.joinDiscussion = joinDiscussion; window.joinDiscussionById = joinDiscussionById; window.dismissDiscussionPopup = dismissDiscussionPopup; window.editScheduledDiscussion = editScheduledDiscussion; window.startScheduledDiscussion = startScheduledDiscussion; window.cancelScheduledDiscussion = cancelScheduledDiscussion; window.holdCurrentDiscussionLive = holdCurrentDiscussionLive; window.resumeCurrentDiscussionLive = resumeCurrentDiscussionLive; window.endCurrentDiscussionLive = endCurrentDiscussionLive;
             window.loadUsersList = loadUsersList; window.openAdminUserModal = openAdminUserModal; window.saveAdminUser = saveAdminUser; window.auUploadPhoto = auUploadPhoto; window.deleteAdminUser = deleteAdminUser;
             window.switchUserMgmtTab = switchUserMgmtTab; window.filterUserPermissionsTable = filterUserPermissionsTable; window.renderUserPermissionsTable = renderUserPermissionsTable; window.toggleUserFeaturePermission = toggleUserFeaturePermission; window.resetUserFeaturePermissions = resetUserFeaturePermissions; window.openUserPermissionsModal = openUserPermissionsModal; window.renderUserPermissionsModalContent = renderUserPermissionsModalContent;
@@ -64666,10 +64935,12 @@ async function openNewGroupModal() {
 
             function computeDeliverableBusinessEta(startDate, remainingHours) {
                 let current = new Date(startDate.getTime());
-                let hoursLeft = remainingHours;
+                let hoursLeft = Number(remainingHours);
+                if (isNaN(current.getTime()) || !Number.isFinite(hoursLeft) || hoursLeft <= 0) return current;
 
                 // Business workday: 8 productive hours/day (9:30 AM to 6:30 PM, skipping Sundays)
-                while (hoursLeft > 0) {
+                let safety = 0;
+                while (hoursLeft > 0 && safety++ < 5000) {
                     // Skip Sundays (0)
                     if (current.getDay() === 0) {
                         current.setDate(current.getDate() + 1);

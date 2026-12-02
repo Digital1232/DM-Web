@@ -127,4 +127,81 @@ describe('Internal Task Creation Date & Missing Dates Backfill', () => {
         ctx.backfillMissingManualTaskDates(list);
         expect(updates).toHaveLength(2);
     });
+
+    it('batches deferred backfill writes per owner and uses _firebaseKey when deferWrites is true', async () => {
+        const toLocalFn = extractFunctionSource(html, 'function toLocalDateFromVal(');
+        const deriveFn = extractFunctionSource(html, 'function deriveTaskCreationYmd(');
+        const backfillFn = extractFunctionSource(html, 'function backfillMissingManualTaskDates(');
+        const taskDueFn = extractFunctionSource(html, 'function taskDueYmd(');
+        const localYmdFn = extractFunctionSource(html, 'function localYmd(');
+        const localTodayFn = extractFunctionSource(html, 'function localTodayYmd(');
+
+        const updates: Array<{ path: string; patch: any }> = [];
+        const ctx: any = {
+            Date,
+            String,
+            Number,
+            Object,
+            Set,
+            Map,
+            Array,
+            Infinity,
+            isNaN,
+            setTimeout,
+            db: {},
+            currentUser: { email: 'palani@vilpower.com' },
+            eKey: (e: string) => String(e || '').toLowerCase().replace(/[@.]/g, '_'),
+            ref: (_db: any, p: string) => p,
+            update: (p: string, patch: any) => {
+                updates.push({ path: p, patch });
+                return Promise.resolve();
+            },
+            allTimeLogs: [
+                { taskId: 'DEC-26-101', startTime: new Date('2026-12-01T10:00:00+05:30').getTime() }
+            ]
+        };
+
+        vm.createContext(ctx);
+        vm.runInContext(
+            `${localYmdFn}\n${localTodayFn}\n${taskDueFn}\n${toLocalFn}\n${deriveFn}\nconst _backfilledTaskDateKeys = new Set();\n${backfillFn}`,
+            ctx
+        );
+
+        const list = [
+            {
+                id: 'DEC-26-101',
+                _firebaseOwnerKey: 'ajith_vilpower_com',
+                _firebaseKey: '-Key101',
+                desc: 'Task 1',
+                manual: true
+            },
+            {
+                id: 'DEC-26-102',
+                _firebaseOwnerKey: 'ajith_vilpower_com',
+                _firebaseKey: 'DEC-26-102',
+                desc: 'Task 2',
+                manual: true,
+                createdAt: new Date('2026-12-02T09:00:00+05:30').getTime()
+            }
+        ];
+
+        ctx.backfillMissingManualTaskDates(list, { deferWrites: true });
+        // Deferred: no synchronous Firebase writes inside onValue
+        expect(updates).toHaveLength(0);
+        expect(list[0].createdDate).toBe('2026-12-01');
+        expect(list[1].createdDate).toBe('2026-12-02');
+
+        vi.advanceTimersByTime(60);
+        // Batched into a single multi-path update for the owner
+        expect(updates).toHaveLength(1);
+        expect(updates[0]).toEqual({
+            path: 'worksync/manual_tasks/ajith_vilpower_com',
+            patch: {
+                '-Key101/duedate': '2026-12-01',
+                '-Key101/createdDate': '2026-12-01',
+                'DEC-26-102/duedate': '2026-12-02',
+                'DEC-26-102/createdDate': '2026-12-02'
+            }
+        });
+    });
 });

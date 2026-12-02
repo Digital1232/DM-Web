@@ -469,7 +469,8 @@
         if (!toTs || toTs < fromTs) return days;
         const d = new Date(fromTs);
         d.setHours(0, 0, 0, 0);
-        while (d.getTime() <= toTs) {
+        let safety = 0;
+        while (d.getTime() <= toTs && safety++ < 4000) {
             const ds = localDateStr(d.getTime());
             if (settings.workWeek.includes(d.getDay()) && !(holidayDates && holidayDates.has(ds))) {
                 days.push(ds);
@@ -484,7 +485,8 @@
         if (!toTs || toTs < fromTs) return sundays;
         const d = new Date(fromTs);
         d.setHours(0, 0, 0, 0);
-        while (d.getTime() <= toTs) {
+        let safety = 0;
+        while (d.getTime() <= toTs && safety++ < 4000) {
             if (d.getDay() === 0) sundays.push(localDateStr(d.getTime()));
             d.setDate(d.getDate() + 1);
         }
@@ -505,12 +507,13 @@
             const endStr = String(h.endDate || h.toDate || startStr).slice(0, 10);
             const start = parseDateStr(startStr);
             const end = parseDateStr(endStr) || start;
-            if (!start) return;
+            if (!start || start > end) return;
 
             let overlaps = false;
             let workingDaysAffected = 0;
             const d = new Date(start);
-            while (d <= end) {
+            let safety = 0;
+            while (d <= end && safety++ < 400) {
                 const ds = localDateStr(d.getTime());
                 const inRange = (!fromStr || ds >= fromStr) && (!toStr || ds <= toStr);
                 if (inRange) {
@@ -571,7 +574,8 @@
                 const fromStr = localDateStr(from.getTime());
                 const toStr = localDateStr(to.getTime());
                 const d = new Date(from);
-                while (d <= to) {
+                let safety = 0;
+                while (d <= to && safety++ < 400) {
                     const ds = localDateStr(d.getTime());
                     slot.leave.set(ds, Math.max(slot.leave.get(ds) || 0, half ? 0.5 : 1));
                     d.setDate(d.getDate() + 1);
@@ -1073,7 +1077,8 @@
             const cur = parseDateStr(startStr < periodStartStr ? periodStartStr : startStr);
             const endD = parseDateStr(endStr > periodEndStr ? periodEndStr : endStr) || cur;
             const satSet = leaves && leaves[email] ? leaves[email].saturdayOff : null;
-            while (cur && endD && cur <= endD) {
+            let safety = 0;
+            while (cur && endD && cur <= endD && safety++ < 400) {
                 const ds = localDateStr(cur.getTime());
                 if (r.type === 'saturday') {
                     if (settings.workWeek.includes(cur.getDay()) && !officialAll.dates.has(ds)) effectiveWorkingDays += 1;
