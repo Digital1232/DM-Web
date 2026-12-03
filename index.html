@@ -21718,7 +21718,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
 
                     const response = await fetch(fetchUrl, {
                         method: 'GET',
-                        headers: { 'Accept': 'application/pdf, application/octet-stream' }
+                        headers: { 'Accept': '*/*' }
                     });
 
                     if (!response.ok) {
@@ -21941,8 +21941,15 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 return false;
             }
 
+            function isSafeAttachmentDataUrl(url) {
+                if (!url) return false;
+                const s = String(url).trim();
+                if (!/^data:/i.test(s)) return false;
+                return /^data:(?:(?:image\/(?:png|jpeg|jpg|gif|webp|svg\+xml)(?:;charset=[^;,]+)?|application\/(?:pdf|zip|x-zip|x-zip-compressed|x-compressed|x-rar-compressed|vnd\.rar|x-7z-compressed|x-tar|gzip|x-gzip|octet-stream|msword|vnd\.ms-excel|vnd\.ms-powerpoint|vnd\.openxmlformats-officedocument\.[a-z0-9._-]+)|multipart\/x-zip|text\/(?:plain|csv)|audio\/[a-z0-9.+-]+|video\/[a-z0-9.+-]+))?;base64,/i.test(s);
+            }
+
             function getSafePdfUrl(url, name) {
-                if (!isSafeWebOrMediaUrl(url)) return '#';
+                if (!isSafeWebOrMediaUrl(url) && !isSafeAttachmentDataUrl(url)) return '#';
                 let strUrl = String(url).trim();
                 if (strUrl.startsWith('data:')) return strUrl;
                 const isPdf = (name || strUrl).toLowerCase().includes('.pdf');
@@ -21962,10 +21969,22 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 return strUrl;
             }
 
-            function openPdfUrl(url) {
+            function openPdfUrl(url, fileName) {
                 if (!url) return;
-                const safeUrl = getSafePdfUrl(url);
+                const safeUrl = getSafePdfUrl(url, fileName);
                 if (safeUrl === '#') return;
+                if (safeUrl.startsWith('data:')) {
+                    const lowerName = (fileName || '').toLowerCase();
+                    const isPreviewable = /^data:(image\/|application\/pdf;)/i.test(safeUrl) || lowerName.endsWith('.pdf');
+                    if (isPreviewable && typeof viewOrOpenPdf === 'function') {
+                        viewOrOpenPdf(safeUrl, fileName || 'document.pdf');
+                        return;
+                    }
+                    if (typeof downloadFile === 'function') {
+                        downloadFile(safeUrl, fileName || 'download');
+                        return;
+                    }
+                }
                 window.open(safeUrl, '_blank', 'noopener,noreferrer');
             }
 
@@ -21976,7 +21995,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 if (t.includes('word') || n.endsWith('.docx') || n.endsWith('.doc')) return { icon: 'solar:file-bold', color: '#3b82f6', label: 'Word' };
                 if (t.includes('excel') || t.includes('spreadsheet') || n.endsWith('.xlsx') || n.endsWith('.xls') || n.endsWith('.csv')) return { icon: 'solar:file-bold', color: '#22c55e', label: 'Excel' };
                 if (t.includes('powerpoint') || t.includes('presentation') || n.endsWith('.pptx') || n.endsWith('.ppt')) return { icon: 'solar:file-bold', color: '#f59e0b', label: 'PPT' };
-                if (t.includes('zip') || t.includes('rar') || t.includes('compressed')) return { icon: 'solar:file-bold', color: '#8b5cf6', label: 'Archive' };
+                if (t.includes('zip') || t.includes('rar') || t.includes('compressed') || /\.(zip|rar|7z|tar|gz)$/i.test(n)) return { icon: 'solar:file-bold', color: '#8b5cf6', label: 'Archive' };
                 return { icon: 'solar:file-download-bold', color: '#6366f1', label: 'File' };
             }
 
@@ -41420,6 +41439,9 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         </div>`;
                     }
 
+                    const safeUrlAttr = escapeHtml(safeUrl);
+                    const isLink = file.isLink || file.isGoogleDriveFile;
+
                     return `
                     <div class="flex items-center gap-3 p-3 bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700 shadow-2xs hover:shadow-md transition-all">
                         <div class="w-10 h-10 rounded-xl bg-slate-50 dark:bg-slate-700 flex items-center justify-center shrink-0">
@@ -41429,9 +41451,15 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                             <p class="text-xs font-bold text-slate-800 dark:text-slate-100 truncate" title="${safeName}">${safeName}</p>
                             <p class="text-[10px] text-slate-400 mt-0.5">${escapeHtml(file.senderName || '')} · ${time}</p>
                         </div>
-                        <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="p-2 rounded-xl text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-slate-700 transition-all shrink-0" title="Open File">
-                            <iconify-icon icon="solar:square-arrow-right-up-bold" width="16"></iconify-icon>
-                        </a>
+                        <div class="flex items-center gap-1 shrink-0">
+                            <a href="${safeUrlAttr}" target="_blank" rel="noopener noreferrer" data-open-url="${safeUrlAttr}" data-file-name="${safeName}" onclick="if (this.dataset.openUrl && this.dataset.openUrl.startsWith('data:')) { event.preventDefault(); openPdfUrl(this.dataset.openUrl, this.dataset.fileName); }" class="p-2 rounded-xl text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-slate-700 transition-all shrink-0" title="Open File">
+                                <iconify-icon icon="solar:square-arrow-right-up-bold" width="16"></iconify-icon>
+                            </a>
+                            ${!isLink ? `
+                            <a href="${safeUrlAttr}" download="${safeName}" data-download-url="${safeUrlAttr}" data-download-name="${safeName}" onclick="event.preventDefault(); event.stopPropagation(); downloadFile(this.dataset.downloadUrl, this.dataset.downloadName);" class="p-2 rounded-xl text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-slate-700 transition-all shrink-0" title="Download File">
+                                <iconify-icon icon="solar:download-square-bold" width="16"></iconify-icon>
+                            </a>` : ''}
+                        </div>
                     </div>`;
                 }).join('');
             }
@@ -42113,21 +42141,24 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                             <div class="inline-flex items-center gap-2.5 p-2.5 ${bgClass} rounded-2xl border transition-all shadow-2xs"
                                style="text-decoration:none">
                                 <iconify-icon icon="${meta.icon}" width="24" style="color:${meta.color};flex-shrink:0"></iconify-icon>
-                                <div class="min-w-0 pr-1 cursor-pointer" data-open-url="${safeUrl}" onclick="openPdfUrl(this.dataset.openUrl)">
+                                <div class="min-w-0 pr-1 cursor-pointer" data-open-url="${safeUrl}" data-file-name="${safeName}" onclick="openPdfUrl(this.dataset.openUrl, this.dataset.fileName)">
                                     <p class="text-xs font-bold ${textClass} truncate max-w-[170px] hover:text-indigo-600 transition-colors" title="${safeName}">${safeName}</p>
                                     <p class="text-[9px] ${subClass}">${meta.label}${sizeTxt ? ' · ' + sizeTxt : ''}</p>
                                 </div>
                                 <div class="flex items-center gap-1 flex-shrink-0 ml-1">
                                     <a href="${safeUrl}" target="_blank" rel="noopener noreferrer"
+                                       data-open-url="${safeUrl}" data-file-name="${safeName}"
+                                       onclick="if (this.dataset.openUrl && this.dataset.openUrl.startsWith('data:')) { event.preventDefault(); openPdfUrl(this.dataset.openUrl, this.dataset.fileName); }"
                                        class="flex items-center justify-center h-6 w-6 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-indigo-50 hover:text-indigo-600 text-slate-500 dark:text-slate-300 transition-all"
                                        title="Open in new tab">
                                         <iconify-icon icon="solar:square-arrow-right-up-bold" width="14"></iconify-icon>
                                     </a>
                                     ${!isLink ? `
                                     <a href="${safeUrl}" download="${safeName}"
+                                       data-download-url="${safeUrl}" data-download-name="${safeName}"
                                        class="flex items-center justify-center h-6 w-6 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-indigo-50 hover:text-indigo-600 text-slate-500 dark:text-slate-300 transition-all"
                                        title="Download file"
-                                       onclick="event.stopPropagation()">
+                                       onclick="event.preventDefault(); event.stopPropagation(); downloadFile(this.dataset.downloadUrl, this.dataset.downloadName)">
                                         <iconify-icon icon="solar:download-square-bold" width="14"></iconify-icon>
                                     </a>` : ''}
                                 </div>
@@ -70787,16 +70818,22 @@ async function openNewGroupModal() {
                     else if (dType.includes('word') || dName.endsWith('.docx') || dName.endsWith('.doc')) { dColor = '#3b82f6'; dLabel = 'Word'; }
                     else if (dType.includes('excel') || dType.includes('spreadsheet') || dName.endsWith('.xlsx') || dName.endsWith('.csv')) { dColor = '#22c55e'; dLabel = 'Sheet'; }
                     else if (dType.includes('powerpoint') || dType.includes('presentation') || dName.endsWith('.pptx')) { dColor = '#f59e0b'; dLabel = 'PPT'; }
+                    else if (dType.includes('zip') || dType.includes('rar') || dType.includes('compressed') || /\.(zip|rar|7z|tar|gz)$/i.test(dName)) { dColor = '#8b5cf6'; dLabel = 'Archive'; }
                     else { dColor = '#6366f1'; dLabel = 'File'; }
                     var pillBg = isMe ? 'rgba(255,255,255,0.12)' : (isDark ? '#1e2a3a' : '#f8fafc');
                     var pillBorder = isMe ? 'rgba(255,255,255,0.2)' : attBorder;
                     var pillText = isMe ? '#fff' : (isDark ? '#e2e8f0' : '#1e293b');
                     var pillSub = isMe ? 'rgba(255,255,255,0.5)' : '#94a3b8';
-                    return '<a href="' + _fcpEH(safeUrl) + '" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:8px;padding:7px 10px;margin-top:5px;background:' + pillBg + ';border:1px solid ' + pillBorder + ';border-radius:10px;text-decoration:none;max-width:200px;">'
+                    var isLinkAtt = !!(a.isLink || a.isGoogleDriveFile);
+                    var actionLabel = (!isLinkAtt && (dLabel === 'Archive' || safeUrl.startsWith('data:'))) ? 'Click to download' : 'Click to open';
+                    var clickHandler = !isLinkAtt
+                        ? 'if (typeof openPdfUrl === \'function\' && (this.dataset.openUrl.startsWith(\'data:\') || /\\.(zip|rar|7z|tar|gz)$/i.test(this.dataset.fileName || \'\'))) { event.preventDefault(); (this.dataset.openUrl.startsWith(\'data:\') || typeof downloadFile !== \'function\') ? openPdfUrl(this.dataset.openUrl, this.dataset.fileName) : downloadFile(this.dataset.openUrl, this.dataset.fileName); }'
+                        : '';
+                    return '<a href="' + _fcpEH(safeUrl) + '" target="_blank" rel="noopener noreferrer" data-open-url="' + _fcpEH(safeUrl) + '" data-file-name="' + _fcpEH(a.name || 'File') + '"' + (clickHandler ? ' onclick="' + clickHandler + '"' : '') + ' style="display:inline-flex;align-items:center;gap:8px;padding:7px 10px;margin-top:5px;background:' + pillBg + ';border:1px solid ' + pillBorder + ';border-radius:10px;text-decoration:none;max-width:200px;">'
                         + '<span style="font-size:16px;flex-shrink:0;color:' + dColor + ';">📄</span>'
                         + '<span style="min-width:0;">'
                         + '<span style="display:block;font-size:10px;font-weight:700;color:' + pillText + ';overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:130px;">' + _fcpEH(a.name || 'File') + '</span>'
-                        + '<span style="font-size:9px;color:' + pillSub + ';">' + dLabel + ' · Click to open</span>'
+                        + '<span style="font-size:9px;color:' + pillSub + ';">' + dLabel + ' · ' + actionLabel + '</span>'
                         + '</span>'
                         + '</a>';
                 }).join('');

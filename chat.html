@@ -1070,13 +1070,108 @@ function docFileIcon(type, name) {
                 if (t.includes('word') || n.endsWith('.docx') || n.endsWith('.doc')) return { icon: 'solar:file-bold', color: '#3b82f6', label: 'Word' };
                 if (t.includes('excel') || t.includes('spreadsheet') || n.endsWith('.xlsx') || n.endsWith('.xls') || n.endsWith('.csv')) return { icon: 'solar:file-bold', color: '#22c55e', label: 'Excel' };
                 if (t.includes('powerpoint') || t.includes('presentation') || n.endsWith('.pptx') || n.endsWith('.ppt')) return { icon: 'solar:file-bold', color: '#f59e0b', label: 'PPT' };
-                if (t.includes('zip') || t.includes('rar') || t.includes('compressed')) return { icon: 'solar:file-bold', color: '#8b5cf6', label: 'Archive' };
+                if (t.includes('zip') || t.includes('rar') || t.includes('compressed') || /\.(zip|rar|7z|tar|gz)$/i.test(n)) return { icon: 'solar:file-bold', color: '#8b5cf6', label: 'Archive' };
                 return { icon: 'solar:file-download-bold', color: '#6366f1', label: 'File' };
             }
 
+function isSafeWebOrMediaUrl(url) {
+                if (!url) return false;
+                const s = String(url).trim();
+                if (!s) return false;
+                if (s.startsWith('/') && !s.startsWith('//')) return true;
+                if (/^https?:\/\//i.test(s)) return true;
+                if (/^data:(image\/(png|jpeg|jpg|gif|webp|svg\+xml)(;charset=[^;,]+)?(;base64)?|application\/pdf;base64),/i.test(s)) return true;
+                return false;
+            }
+
+function isSafeAttachmentDataUrl(url) {
+                if (!url) return false;
+                const s = String(url).trim();
+                if (!/^data:/i.test(s)) return false;
+                return /^data:(?:(?:image\/(?:png|jpeg|jpg|gif|webp|svg\+xml)(?:;charset=[^;,]+)?|application\/(?:pdf|zip|x-zip|x-zip-compressed|x-compressed|x-rar-compressed|vnd\.rar|x-7z-compressed|x-tar|gzip|x-gzip|octet-stream|msword|vnd\.ms-excel|vnd\.ms-powerpoint|vnd\.openxmlformats-officedocument\.[a-z0-9._-]+)|multipart\/x-zip|text\/(?:plain|csv)|audio\/[a-z0-9.+-]+|video\/[a-z0-9.+-]+))?;base64,/i.test(s);
+            }
+
+function dataURLtoBlob(dataurl, fallbackType) {
+                try {
+                    const arr = dataurl.split(',');
+                    const mimeMatch = arr[0].match(/:(.*?);/);
+                    let mime = mimeMatch ? mimeMatch[1] : 'application/octet-stream';
+                    if (fallbackType) mime = fallbackType;
+                    if (mime.includes('postscript') || mime.includes('illustrator') || mime === 'application/pdf') {
+                        mime = 'application/pdf';
+                    }
+                    const bstr = atob(arr[1]);
+                    let n = bstr.length;
+                    const u8arr = new Uint8Array(n);
+                    while (n--) u8arr[n] = bstr.charCodeAt(n);
+                    return new Blob([u8arr], { type: mime });
+                } catch (e) {
+                    return null;
+                }
+            }
+
+async function downloadFile(url, fileName) {
+                if (!url) return;
+                let cleanName = String(fileName || 'download').replace(/\\'/g, "'").replace(/\\"/g, '"');
+                const lowerName = cleanName.toLowerCase();
+                const isPdf = lowerName.endsWith('.pdf') || String(url).toLowerCase().includes('.pdf');
+                const finalName = isPdf && !lowerName.endsWith('.pdf') ? cleanName + '.pdf' : cleanName;
+                try {
+                    if (url.startsWith('data:')) {
+                        const mimeMatch = url.match(/^data:([^;]+)/);
+                        let blobType = mimeMatch ? mimeMatch[1] : 'application/octet-stream';
+                        if (isPdf) blobType = 'application/pdf';
+                        const blob = dataURLtoBlob(url, blobType);
+                        if (blob && blob.size > 0) {
+                            const blobUrl = URL.createObjectURL(blob);
+                            const a = document.createElement('a');
+                            a.href = blobUrl;
+                            a.download = finalName;
+                            document.body.appendChild(a);
+                            a.click();
+                            document.body.removeChild(a);
+                            setTimeout(() => URL.revokeObjectURL(blobUrl), 30000);
+                            if (typeof toast === 'function') toast('File downloaded successfully', 'success');
+                            return;
+                        }
+                    }
+                    if (typeof toast === 'function') toast('Downloading file...', 'info');
+                    let fetchUrl = url;
+                    if (fetchUrl.includes('cloudinary.com')) {
+                        fetchUrl = fetchUrl.replace(/\/fl_attachment:[^/]*\//, '/');
+                        if (isPdf && fetchUrl.includes('/image/upload/') && !fetchUrl.includes('/f_pdf')) {
+                            fetchUrl = fetchUrl.replace('/image/upload/', '/image/upload/f_pdf/');
+                        }
+                    }
+                    const response = await fetch(fetchUrl, { method: 'GET', headers: { 'Accept': '*/*' } });
+                    if (!response.ok) throw new Error(`HTTP ${response.status}: Failed to fetch file`);
+                    const blob = await response.blob();
+                    const finalBlob = isPdf ? new Blob([blob], { type: 'application/pdf' }) : blob;
+                    const blobUrl = URL.createObjectURL(finalBlob);
+                    const a = document.createElement('a');
+                    a.href = blobUrl;
+                    a.download = finalName;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    setTimeout(() => URL.revokeObjectURL(blobUrl), 30000);
+                    if (typeof toast === 'function') toast('File downloaded successfully', 'success');
+                } catch (err) {
+                    console.error('Download failed:', err);
+                    if (typeof toast === 'function') toast('Download failed: ' + err.message, 'error');
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = finalName;
+                    a.target = '_blank';
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                }
+            }
+
 function getSafePdfUrl(url, name) {
-                if (!url) return '';
-                let strUrl = String(url);
+                if (!isSafeWebOrMediaUrl(url) && !isSafeAttachmentDataUrl(url)) return '#';
+                let strUrl = String(url).trim();
                 if (strUrl.startsWith('data:')) return strUrl;
                 const isPdf = (name || strUrl).toLowerCase().includes('.pdf');
                 // For Cloudinary image-uploaded PDFs, add fl_attachment to force download instead of inline render
@@ -1093,6 +1188,28 @@ function getSafePdfUrl(url, name) {
                     return strUrl.replace('/image/upload/', `/image/upload/fl_attachment:${cleanName}/`);
                 }
                 return strUrl;
+            }
+
+function openPdfUrl(url, fileName) {
+                if (!url) return;
+                const safeUrl = getSafePdfUrl(url, fileName);
+                if (safeUrl === '#') return;
+                if (safeUrl.startsWith('data:')) {
+                    const lowerName = (fileName || '').toLowerCase();
+                    const isPreviewable = /^data:(image\/|application\/pdf;)/i.test(safeUrl) || lowerName.endsWith('.pdf');
+                    if (isPreviewable) {
+                        const blob = dataURLtoBlob(safeUrl, lowerName.endsWith('.pdf') ? 'application/pdf' : undefined);
+                        if (blob) {
+                            const blobUrl = URL.createObjectURL(blob);
+                            window.open(blobUrl, '_blank');
+                            setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+                            return;
+                        }
+                    }
+                    downloadFile(safeUrl, fileName || 'download');
+                    return;
+                }
+                window.open(safeUrl, '_blank', 'noopener,noreferrer');
             }
 
 let tasks = [];
@@ -3628,6 +3745,9 @@ let AVATAR_MAX_PX = 256;
                         </div>`;
                     }
 
+                    const safeUrlAttr = escapeHtml(safeUrl);
+                    const isLink = file.isLink || file.isGoogleDriveFile;
+
                     return `
                     <div class="flex items-center gap-3 p-3 bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700 shadow-2xs hover:shadow-md transition-all">
                         <div class="w-10 h-10 rounded-xl bg-slate-50 dark:bg-slate-700 flex items-center justify-center shrink-0">
@@ -3637,9 +3757,15 @@ let AVATAR_MAX_PX = 256;
                             <p class="text-xs font-bold text-slate-800 dark:text-slate-100 truncate" title="${safeName}">${safeName}</p>
                             <p class="text-[10px] text-slate-400 mt-0.5">${escapeHtml(file.senderName || '')} · ${time}</p>
                         </div>
-                        <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="p-2 rounded-xl text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-slate-700 transition-all shrink-0" title="Open File">
-                            <iconify-icon icon="solar:square-arrow-right-up-bold" width="16"></iconify-icon>
-                        </a>
+                        <div class="flex items-center gap-1 shrink-0">
+                            <a href="${safeUrlAttr}" target="_blank" rel="noopener noreferrer" data-open-url="${safeUrlAttr}" data-file-name="${safeName}" onclick="if (this.dataset.openUrl && this.dataset.openUrl.startsWith('data:')) { event.preventDefault(); openPdfUrl(this.dataset.openUrl, this.dataset.fileName); }" class="p-2 rounded-xl text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-slate-700 transition-all shrink-0" title="Open File">
+                                <iconify-icon icon="solar:square-arrow-right-up-bold" width="16"></iconify-icon>
+                            </a>
+                            ${!isLink ? `
+                            <a href="${safeUrlAttr}" download="${safeName}" data-download-url="${safeUrlAttr}" data-download-name="${safeName}" onclick="event.preventDefault(); event.stopPropagation(); downloadFile(this.dataset.downloadUrl, this.dataset.downloadName);" class="p-2 rounded-xl text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-slate-700 transition-all shrink-0" title="Download File">
+                                <iconify-icon icon="solar:download-square-bold" width="16"></iconify-icon>
+                            </a>` : ''}
+                        </div>
                     </div>`;
                 }).join('');
             }
@@ -4305,7 +4431,7 @@ let AVATAR_MAX_PX = 256;
                     }
 
                     fileAttachments.forEach(a => {
-                        const safeUrl = getSafePdfUrl(a.url, a.name);
+                        const safeUrl = escapeHtml(getSafePdfUrl(a.url, a.name));
                         const meta = docFileIcon(a.type, a.name);
                         const bgClass = isMe
                             ? 'bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border-indigo-200 dark:border-indigo-900/60'
@@ -4321,21 +4447,24 @@ let AVATAR_MAX_PX = 256;
                             <div class="inline-flex items-center gap-2.5 p-2.5 ${bgClass} rounded-2xl border transition-all shadow-2xs"
                                style="text-decoration:none">
                                 <iconify-icon icon="${meta.icon}" width="24" style="color:${meta.color};flex-shrink:0"></iconify-icon>
-                                <div class="min-w-0 pr-1 cursor-pointer" onclick="window.open('${safeUrl}', '_blank', 'noopener,noreferrer')">
+                                <div class="min-w-0 pr-1 cursor-pointer" data-open-url="${safeUrl}" data-file-name="${safeName}" onclick="openPdfUrl(this.dataset.openUrl, this.dataset.fileName)">
                                     <p class="text-xs font-bold ${textClass} truncate max-w-[170px] hover:text-indigo-600 transition-colors" title="${safeName}">${safeName}</p>
                                     <p class="text-[9px] ${subClass}">${meta.label}${sizeTxt ? ' · ' + sizeTxt : ''}</p>
                                 </div>
                                 <div class="flex items-center gap-1 flex-shrink-0 ml-1">
                                     <a href="${safeUrl}" target="_blank" rel="noopener noreferrer"
+                                       data-open-url="${safeUrl}" data-file-name="${safeName}"
+                                       onclick="if (this.dataset.openUrl && this.dataset.openUrl.startsWith('data:')) { event.preventDefault(); openPdfUrl(this.dataset.openUrl, this.dataset.fileName); }"
                                        class="flex items-center justify-center h-6 w-6 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-indigo-50 hover:text-indigo-600 text-slate-500 dark:text-slate-300 transition-all"
                                        title="Open in new tab">
                                         <iconify-icon icon="solar:square-arrow-right-up-bold" width="14"></iconify-icon>
                                     </a>
                                     ${!isLink ? `
                                     <a href="${safeUrl}" download="${safeName}"
+                                       data-download-url="${safeUrl}" data-download-name="${safeName}"
                                        class="flex items-center justify-center h-6 w-6 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-indigo-50 hover:text-indigo-600 text-slate-500 dark:text-slate-300 transition-all"
                                        title="Download file"
-                                       onclick="event.stopPropagation()">
+                                       onclick="event.preventDefault(); event.stopPropagation(); downloadFile(this.dataset.downloadUrl, this.dataset.downloadName)">
                                         <iconify-icon icon="solar:download-square-bold" width="14"></iconify-icon>
                                     </a>` : ''}
                                 </div>
@@ -5518,10 +5647,10 @@ let AVATAR_MAX_PX = 256;
             // Inline on*="..." handlers need these on window (this script is a module)
             [
                 'cancelReply', 'clearStagedAttachment', 'closeChatImageGallery', 'createGroup', 'deleteGroup',
-                'deleteMessage', 'downloadChatGalleryImage', 'editMessage', 'handleChatDragEnter',
+                'deleteMessage', 'downloadChatGalleryImage', 'downloadFile', 'editMessage', 'handleChatDragEnter',
                 'handleChatDragLeave', 'handleChatDragOver', 'handleChatDrop', 'handleMsgInput',
                 'handleMsgKeyDown', 'handleMsgPaste', 'loadMoreChatMessages', 'openChatImageGallery',
-                'openEditGroupModal', 'openGoogleDriveLinkModal', 'openNewGroupModal', 'processGroupPhoto',
+                'openEditGroupModal', 'openGoogleDriveLinkModal', 'openNewGroupModal', 'openPdfUrl', 'processGroupPhoto',
                 'removeGroupMember', 'removeStagedAttachment', 'replyToMessage', 'resetChatImageZoom', 'selectMention',
                 'sendMessage', 'stepChatImageGallery', 'toggleReaction', 'unsendMessage', 'updateGroup',
                 'uploadChatAttachment', 'zoomChatImage'

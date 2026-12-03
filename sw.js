@@ -3,7 +3,7 @@
  * Provides offline shell support, asset caching, and PWABuilder / TWA compliance.
  */
 
-const CACHE_NAME = 'onedesk-pwa-v1.1.37';
+const CACHE_NAME = 'onedesk-pwa-v1.1.38';
 
 // Core shell assets to pre-cache
 const PRECACHE_ASSETS = [
