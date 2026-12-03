@@ -22905,12 +22905,27 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     try { localStorage.setItem('worksync_qc_paused_by_break', String(qcActiveTaskId || '')); } catch (e) { }
                     if (typeof pauseQcTimer === 'function') pauseQcTimer();
                 }
-                if (activeTaskId && !taskOnHold) {
+                const activeBreakTask = activeTaskId
+                    ? ((typeof findRealTask === 'function' ? findRealTask(activeTaskId) : null)
+                        || (Array.isArray(tasks) ? tasks.find(t => isSameTaskId(t.id, activeTaskId)) : null))
+                    : null;
+                const isActiveBreakTaskDone = !!(activeBreakTask && (
+                    (typeof isDone === 'function' && isDone(activeBreakTask.status)) ||
+                    (typeof isInternalDone === 'function' && isInternalDone(activeBreakTask.status))
+                ));
+                const canHoldActiveForBreak = !isEndingTask && activeTaskId && !taskOnHold && !isActiveBreakTaskDone;
+                if (canHoldActiveForBreak) {
                     try { localStorage.setItem('worksync_paused_by_break', String(activeTaskId)); } catch (e) { }
                     holdTask();
                     toast('Break started — active task put on hold', 'info');
                 } else {
-                    if (!activeTaskId) {
+                    if (isActiveBreakTaskDone) {
+                        if (typeof stopTaskTimer === 'function') stopTaskTimer();
+                        activeTaskId = null; taskSeconds = 0; taskOnHold = false; taskStartTime = null;
+                        taskBaseSeconds = 0; activeTimerSessionId = null; activeTaskSnapshot = null;
+                        try { localStorage.removeItem('worksync_active_task'); } catch (e) { }
+                    }
+                    if (!activeTaskId || isEndingTask || isActiveBreakTaskDone) {
                         try { localStorage.removeItem('worksync_paused_by_break'); } catch (e) { }
                     }
                     toast('Break session started', 'info');
@@ -22989,7 +23004,21 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     localStorage.removeItem('worksync_paused_by_break');
                 } catch (e) { }
 
-                const targetResumeId = pausedByBreakTaskId || (taskOnHold ? activeTaskId : null);
+                const candidateResumeId = pausedByBreakTaskId || (taskOnHold ? activeTaskId : null);
+                const candidateResumeTask = candidateResumeId
+                    ? ((typeof findRealTask === 'function' ? findRealTask(candidateResumeId) : null)
+                        || (Array.isArray(tasks) ? tasks.find(t => isSameTaskId(t.id, candidateResumeId)) : null))
+                    : null;
+                const isCandidateResumeDone = !!(candidateResumeTask && (
+                    (typeof isDone === 'function' && isDone(candidateResumeTask.status)) ||
+                    (typeof isInternalDone === 'function' && isInternalDone(candidateResumeTask.status))
+                ));
+                if (isCandidateResumeDone && activeTaskId && isSameTaskId(activeTaskId, candidateResumeId)) {
+                    activeTaskId = null; taskSeconds = 0; taskOnHold = false; taskStartTime = null;
+                    taskBaseSeconds = 0; activeTimerSessionId = null; activeTaskSnapshot = null;
+                    try { localStorage.removeItem('worksync_active_task'); } catch (e) { }
+                }
+                const targetResumeId = (!isEndingTask && !isCandidateResumeDone) ? candidateResumeId : null;
                 if (targetResumeId) {
                     try {
                         activeTaskId = targetResumeId;
@@ -23905,9 +23934,34 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                                 stopBreakTimer();
                             }
                         } else if (remoteState === 'paused' && remoteCheckInTime) {
-                            if (typeof activeTaskId !== 'undefined' && activeTaskId && !taskOnHold) {
-                                try { localStorage.setItem('worksync_paused_by_break', String(activeTaskId)); } catch (e) { }
-                                if (typeof holdTask === 'function') holdTask();
+                            if (typeof activeTaskId !== 'undefined' && activeTaskId && !taskOnHold && (typeof isEndingTask === 'undefined' || !isEndingTask)) {
+                                let localActiveStillPresent = true;
+                                try {
+                                    const rawActive = localStorage.getItem('worksync_active_task');
+                                    if (!rawActive) {
+                                        localActiveStillPresent = false;
+                                    } else {
+                                        const parsedActive = JSON.parse(rawActive);
+                                        if (!parsedActive?.taskId || !isSameTaskId(parsedActive.taskId, activeTaskId)) {
+                                            localActiveStillPresent = false;
+                                        }
+                                    }
+                                } catch (e) { }
+                                const remotePauseTask = (typeof findRealTask === 'function' ? findRealTask(activeTaskId) : null)
+                                    || (Array.isArray(tasks) ? tasks.find(t => isSameTaskId(t.id, activeTaskId)) : null);
+                                const isRemotePauseTaskDone = !!(remotePauseTask && (
+                                    (typeof isDone === 'function' && isDone(remotePauseTask.status)) ||
+                                    (typeof isInternalDone === 'function' && isInternalDone(remotePauseTask.status))
+                                ));
+                                if (!localActiveStillPresent || isRemotePauseTaskDone) {
+                                    if (typeof stopTaskTimer === 'function') stopTaskTimer();
+                                    activeTaskId = null; taskSeconds = 0; taskOnHold = false; taskStartTime = null;
+                                    taskBaseSeconds = 0; activeTimerSessionId = null; activeTaskSnapshot = null;
+                                    try { localStorage.removeItem('worksync_paused_by_break'); } catch (e) { }
+                                } else {
+                                    try { localStorage.setItem('worksync_paused_by_break', String(activeTaskId)); } catch (e) { }
+                                    if (typeof holdTask === 'function') holdTask();
+                                }
                             }
                             const localState = localStorage.getItem('worksync_timerState');
                             if (localState !== 'paused' || !breakStartTime) {
@@ -35360,6 +35414,18 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     saveCurrentTaskState('working').catch(() => {});
                 }
             });
+            window.addEventListener('storage', (e) => {
+                if (e.key === 'worksync_active_task' && !e.newValue && activeTaskId && (typeof isEndingTask === 'undefined' || !isEndingTask)) {
+                    if (typeof stopTaskTimer === 'function') stopTaskTimer();
+                    activeTaskId = null; taskSeconds = 0; taskOnHold = false; taskStartTime = null;
+                    taskBaseSeconds = 0; activeTimerSessionId = null; activeTaskSnapshot = null;
+                    if (typeof updateSessionStatus === 'function') updateSessionStatus();
+                    if (typeof renderTasks === 'function') renderTasks();
+                    if (typeof isInternalTabActive === 'function' && isInternalTabActive() && typeof renderInternalTasks === 'function') renderInternalTasks();
+                    if (typeof renderActiveTaskCard === 'function') renderActiveTaskCard();
+                    if (typeof renderDailyPlan === 'function') renderDailyPlan();
+                }
+            });
 
             // Persist active task state immediately on page reload or tab navigation
             window.addEventListener('beforeunload', () => {
@@ -36146,6 +36212,11 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
             }
 
             function holdTask(customEndTime = null) {
+                if (isEndingTask || !activeTaskId) return Promise.resolve();
+                const currentTaskObj = findRealTask(activeTaskId) || tasks.find(tk => isSameTaskId(tk.id, activeTaskId));
+                if (currentTaskObj && ((typeof isDone === 'function' && isDone(currentTaskObj.status)) || (typeof isInternalDone === 'function' && isInternalDone(currentTaskObj.status)))) {
+                    return Promise.resolve();
+                }
                 const writePromise = logHeldSegment(customEndTime);
                 stopTaskTimer();
                 taskOnHold = true;
@@ -36169,7 +36240,11 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
             }
 
             function holdActiveTaskForCheckout(customEndTime = null) {
-                if (!activeTaskId) return Promise.resolve();
+                if (isEndingTask || !activeTaskId) return Promise.resolve();
+                const currentTaskObj = findRealTask(activeTaskId) || tasks.find(tk => isSameTaskId(tk.id, activeTaskId));
+                if (currentTaskObj && ((typeof isDone === 'function' && isDone(currentTaskObj.status)) || (typeof isInternalDone === 'function' && isInternalDone(currentTaskObj.status)))) {
+                    return Promise.resolve();
+                }
                 const writePromise = logHeldSegment(customEndTime);
                 stopTaskTimer();
                 taskOnHold = true;
@@ -36192,7 +36267,22 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     toast('Please check in before resuming a task', 'error');
                     return;
                 }
-                if (!taskOnHold || !activeTaskId) return;
+                if (isEndingTask || !taskOnHold || !activeTaskId) return;
+                const resumingTask = findRealTask(activeTaskId) || tasks.find(tk => isSameTaskId(tk.id, activeTaskId));
+                if (resumingTask && ((typeof isDone === 'function' && isDone(resumingTask.status)) || (typeof isInternalDone === 'function' && isInternalDone(resumingTask.status)))) {
+                    activeTaskId = null; taskSeconds = 0; taskOnHold = false; taskStartTime = null;
+                    taskBaseSeconds = 0; activeTimerSessionId = null; activeTaskSnapshot = null;
+                    try {
+                        localStorage.removeItem('worksync_active_task');
+                        localStorage.removeItem('worksync_paused_by_break');
+                    } catch (e) { }
+                    updateSessionStatus();
+                    renderTasks();
+                    if (isInternalTabActive()) renderInternalTasks();
+                    renderActiveTaskCard();
+                    renderDailyPlan();
+                    return;
+                }
                 taskOnHold = false;
                 if (!taskBaseSeconds && taskSeconds > 0) {
                     taskBaseSeconds = taskSeconds;
@@ -36226,19 +36316,40 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 if (isEndingTask || !activeTaskId || !currentUser) return;
                 isEndingTask = true;
                 const endingTaskId = activeTaskId;
+                const wasOnHold = !!taskOnHold;
+                const segStartTime = taskStartTime;
+                const segSessionId = activeTimerSessionId || null;
                 const currentTaskDetails = (typeof activeTaskDetails === 'function') ? activeTaskDetails() : { desc: 'Task', client: 'Others' };
+                const finalSegSec = (!wasOnHold && segStartTime)
+                    ? Math.max(0, Math.floor((Date.now() - segStartTime) / 1000))
+                    : 0;
+                const totalTaskTime = (taskBaseSeconds || 0) + finalSegSec;
+                const t = findRealTask(endingTaskId) || tasks.find(tk => isSameTaskId(tk.id, endingTaskId));
+                const isInternal = (t && isInternalTask(t)) || isInternalTaskId(endingTaskId);
+                const assigneeForClear = t?.assigneeEmail || t?.userId;
+
+                // Clear active task state synchronously before awaiting Firebase writes so a
+                // subsequent Break / Hold / tab event cannot pause or revive the ended task.
+                stopTaskTimer();
+                activeTaskId = null; taskSeconds = 0; taskOnHold = false; taskStartTime = null;
+                taskBaseSeconds = 0; activeTimerSessionId = null; activeTaskSnapshot = null;
                 try {
-                    stopTaskTimer();
+                    localStorage.removeItem('worksync_active_task');
+                    localStorage.removeItem('worksync_paused_by_break');
+                    localStorage.removeItem('worksync_task_accumulated_' + endingTaskId);
+                } catch (e) { }
+                if (typeof currentWorkUsers !== 'undefined' && Array.isArray(currentWorkUsers) && currentUser?.email) {
+                    const myEmailLower = currentUser.email.toLowerCase().trim();
+                    const meEntry = currentWorkUsers.find(u => (u?.email || '').toLowerCase().trim() === myEmailLower);
+                    if (meEntry && meEntry.currentTask && isSameTaskId(meEntry.currentTask.taskId, endingTaskId)) {
+                        meEntry.currentTask = null;
+                    }
+                }
+                if (typeof recordLastTaskActivityTime === 'function') recordLastTaskActivityTime(Date.now());
+                else lastTaskEndTime = Date.now(); // Record idle baseline after task completion
+                updateSessionStatus();
 
-                    // Final clock-based validation of current segment time
-                    const finalSegSec = (!taskOnHold && taskStartTime)
-                        ? Math.max(0, Math.floor((Date.now() - taskStartTime) / 1000))
-                        : 0;
-                    const totalTaskTime = (taskBaseSeconds || 0) + finalSegSec;
-
-                    const t = findRealTask(endingTaskId) || tasks.find(tk => isSameTaskId(tk.id, endingTaskId));
-                    const isInternal = (t && isInternalTask(t)) || isInternalTaskId(endingTaskId);
-
+                try {
                     if (t && isMorningLearningTask(t)) {
                         await completeMorningLearningTask(t);
                     } else if (isInternal) {
@@ -36257,33 +36368,31 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         }
                     }
 
-                    if (!taskOnHold && finalSegSec > 0) {
+                    if (!wasOnHold && finalSegSec > 0) {
                         const log = {
                             taskId: endingTaskId,
                             taskDesc: t?.desc || currentTaskDetails.desc,
                             client: t?.client || currentTaskDetails.client,
                             userId: currentUser.email,
                             userName: currentUser.name,
-                            startTime: taskStartTime || Date.now(),
+                            startTime: segStartTime || Date.now(),
                             endTime: Date.now(),
                             durationSeconds: finalSegSec,
                             durationFormatted: formatTime(finalSegSec),
-                            timerSessionId: activeTimerSessionId || null
+                            timerSessionId: segSessionId
                         };
                         await push(ref(db, 'worksync/timelogs'), log);
                         toast(`Task ended — total ${formatTime(totalTaskTime)} logged`, 'success');
                     } else {
                         toast('Task ended', 'success');
                     }
-                    try { localStorage.removeItem('worksync_task_accumulated_' + endingTaskId); } catch (e) { }
-                    taskBaseSeconds = 0;
-                    activeTimerSessionId = null;
-                    try { localStorage.removeItem('worksync_paused_by_break'); } catch (e) { }
-                    await clearCurrentTask(t?.assigneeEmail || t?.userId);
-                    activeTaskId = null; taskSeconds = 0; taskOnHold = false; taskStartTime = null;
-                    if (typeof recordLastTaskActivityTime === 'function') recordLastTaskActivityTime(Date.now());
-                    else lastTaskEndTime = Date.now(); // Record idle baseline after task completion
-                    updateSessionStatus();
+                    if (!activeTaskId || isSameTaskId(activeTaskId, endingTaskId)) {
+                        try { localStorage.removeItem('worksync_paused_by_break'); } catch (e) { }
+                        await clearCurrentTask(assigneeForClear);
+                    }
+                } catch (err) {
+                    console.error('Failed to finalize endTask:', err);
+                    toast('Failed to sync task completion: ' + (err?.message || 'Unknown error'), 'error');
                 } finally {
                     isEndingTask = false;
                 }
