@@ -340,10 +340,12 @@ function buildDailyReport_(now) {
   // tools like One Report use).
   // ── Collect today's work intervals (logged + live running), clamped to check-in ──
   var userIntervals = {}; // email → [{start, end, taskId, taskDesc, client, running}]
+  var hasTodayAttendance = Object.keys(firstCheckIns).length > 0;
 
   cleanLogs.forEach(function (log) {
     var email = String(log.userId || '').trim().toLowerCase();
     if (!email) return;
+    if (hasTodayAttendance && !firstCheckIns[email]) return;
     if (!people[email]) {
       people[email] = { email: email, name: log.userName || email, currentTask: null, tasks: {}, seconds: 0, breakSeconds: 0 };
     }
@@ -411,12 +413,15 @@ function buildDailyReport_(now) {
     if (ct.state === 'on_hold') return;
 
     if (startedAt && startedAt < dayStart) {
-      var since = Utilities.formatDate(new Date(startedAt), tz, 'd MMM, h:mm a');
-      staleTimers.push({ name: p.name, since: since, task: cleanTaskName_(ct.taskDesc, ct.client, ct.taskId) });
+      if (!onLeave[email]) {
+        var since = Utilities.formatDate(new Date(startedAt), tz, 'd MMM, h:mm a');
+        staleTimers.push({ name: p.name, since: since, task: cleanTaskName_(ct.taskDesc, ct.client, ct.taskId) });
+      }
       return;
     }
 
     var checkInTs = firstCheckIns[email];
+    if (hasTodayAttendance && !checkInTs) return;
     var timerStart = Math.max(startedAt || nowTs, dayStart, (checkInTs && checkInTs > dayStart) ? checkInTs : 0);
     if (nowTs <= timerStart) return;
 

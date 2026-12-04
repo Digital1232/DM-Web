@@ -38518,11 +38518,26 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
 
                 const todayStart = todayStartTs();
                 const nowTs = Date.now();
+                const checkedInToday = new Set();
+                if (typeof attendanceEvents !== 'undefined' && Array.isArray(attendanceEvents)) {
+                    attendanceEvents.forEach(evt => {
+                        if (!evt || evt.type !== 'check_in' || !evt.timestamp) return;
+                        const eventDate = evt.date || new Date(Number(evt.timestamp)).toLocalYMD();
+                        if (eventDate === today) {
+                            const uEmail = String(evt.userId || evt.email || '').toLowerCase();
+                            if (uEmail) checkedInToday.add(uEmail);
+                        }
+                    });
+                }
+                const hasTodayCheckIns = checkedInToday.size > 0;
+
                 const cleanTodayLogs = (typeof getPeriodTimeLogs === 'function')
                     ? getPeriodTimeLogs(todayStart, nowTs, 'all').filter(log => !log.isVirtual)
                     : todayTimeLogs;
 
                 cleanTodayLogs.forEach(log => {
+                    const logEmail = String(log.userId || '').toLowerCase();
+                    if (hasTodayCheckIns && logEmail && !checkedInToday.has(logEmail)) return;
                     const row = ensure(log.userId, log.userName);
                     const task = tasks.find(t => String(t.id || '').toUpperCase() === String(log.taskId || '').toUpperCase());
                     if (task && (task.status === 'Learnings' || task.status === 'Learning')) return;
@@ -38553,16 +38568,22 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 }
 
                 currentWorkUsers.forEach(u => {
+                    const uEmail = String(u.email || '').toLowerCase();
+                    const isCheckedInToday = !hasTodayCheckIns || checkedInToday.has(uEmail);
                     const row = ensure(u.email, u.name, u.role);
                     row.role = u.role || row.role;
-                    row.online = !!u.online;
-                    if (u.currentTask) {
-                        row.activeTask = u.currentTask;
-                        if (u.currentTask.state === 'working') {
-                            const startedAt = Math.max(todayStart, u.currentTask.startedAt || Date.now());
-                            row.activeSeconds = Math.max(Math.floor((Date.now() - startedAt) / 1000), 0);
-                        } else {
-                            row.activeSeconds = 0;
+                    row.online = isCheckedInToday ? !!u.online : false;
+                    if (isCheckedInToday && u.currentTask) {
+                        const ctStart = Number(u.currentTask.startedAt || 0);
+                        const startedToday = !ctStart || ctStart >= todayStart;
+                        if (startedToday) {
+                            row.activeTask = u.currentTask;
+                            if (u.currentTask.state === 'working') {
+                                const startedAt = Math.max(todayStart, ctStart || Date.now());
+                                row.activeSeconds = Math.max(Math.floor((Date.now() - startedAt) / 1000), 0);
+                            } else {
+                                row.activeSeconds = 0;
+                            }
                         }
                     }
 
