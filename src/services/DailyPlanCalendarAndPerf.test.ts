@@ -44,21 +44,13 @@ describe('Daily Plan Calendar View User Scoping & One Desk Performance', () => {
         vi.useRealTimers();
     });
 
-    it('restricts Calendar View (Swimlanes, Grid, and Backlog) strictly to Barath, Muthu, Buvanesh, Immanuel, and Karthika, and collects once per day', () => {
-        const allowedStart = html.indexOf('const DP_CALENDAR_ALLOWED_EMAILS');
-        const allowedEnd = html.indexOf("let dpCalMode = 'week';", allowedStart);
-        expect(allowedStart).toBeGreaterThan(-1);
-        expect(allowedEnd).toBeGreaterThan(allowedStart);
-
-        const helperBlock = html.slice(allowedStart, allowedEnd);
-        const toIsoFn = extractFunctionSource(html, 'function dpCalToIso(d)');
-        const getAnchorFn = extractFunctionSource(html, 'function getDpCalAnchorDate()');
-        const getWeekFn = extractFunctionSource(html, 'function getDpCalWeekDays(anchor)');
-        const matchesFn = extractFunctionSource(html, 'function dpCalMatchesSearch(t)');
-        const userInfoFn = extractFunctionSource(html, 'function getDpCalUserInfo(email)');
-        const cardFn = extractFunctionSource(html, 'function renderDpCalCard(t, dateIso, compact = false)');
-        const backlogFn = extractFunctionSource(html, 'function renderDpCalBacklog(calEmailsOverride = null)');
-        const calFn = extractFunctionSource(html, 'function renderDailyPlanCalendar()');
+    it('restricts Calendar View (Swimlanes, Month, and Backlog) strictly to Barath, Muthu, Buvanesh, Immanuel, and Karthika, runs in a single pass, and does not duplicate tasks across days', () => {
+        const calStart = html.indexOf('const DP_CALENDAR_ALLOWED_EMAILS');
+        const calEndMarker = 'window.dpCalAnchorAndWeek = dpCalAnchorAndWeek;';
+        const calEnd = html.indexOf(calEndMarker, calStart);
+        expect(calStart).toBeGreaterThan(-1);
+        expect(calEnd).toBeGreaterThan(calStart);
+        const calendarBlock = html.slice(calStart, calEnd + calEndMarker.length);
 
         const allUsers = [
             { email: 'nanjil@vilpower.com', name: 'Nanjil Manohar S' },
@@ -80,8 +72,7 @@ describe('Daily Plan Calendar View User Scoping & One Desk Performance', () => {
         const backlogListEl = { innerHTML: '' };
         const backlogCountEl = { textContent: '' };
         const backlogBtnLabelEl = { textContent: '' };
-
-        const collectCalls: Array<{ date: string; emails: string[] | null }> = [];
+        const taskCountEl = { textContent: '' };
 
         const ctx: any = {
             Date,
@@ -95,36 +86,42 @@ describe('Daily Plan Calendar View User Scoping & One Desk Performance', () => {
             allUsersMap,
             currentUser: { email: 'nanjil@vilpower.com', name: 'Nanjil Manohar S' },
             dpSearchQuery: '',
+            dpFilter: 'all',
+            activeTaskId: null,
             dpCalMode: 'week',
             dpCalSwimlanes: true,
             dpCalShowBacklog: true,
             dailyPlans: {
-                barathvilpower_gmail_com: { 'DEC-1': { date: '2026-12-05' } },
+                barathvilpower_gmail_com: { 'DEC-1': { date: '2026-12-03' } },
+                buvanesh_vilpower_com: { 'DEC-3': { date: '2026-12-05' } },
                 snehavilpower_gmail_com: { 'DEC-2': { date: '2026-12-05' } },
             },
             tasks: [
+                { id: 'DEC-1', desc: 'Barath planned', assigneeEmail: 'barathvilpower@gmail.com', status: 'In Progress' },
+                { id: 'DEC-2', desc: 'Sneha planned', assigneeEmail: 'snehavilpower@gmail.com', status: 'In Progress' },
+                { id: 'DEC-3', desc: 'Buvanesh planned', assigneeEmail: 'buvanesh@vilpower.com', status: 'To Do' },
                 { id: 'DEC-10', desc: 'Barath unscheduled', assigneeEmail: 'barathvilpower@gmail.com', status: 'To Do' },
                 { id: 'DEC-11', desc: 'Sneha unscheduled', assigneeEmail: 'snehavilpower@gmail.com', status: 'To Do' },
                 { id: 'DEC-12', desc: 'Unassigned task', assigneeEmail: '', status: 'To Do' },
                 { id: 'DEC-13', desc: 'Buvanesh unscheduled', assigneeEmail: 'buvanesh@vilpower.com', status: 'To Do' },
             ],
+            window: {},
             eKey: (e: string) => String(e || '').toLowerCase().replace(/[@.]/g, '_'),
             todayIso: () => '2026-12-05',
             escapeHtml: (s: any) => String(s ?? ''),
             canViewDailyPlanTeamAccess: () => true,
             getDailyPlanTargetUserEmails: () => allUsers.map(u => u.email),
-            isDailyPlanCompletedTask: () => false,
+            isDailyPlanCompletedTask: (s: string) => ['done', 'completed'].includes(String(s || '').toLowerCase()),
+            isDailyPlanBeforeQcStatus: (s: string) => !['done', 'completed'].includes(String(s || '').toLowerCase()),
             getDpStatusDotColor: () => 'bg-blue-500',
             isLearningTask: () => false,
             isCurrentMonthTask: () => true,
+            isInternalTask: () => false,
+            isActualThumbnailTask: () => false,
+            assigneeMatches: (t: any, em: string) => (t.assigneeEmail || '').toLowerCase() === em.toLowerCase(),
             isDone: () => false,
-            collectDailyPlanRowsForView: (_pre: any, dateStr: string, targetEmailsOverride: string[] | null) => {
-                collectCalls.push({ date: dateStr, emails: targetEmailsOverride });
-                return [
-                    { id: 'DEC-1', desc: 'Barath planned', plannedForUser: 'barathvilpower@gmail.com', status: 'In Progress' },
-                    { id: 'DEC-3', desc: 'Buvanesh planned', plannedForUser: 'buvanesh@vilpower.com', status: 'To Do' },
-                ];
-            },
+            isInternalDone: () => false,
+            renderDailyPlanStats: vi.fn(),
             document: {
                 getElementById: (id: string) => {
                     if (id === 'dp-cal-grid-host') return hostEl;
@@ -133,6 +130,7 @@ describe('Daily Plan Calendar View User Scoping & One Desk Performance', () => {
                     if (id === 'dp-cal-backlog-list') return backlogListEl;
                     if (id === 'dp-cal-backlog-count') return backlogCountEl;
                     if (id === 'dp-cal-backlog-btn-label') return backlogBtnLabelEl;
+                    if (id === 'dp-task-count') return taskCountEl;
                     if (id === 'dp-date') return { value: '2026-12-05' };
                     return null;
                 },
@@ -140,18 +138,9 @@ describe('Daily Plan Calendar View User Scoping & One Desk Performance', () => {
         };
 
         const script = `
-            ${helperBlock}
-            let dpCalMode = 'week';
-            let dpCalSwimlanes = true;
-            let dpCalShowBacklog = true;
-            ${toIsoFn}
-            ${getAnchorFn}
-            ${getWeekFn}
-            ${matchesFn}
-            ${userInfoFn}
-            ${cardFn}
-            ${backlogFn}
-            ${calFn}
+            ${calendarBlock}
+            dpCalSwimlanes = true;
+            dpCalShowBacklog = true;
         `;
         vm.createContext(ctx);
         vm.runInContext(script, ctx);
@@ -167,12 +156,6 @@ describe('Daily Plan Calendar View User Scoping & One Desk Performance', () => {
 
         ctx.renderDailyPlanCalendar();
 
-        // Must collect once per day (7 days), NOT memberEmails.length * 7 (35) times
-        expect(collectCalls).toHaveLength(7);
-        collectCalls.forEach(c => {
-            expect(c.emails).toEqual(calUsers);
-        });
-
         // Swimlanes HTML must include the 5 allowed members and exclude others
         expect(hostEl.innerHTML).toContain('Barath Magesh M');
         expect(hostEl.innerHTML).toContain('Buvanesh');
@@ -180,6 +163,16 @@ describe('Daily Plan Calendar View User Scoping & One Desk Performance', () => {
         expect(hostEl.innerHTML).not.toContain('Nanjil');
         expect(hostEl.innerHTML).not.toContain('Sneha');
         expect(hostEl.innerHTML).not.toContain('Palanirajan');
+        // Explicitly planned DEC-1 (scheduled 2026-12-03) appears only ONCE in the week (not duplicated onto Dec 4/5/6)
+        expect(hostEl.innerHTML.match(/data-dp-cal-card="DEC-1"/g) || []).toHaveLength(1);
+        expect(hostEl.innerHTML).not.toContain('DEC-2');
+
+        // Switch to Month view and verify DEC-1 still appears ONLY ONCE across all 35 cells
+        vm.runInContext(`dpCalMode = 'month';`, ctx);
+        ctx.renderDailyPlanCalendar();
+        expect(hostEl.innerHTML.match(/data-dp-cal-card="DEC-1"/g) || []).toHaveLength(1);
+        expect(hostEl.innerHTML.match(/data-dp-cal-card="DEC-3"/g) || []).toHaveLength(1);
+        expect(hostEl.innerHTML).not.toContain('DEC-2');
 
         // Backlog must only include Barath & Buvanesh unscheduled tasks, not Sneha or Unassigned
         expect(Number(backlogCountEl.textContent)).toBe(2);

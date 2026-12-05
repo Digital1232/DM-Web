@@ -59270,6 +59270,9 @@ async function openNewGroupModal() {
             document.addEventListener('click', closeAllDpRowMenus);
 
             function renderDailyPlan() {
+                if (typeof activeView !== 'undefined' && activeView !== 'dailyplan' && !(typeof isDailyPlanTabActive === 'function' && isDailyPlanTabActive())) {
+                    return;
+                }
                 const tbody = document.getElementById('dp-tasks-tbody');
                 const countEl = document.getElementById('dp-task-count');
                 if (!tbody || !countEl) return;
@@ -59281,13 +59284,19 @@ async function openNewGroupModal() {
                     }
                 }
 
+                if (dpViewMode === 'calendar') {
+                    document.getElementById('dp-table-view')?.classList.add('hidden');
+                    document.getElementById('dp-text-view')?.classList.add('hidden');
+                    document.getElementById('dp-calendar-view')?.classList.remove('hidden');
+                    updateDailyPlanViewButtons();
+                    renderDailyPlanCalendar();
+                    return;
+                }
+
                 // Collect all plans including completed (for stats calculation)
                 const dateStr = document.getElementById('dp-date')?.value || todayIso();
-                const targetEmailsForView = (dpViewMode === 'calendar' && typeof getDpCalendarTargetUserEmails === 'function')
-                    ? getDpCalendarTargetUserEmails()
-                    : getDailyPlanTargetUserEmails();
                 let allPlans = [];
-                targetEmailsForView.forEach(userEmail => {
+                getDailyPlanTargetUserEmails().forEach(userEmail => {
                     allPlans.push(...collectDailyPlanTasksForUser(userEmail, dateStr));
                 });
                 const seen = new Set();
@@ -59324,15 +59333,6 @@ async function openNewGroupModal() {
                     document.getElementById('dp-text-view')?.classList.remove('hidden');
                     updateDailyPlanViewButtons();
                     renderDailyPlanTextReport();
-                    return;
-                }
-
-                if (dpViewMode === 'calendar') {
-                    document.getElementById('dp-table-view')?.classList.add('hidden');
-                    document.getElementById('dp-text-view')?.classList.add('hidden');
-                    document.getElementById('dp-calendar-view')?.classList.remove('hidden');
-                    updateDailyPlanViewButtons();
-                    renderDailyPlanCalendar();
                     return;
                 }
 
@@ -66213,7 +66213,7 @@ async function openNewGroupModal() {
                         class="dp-cal-card group bg-white border border-slate-200/80 hover:border-indigo-400 rounded-xl p-2.5 cursor-grab active:cursor-grabbing shadow-xs transition-all space-y-2">
                         <div class="flex items-center justify-between gap-1.5">
                             <div class="flex items-center gap-1 min-w-0">
-                                <iconify-icon icon="solar:hamburger-menu-linear" width="12" class="text-slate-300 group-hover:text-slate-500 shrink-0"></iconify-icon>
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" class="text-slate-300 group-hover:text-slate-500 shrink-0" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
                                 <span class="text-[11px] font-mono font-bold text-indigo-600 truncate">${safeId}</span>
                             </div>
                             <div class="flex items-center gap-1 shrink-0">${tagHtml}</div>
@@ -66233,7 +66233,277 @@ async function openNewGroupModal() {
                 `;
             }
 
-            function renderDpCalBacklog(calEmailsOverride = null) {
+            function matchesDpCalendarFilter(t, userEmail) {
+                if (!t) return false;
+                if (typeof isLearningTask === 'function' && isLearningTask(t)) return false;
+                const status = t.status || '';
+                const filter = typeof dpFilter !== 'undefined' ? dpFilter : 'all';
+                if (filter === 'completed') {
+                    return isDailyPlanCompletedTask(status, userEmail);
+                }
+                if (filter === 'active') {
+                    if (typeof activeTaskId !== 'undefined' && activeTaskId && t.id === activeTaskId) return true;
+                    return isDailyPlanBeforeQcStatus(status, userEmail);
+                }
+                if (filter === 'carryover') {
+                    return !!t.isCarryOver && isDailyPlanBeforeQcStatus(status, userEmail);
+                }
+                if (filter === 'thumbnails') {
+                    const st = status.toLowerCase().trim();
+                    const desc = `${t.desc || ''} ${t.summary || ''} ${t.category || ''} ${t.taskType || ''} ${t.format || ''} ${t.title || ''}`.toLowerCase();
+                    return (st.includes('thumbnail') || desc.includes('thumbnail') || desc.includes('thumb')) && isDailyPlanBeforeQcStatus(status, userEmail);
+                }
+                if (filter === 'posters') {
+                    const st = status.toLowerCase().trim();
+                    const desc = `${t.desc || ''} ${t.summary || ''} ${t.category || ''} ${t.taskType || ''} ${t.format || ''} ${t.title || ''}`.toLowerCase();
+                    const isThumb = st.includes('thumbnail') || desc.includes('thumbnail') || desc.includes('thumb');
+                    const isVideo = st.includes('video') || st.includes('reel') || st.includes('shoot') ||
+                        desc.includes('video') || desc.includes('reel') || desc.includes('shoot') || desc.includes('editing');
+                    const isPoster = !isThumb && (
+                        st.includes('poster') || desc.includes('poster') ||
+                        st.includes('design') || desc.includes('design') ||
+                        desc.includes('cover') || desc.includes('banner') || desc.includes('creative') ||
+                        desc.includes('flyer') || desc.includes('brochure') || desc.includes('carousel') ||
+                        !isVideo
+                    );
+                    return isPoster && isDailyPlanBeforeQcStatus(status, userEmail);
+                }
+                if (typeof activeTaskId !== 'undefined' && activeTaskId && t.id === activeTaskId) return true;
+                const s = status.toLowerCase().trim();
+                if (s === 'done' || s === 'completed' || (typeof isDone === 'function' && isDone(status)) || (typeof isInternalDone === 'function' && isInternalDone(status)) || isDailyPlanCompletedTask(status, userEmail)) {
+                    return false;
+                }
+                return isDailyPlanBeforeQcStatus(status, userEmail);
+            }
+
+            // Single-pass collector for Calendar View: scans tasks & plans ONCE across all visible dates
+            // and places each task on its scheduled/due/today cell without repeating across every day.
+            function collectDpCalendarTasksByDate(dateIsoList, calEmails) {
+                const rowsByDate = new Map();
+                const dateSet = new Set(dateIsoList);
+                dateIsoList.forEach(d => rowsByDate.set(d, []));
+
+                const todayStr = todayIso();
+                const rangeStart = dateIsoList[0] || todayStr;
+                const scheduledIds = new Set();
+
+                if (!calEmails || !calEmails.length || !dateIsoList.length) {
+                    return { rowsByDate, scheduledIds, allRangePlans: [] };
+                }
+
+                const calEmailSet = new Set(calEmails.map(e => e.toLowerCase()));
+                const allTasksList = (typeof window !== 'undefined' && window.allTasks) ? window.allTasks : (tasks || []);
+
+                // 1. Single pass over allTasksList: build taskMap and direct-assignee buckets
+                const taskMap = new Map();
+                const directBuckets = new Map();
+                const fallbackTasks = [];
+                calEmailSet.forEach(em => directBuckets.set(em, []));
+
+                for (let i = 0; i < allTasksList.length; i++) {
+                    const t = allTasksList[i];
+                    if (!t || !t.id) continue;
+                    taskMap.set(t.id.trim().toLowerCase(), t);
+                    const directEm = (t.assigneeEmail || t.userId || t.plannedForUser || t.owner || t.email || t.userEmail || '').toLowerCase().trim();
+                    if (directEm && directBuckets.has(directEm)) {
+                        directBuckets.get(directEm).push(t);
+                    } else if (!directEm || !(typeof isInternalTask === 'function' && isInternalTask(t))) {
+                        fallbackTasks.push(t);
+                    }
+                }
+
+                // 2. Index strategyEvents once if present
+                const stratById = new Map();
+                const stratByJira = new Map();
+                if (typeof strategyEvents !== 'undefined' && strategyEvents) {
+                    Object.entries(strategyEvents).forEach(([evKey, ev]) => {
+                        if (!ev) return;
+                        stratById.set(evKey.toLowerCase(), ev);
+                        if (ev.id) stratById.set(String(ev.id).toLowerCase(), ev);
+                        const jk = (ev.jiraId || ev.jiraTaskId || '').trim().toLowerCase();
+                        if (jk) stratByJira.set(jk, ev);
+                    });
+                }
+
+                const autoJiraStatuses = typeof DAILY_PLAN_AUTO_INCLUDE_STATUSES !== 'undefined'
+                    ? DAILY_PLAN_AUTO_INCLUDE_STATUSES.map(s => s.toLowerCase())
+                    : ['rework designs', 'rework', 'thumbnail waiting', 'thumbnail'];
+                const autoInternalStatuses = typeof INTERNAL_DAILY_PLAN_AUTO_INCLUDE_STATUSES !== 'undefined'
+                    ? INTERNAL_DAILY_PLAN_AUTO_INCLUDE_STATUSES.map(s => s.toLowerCase())
+                    : ['to do', 'in progress', 'hold', 'rework', 'learnings', 'thumbnail waiting', 'thumbnail'];
+
+                const allRangePlans = [];
+                const placedKeySet = new Set();
+                const pushForDate = (targetDate, entry) => {
+                    if (!dateSet.has(targetDate)) return;
+                    const userEm = (entry.plannedForUser || '').toLowerCase();
+                    const dedupKey = `${String(entry.id).trim().toLowerCase()}__${userEm}__${targetDate}`;
+                    if (placedKeySet.has(dedupKey)) return;
+                    placedKeySet.add(dedupKey);
+                    if (targetDate === todayStr) allRangePlans.push(entry);
+                    if (!matchesDpCalendarFilter(entry, userEm)) return;
+                    if (!dpCalMatchesSearch(entry)) return;
+                    rowsByDate.get(targetDate).push(entry);
+                };
+
+                // 3. Process each of the <= 5 calendar users once
+                calEmails.forEach(rawEmail => {
+                    const userEmail = rawEmail.toLowerCase();
+                    const isKarthika = userEmail === 'karthikavilpower@gmail.com';
+                    const userPlans = typeof getUserDailyPlans === 'function'
+                        ? getUserDailyPlans(userEmail)
+                        : ((typeof dailyPlans !== 'undefined' && dailyPlans[eKey(userEmail)]) || {});
+
+                    const removedIds = new Set();
+                    const userScheduledIds = new Set();
+
+                    Object.entries(userPlans).forEach(([taskId, planData]) => {
+                        const cleanId = taskId.trim().toLowerCase();
+                        if (planData && planData.removed) {
+                            removedIds.add(cleanId);
+                            return;
+                        }
+                        if (!planData || !planData.date) return;
+                        scheduledIds.add(cleanId);
+                        userScheduledIds.add(cleanId);
+
+                        let task = taskMap.get(cleanId);
+                        if (!task) {
+                            const ev = stratById.get(cleanId) || stratByJira.get(cleanId);
+                            if (ev) {
+                                const evJiraKey = (ev.jiraId || ev.jiraTaskId || '').trim().toLowerCase();
+                                const liveJiraTask = evJiraKey ? taskMap.get(evJiraKey) : null;
+                                const calculatedDue = ev.duedate || (typeof calculateDueDate4DaysBefore === 'function' ? calculateDueDate4DaysBefore(ev.date) : '');
+                                task = {
+                                    id: ev.jiraId || taskId,
+                                    jiraId: ev.jiraId || '',
+                                    desc: ev.title,
+                                    summary: ev.title,
+                                    status: (liveJiraTask && liveJiraTask.status) || ev.status || 'To Do',
+                                    client: (liveJiraTask && liveJiraTask.client) || ev.client || '',
+                                    assignee: (liveJiraTask && liveJiraTask.assignee) || ev.owner || '',
+                                    owner: (liveJiraTask && liveJiraTask.assignee) || ev.owner || '',
+                                    duedate: (liveJiraTask && liveJiraTask.duedate) || calculatedDue,
+                                    postDate: ev.date,
+                                    isStrategyEvent: true,
+                                    eventId: taskId
+                                };
+                            }
+                        }
+                        if (!task) return;
+
+                        const planDateStr = String(planData.date).slice(0, 10);
+                        if (typeof isCurrentMonthTask === 'function' && !isCurrentMonthTask(task, planDateStr, true)) return;
+
+                        const effectiveTask = { ...task };
+                        const linkedJiraId = (effectiveTask.jiraId || (effectiveTask.isStrategyEvent && effectiveTask.id) || '').trim().toLowerCase();
+                        if (linkedJiraId && taskMap.has(linkedJiraId)) {
+                            const liveJira = taskMap.get(linkedJiraId);
+                            if (liveJira && liveJira.status) {
+                                effectiveTask.status = liveJira.status;
+                                if (liveJira.duedate) effectiveTask.duedate = liveJira.duedate;
+                                if (liveJira.client && !effectiveTask.client) effectiveTask.client = liveJira.client;
+                            }
+                        }
+
+                        const isCompleted = isDailyPlanCompletedTask(effectiveTask.status, userEmail);
+                        if (dateSet.has(planDateStr)) {
+                            const isCarryOver = planDateStr < todayStr && isDailyPlanBeforeQcStatus(effectiveTask.status, userEmail);
+                            pushForDate(planDateStr, {
+                                ...effectiveTask,
+                                planData,
+                                plannedForUser: userEmail,
+                                isCarryOver
+                            });
+                        } else if (planDateStr < rangeStart && !isCompleted && isDailyPlanBeforeQcStatus(effectiveTask.status, userEmail) && dateSet.has(todayStr)) {
+                            pushForDate(todayStr, {
+                                ...effectiveTask,
+                                planData,
+                                plannedForUser: userEmail,
+                                isCarryOver: true
+                            });
+                        }
+                    });
+
+                    // Auto-include pass over only this user's tasks + small fallback set
+                    const considerTask = (task, isDirect) => {
+                        if (!task || !task.id) return;
+                        const tidLower = task.id.trim().toLowerCase();
+                        if (removedIds.has(tidLower) || userScheduledIds.has(tidLower)) return;
+                        if (typeof isLearningTask === 'function' && isLearningTask(task)) return;
+
+                        const isThumb = typeof isActualThumbnailTask === 'function' ? isActualThumbnailTask(task) : false;
+                        if (!isDirect) {
+                            const matched = (typeof assigneeMatches === 'function' && assigneeMatches(task, userEmail)) || (isKarthika && isThumb);
+                            if (!matched) return;
+                        }
+                        if (typeof isCurrentMonthTask === 'function' && !isCurrentMonthTask(task, todayStr, true)) return;
+
+                        const statusLower = (task.status || '').trim().toLowerCase();
+                        const isRework = statusLower.includes('rework');
+                        const isComp = isDailyPlanCompletedTask(task.status, userEmail);
+
+                        let targetDate = '';
+                        if (isComp) {
+                            if (task.lastCompletedDate) {
+                                targetDate = String(task.lastCompletedDate).slice(0, 10);
+                            } else if (task.completedAt) {
+                                targetDate = typeof task.completedAt === 'string'
+                                    ? task.completedAt.slice(0, 10)
+                                    : (typeof new Date(task.completedAt).toLocalYMD === 'function'
+                                        ? new Date(task.completedAt).toLocalYMD()
+                                        : new Date(task.completedAt).toISOString().slice(0, 10));
+                            }
+                        } else {
+                            const isJiraAuto = autoJiraStatuses.includes(statusLower) || isThumb || isRework;
+                            const isInternalAuto = (typeof isInternalTask === 'function' && isInternalTask(task)) &&
+                                (autoInternalStatuses.includes(statusLower) || statusLower === 'to do' || isThumb || isRework);
+                            if (!isJiraAuto && !isInternalAuto) return;
+
+                            const dueStr = task.duedate ? String(task.duedate).slice(0, 10) : '';
+                            if (dueStr) {
+                                targetDate = dateSet.has(dueStr) ? dueStr : (dueStr < rangeStart ? todayStr : '');
+                            } else {
+                                targetDate = todayStr;
+                            }
+                        }
+
+                        if (!targetDate || !dateSet.has(targetDate)) return;
+                        pushForDate(targetDate, {
+                            ...task,
+                            planData: { date: targetDate },
+                            plannedForUser: userEmail,
+                            isCarryOver: false,
+                            isAutoIncluded: true
+                        });
+                    };
+
+                    (directBuckets.get(userEmail) || []).forEach(t => considerTask(t, true));
+                    for (let j = 0; j < fallbackTasks.length; j++) {
+                        considerTask(fallbackTasks[j], false);
+                    }
+
+                    if (typeof activeTaskId !== 'undefined' && activeTaskId && currentUser?.email && currentUser.email.toLowerCase() === userEmail && dateSet.has(todayStr)) {
+                        const activeTidLower = String(activeTaskId).trim().toLowerCase();
+                        if (!removedIds.has(activeTidLower)) {
+                            const runningTask = taskMap.get(activeTidLower);
+                            if (runningTask) {
+                                pushForDate(todayStr, {
+                                    ...runningTask,
+                                    planData: { date: todayStr },
+                                    plannedForUser: userEmail,
+                                    isCarryOver: false,
+                                    isAutoIncluded: true
+                                });
+                            }
+                        }
+                    }
+                });
+
+                return { rowsByDate, scheduledIds, allRangePlans };
+            }
+
+            function renderDpCalBacklog(calEmailsOverride = null, scheduledIdsOverride = null) {
                 const listEl = document.getElementById('dp-cal-backlog-list');
                 const countEl = document.getElementById('dp-cal-backlog-count');
                 const btnLabel = document.getElementById('dp-cal-backlog-btn-label');
@@ -66241,19 +66511,23 @@ async function openNewGroupModal() {
 
                 const calEmails = Array.isArray(calEmailsOverride) ? calEmailsOverride : getDpCalendarTargetUserEmails();
                 const targetEmails = new Set(calEmails.map(e => e.toLowerCase()));
-                const scheduledIds = new Set();
-                targetEmails.forEach(email => {
-                    const uPlans = typeof getUserDailyPlans === 'function' ? getUserDailyPlans(email) : (dailyPlans[eKey(email)] || {});
-                    Object.entries(uPlans).forEach(([tid, pd]) => {
-                        if (pd && !pd.removed && pd.date) scheduledIds.add(tid.trim().toLowerCase());
+                let scheduledIds = scheduledIdsOverride;
+                if (!scheduledIds) {
+                    scheduledIds = new Set();
+                    targetEmails.forEach(email => {
+                        const uPlans = typeof getUserDailyPlans === 'function' ? getUserDailyPlans(email) : (dailyPlans[eKey(email)] || {});
+                        Object.entries(uPlans).forEach(([tid, pd]) => {
+                            if (pd && !pd.removed && pd.date) scheduledIds.add(tid.trim().toLowerCase());
+                        });
                     });
-                });
+                }
 
+                const todayStr = todayIso();
                 const unscheduled = targetEmails.size === 0 ? [] : (tasks || []).filter(t => {
                     if (!t || !t.id) return false;
                     if (scheduledIds.has(t.id.trim().toLowerCase())) return false;
                     if (typeof isLearningTask === 'function' && isLearningTask(t)) return false;
-                    if (typeof isCurrentMonthTask === 'function' && !isCurrentMonthTask(t, todayIso(), true)) return false;
+                    if (typeof isCurrentMonthTask === 'function' && !isCurrentMonthTask(t, todayStr, true)) return false;
                     const assigneeEmail = (t.assigneeEmail || t.userId || '').toLowerCase().trim();
                     if (!assigneeEmail || !targetEmails.has(assigneeEmail)) return false;
                     const s = (t.status || '').toLowerCase().trim();
@@ -66292,18 +66566,22 @@ async function openNewGroupModal() {
                         periodLabel.textContent = `${weekDays[0].monthShort} ${weekDays[0].dayNum} – ${weekDays[6].monthShort} ${weekDays[6].dayNum}, ${anchor.getFullYear()}`;
                     }
 
-                    // Collect each day once (with calEmails only) instead of re-scanning per member cell
-                    const rowsByDay = new Map();
-                    weekDays.forEach(d => {
-                        rowsByDay.set(d.iso, collectDailyPlanRowsForView(null, d.iso, calEmails).filter(dpCalMatchesSearch));
-                    });
+                    const { rowsByDate, scheduledIds, allRangePlans } = collectDpCalendarTasksByDate(weekDays.map(d => d.iso), calEmails);
+                    if (allRangePlans.length && typeof renderDailyPlanStats === 'function') {
+                        renderDailyPlanStats(allRangePlans);
+                    }
+                    const countEl = document.getElementById('dp-task-count');
+                    if (countEl) {
+                        const weekTotal = weekDays.reduce((sum, d) => sum + (rowsByDate.get(d.iso)?.length || 0), 0);
+                        countEl.textContent = `${weekTotal} Task${weekTotal !== 1 ? 's' : ''}`;
+                    }
 
                     if (dpCalSwimlanes && hasTeamAccess) {
                         const memberEmails = calEmails;
                         const rowsByDayAndUser = new Map();
                         weekDays.forEach(d => {
                             const byUser = new Map();
-                            (rowsByDay.get(d.iso) || []).forEach(t => {
+                            (rowsByDate.get(d.iso) || []).forEach(t => {
                                 const em = (t.plannedForUser || '').toLowerCase();
                                 if (!byUser.has(em)) byUser.set(em, []);
                                 byUser.get(em).push(t);
@@ -66351,7 +66629,7 @@ async function openNewGroupModal() {
                         host.innerHTML = `
                             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2.5 min-w-0 lg:min-w-[920px]">
                                 ${weekDays.map(d => {
-                                    const dayTasks = rowsByDay.get(d.iso) || [];
+                                    const dayTasks = rowsByDate.get(d.iso) || [];
                                     const doneCount = dayTasks.filter(t => typeof isDailyPlanCompletedTask === 'function' && isDailyPlanCompletedTask(t.status, t.plannedForUser)).length;
                                     const pct = dayTasks.length ? Math.round((doneCount / dayTasks.length) * 100) : 0;
                                     const isToday = d.iso === todayStr;
@@ -66386,12 +66664,23 @@ async function openNewGroupModal() {
                             </div>
                         `;
                     }
+                    renderDpCalBacklog(calEmails, scheduledIds);
                 } else {
                     if (periodLabel) {
                         periodLabel.textContent = anchor.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
                     }
                     const cells = getDpCalMonthCells(anchor);
+                    const { rowsByDate, scheduledIds, allRangePlans } = collectDpCalendarTasksByDate(cells.map(c => c.iso), calEmails);
+                    if (allRangePlans.length && typeof renderDailyPlanStats === 'function') {
+                        renderDailyPlanStats(allRangePlans);
+                    }
+                    const countEl = document.getElementById('dp-task-count');
+                    if (countEl) {
+                        const monthTotal = cells.reduce((sum, c) => sum + (rowsByDate.get(c.iso)?.length || 0), 0);
+                        countEl.textContent = `${monthTotal} Task${monthTotal !== 1 ? 's' : ''}`;
+                    }
                     const headers = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+                    const MONTH_CELL_MAX = 6;
                     host.innerHTML = `
                         <div class="min-w-[780px] space-y-2">
                             <div class="grid grid-cols-7 gap-2">
@@ -66399,7 +66688,9 @@ async function openNewGroupModal() {
                             </div>
                             <div class="grid grid-cols-7 gap-2">
                                 ${cells.map(c => {
-                                    const dayTasks = collectDailyPlanRowsForView(null, c.iso, calEmails).filter(dpCalMatchesSearch);
+                                    const dayTasks = rowsByDate.get(c.iso) || [];
+                                    const visibleTasks = dayTasks.slice(0, MONTH_CELL_MAX);
+                                    const extraCount = dayTasks.length - visibleTasks.length;
                                     const isToday = c.iso === todayStr;
                                     return `
                                         <div ondragover="dpCalDragOver(event)" ondragleave="dpCalDragLeave(event)"
@@ -66411,7 +66702,8 @@ async function openNewGroupModal() {
                                                     class="w-5 h-5 rounded text-slate-400 hover:text-indigo-600 hover:bg-white flex items-center justify-center text-xs font-bold cursor-pointer">+</button>
                                             </div>
                                             <div class="space-y-1">
-                                                ${dayTasks.map(t => renderDpCalCard(t, c.iso, true)).join('')}
+                                                ${visibleTasks.map(t => renderDpCalCard(t, c.iso, true)).join('')}
+                                                ${extraCount > 0 ? `<button type="button" onclick="dpCalAnchorAndWeek('${c.iso}')" class="w-full text-[10px] font-bold text-indigo-600 hover:text-indigo-800 bg-indigo-50/80 hover:bg-indigo-100 rounded py-0.5 text-center cursor-pointer">+${extraCount} more</button>` : ''}
                                             </div>
                                         </div>
                                     `;
@@ -66419,10 +66711,22 @@ async function openNewGroupModal() {
                             </div>
                         </div>
                     `;
+                    renderDpCalBacklog(calEmails, scheduledIds);
                 }
-
-                renderDpCalBacklog(calEmails);
             }
+
+            function dpCalAnchorAndWeek(dateIso) {
+                if (typeof setDpCalAnchorDate === 'function') setDpCalAnchorDate(dateIso);
+                dpCalMode = 'week';
+                const wBtn = document.getElementById('dp-cal-mode-week');
+                const mBtn = document.getElementById('dp-cal-mode-month');
+                const act = 'text-[11px] font-bold px-2.5 py-1 rounded-md bg-indigo-600 text-white transition-all cursor-pointer';
+                const inact = 'text-[11px] font-bold px-2.5 py-1 rounded-md text-slate-500 hover:text-slate-800 transition-all cursor-pointer';
+                if (wBtn) wBtn.className = act;
+                if (mBtn) mBtn.className = inact;
+                renderDailyPlanCalendar();
+            }
+            window.dpCalAnchorAndWeek = dpCalAnchorAndWeek;
 
             function dpCalDragStart(e, taskId, oldUserEmail, oldDate) {
                 dpCalDragged = { taskId, oldUserEmail, oldDate };
