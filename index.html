@@ -23836,14 +23836,23 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 const workMs = elapsedMs - totalBreakDuration;
                 seconds = Math.floor(Math.max(0, workMs / 1000));
                 const formatted = formatTime(seconds);
-                document.getElementById('timer-display').textContent = formatted;
+                const timerEl = document.getElementById('timer-display');
+                if (timerEl) timerEl.textContent = formatted;
                 const headerDisplay = document.getElementById('header-timer-display');
                 if (headerDisplay) headerDisplay.textContent = formatted;
                 updateSessionStatus();
                 if (window.OneDeskDashboard) window.OneDeskDashboard.syncSessionMetadata();
-                updateStats();
+                if (typeof updateShiftProgressOnly === 'function') {
+                    updateShiftProgressOnly();
+                } else {
+                    updateStats();
+                }
+                if (seconds > 0 && seconds % 60 === 0 && activeView === 'dashboard') {
+                    updateStats();
+                }
             }
 
+            let _lastSessionStatusHtml = '';
             function updateSessionStatus() {
                 const statusEl = document.getElementById('timer-status');
                 if (!statusEl) return;
@@ -23858,7 +23867,10 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         ? `<iconify-icon icon="solar:info-circle-linear" width="16"></iconify-icon> You are checked in for today`
                         : `<iconify-icon icon="solar:info-circle-linear" width="16"></iconify-icon> Not checked in for today`;
                 }
-                statusEl.innerHTML = statusText;
+                if (_lastSessionStatusHtml !== statusText) {
+                    _lastSessionStatusHtml = statusText;
+                    statusEl.innerHTML = statusText;
+                }
             }
             function formatTime(s) { const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sc = s % 60; return [h, m, sc].map(v => v.toString().padStart(2, '0')).join(':'); }
             function resetTimerUI() {
@@ -37975,6 +37987,24 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
             window.openTaskResourcesDrawer = openTaskResourcesDrawer;
             window.switchView = switchView;
             window.openAddTaskModal = openAddTaskModal;
+
+            function updateShiftProgressOnly() {
+                const goalSeconds = getDailyGoalSeconds();
+                const goalHours = (goalSeconds / 3600).toFixed(1);
+                const goalBadge = document.getElementById('daily-goal-badge');
+                const goalLabel = `${goalHours}h Daily Goal`;
+                if (goalBadge && goalBadge.textContent !== goalLabel) goalBadge.textContent = goalLabel;
+
+                if (window.OneDeskDashboard) {
+                    window.OneDeskDashboard.updateShiftProgress(seconds, goalSeconds);
+                } else {
+                    const hours = (seconds / 3600).toFixed(1);
+                    const pct = Math.round((seconds / goalSeconds) * 100);
+                    const hText = document.getElementById('hours-text'); if (hText) hText.textContent = `${hours} / ${goalHours} hrs`;
+                    const hPct = document.getElementById('hours-percent'); if (hPct) hPct.textContent = `${pct}%`;
+                    const pBar = document.getElementById('progress-bar'); if (pBar) pBar.style.width = Math.min((seconds / goalSeconds) * 100, 100) + '%';
+                }
+            }
 
             function updateStats() {
                 updateDashboardHeroHeader();
@@ -58570,14 +58600,15 @@ async function openNewGroupModal() {
                 return `${checked.length} Users`;
             }
 
-            function collectDailyPlanRowsForView(preCollected, dateStrOverride) {
+            function collectDailyPlanRowsForView(preCollected, dateStrOverride, targetEmailsOverride = null) {
                 let uniquePlans;
                 const dateStr = dateStrOverride || document.getElementById('dp-date')?.value || todayIso();
                 if (preCollected && Array.isArray(preCollected)) {
                     uniquePlans = [...preCollected].filter(t => typeof isCurrentMonthTask === 'function' ? isCurrentMonthTask(t, dateStr, true) : true);
                 } else {
                     uniquePlans = [];
-                    getDailyPlanTargetUserEmails().forEach(userEmail => {
+                    const targetEmails = Array.isArray(targetEmailsOverride) ? targetEmailsOverride : getDailyPlanTargetUserEmails();
+                    targetEmails.forEach(userEmail => {
                         uniquePlans.push(...collectDailyPlanTasksForUser(userEmail, dateStr));
                     });
                     const seen = new Set();
@@ -59252,8 +59283,11 @@ async function openNewGroupModal() {
 
                 // Collect all plans including completed (for stats calculation)
                 const dateStr = document.getElementById('dp-date')?.value || todayIso();
+                const targetEmailsForView = (dpViewMode === 'calendar' && typeof getDpCalendarTargetUserEmails === 'function')
+                    ? getDpCalendarTargetUserEmails()
+                    : getDailyPlanTargetUserEmails();
                 let allPlans = [];
-                getDailyPlanTargetUserEmails().forEach(userEmail => {
+                targetEmailsForView.forEach(userEmail => {
                     allPlans.push(...collectDailyPlanTasksForUser(userEmail, dateStr));
                 });
                 const seen = new Set();
@@ -65967,6 +66001,36 @@ async function openNewGroupModal() {
             }
 
             // ── Daily Plan Calendar View & Drag-and-Drop ──────────────────────────
+            // Calendar view is scoped strictly to Barath, Muthu, Buvanesh, Immanuel, and Karthika.
+            const DP_CALENDAR_ALLOWED_EMAILS = new Set([
+                'barathvilpower@gmail.com',
+                'muthuvilpower@gmail.com',
+                'immanuelvilpower@gmail.com',
+                'karthikavilpower@gmail.com',
+                'buvaneshvilpower@gmail.com',
+                'bhuvaneshvilpower@gmail.com',
+                'buvanesh@vilpower.com',
+                'bhuvanesh@vilpower.com'
+            ]);
+
+            function isDpCalendarAllowedUser(email) {
+                const norm = String(email || '').toLowerCase().trim();
+                if (!norm) return false;
+                if (DP_CALENDAR_ALLOWED_EMAILS.has(norm)) return true;
+                const local = norm.split('@')[0] || '';
+                if (local.includes('buvan') || local.includes('bhuvan') || local.startsWith('barath') || local.startsWith('muthu') || local.startsWith('immanuel') || local.startsWith('karthika')) {
+                    return true;
+                }
+                const u = (typeof allUsersMap !== 'undefined' && allUsersMap) ? allUsersMap.get(norm) : null;
+                const uName = String(u?.name || '').toLowerCase();
+                return /\b(buvan|bhuvan|barath|muthu|immanuel|karthika)/.test(uName);
+            }
+
+            function getDpCalendarTargetUserEmails() {
+                const base = typeof getDailyPlanTargetUserEmails === 'function' ? getDailyPlanTargetUserEmails() : [];
+                return base.filter(isDpCalendarAllowedUser);
+            }
+
             let dpCalMode = 'week'; // 'week' | 'month'
             let dpCalSwimlanes = false;
             let dpCalShowBacklog = false;
@@ -66169,13 +66233,14 @@ async function openNewGroupModal() {
                 `;
             }
 
-            function renderDpCalBacklog() {
+            function renderDpCalBacklog(calEmailsOverride = null) {
                 const listEl = document.getElementById('dp-cal-backlog-list');
                 const countEl = document.getElementById('dp-cal-backlog-count');
                 const btnLabel = document.getElementById('dp-cal-backlog-btn-label');
                 if (!listEl) return;
 
-                const targetEmails = new Set(getDailyPlanTargetUserEmails().map(e => e.toLowerCase()));
+                const calEmails = Array.isArray(calEmailsOverride) ? calEmailsOverride : getDpCalendarTargetUserEmails();
+                const targetEmails = new Set(calEmails.map(e => e.toLowerCase()));
                 const scheduledIds = new Set();
                 targetEmails.forEach(email => {
                     const uPlans = typeof getUserDailyPlans === 'function' ? getUserDailyPlans(email) : (dailyPlans[eKey(email)] || {});
@@ -66184,13 +66249,13 @@ async function openNewGroupModal() {
                     });
                 });
 
-                const unscheduled = (tasks || []).filter(t => {
+                const unscheduled = targetEmails.size === 0 ? [] : (tasks || []).filter(t => {
                     if (!t || !t.id) return false;
                     if (scheduledIds.has(t.id.trim().toLowerCase())) return false;
                     if (typeof isLearningTask === 'function' && isLearningTask(t)) return false;
                     if (typeof isCurrentMonthTask === 'function' && !isCurrentMonthTask(t, todayIso(), true)) return false;
-                    const assigneeEmail = (t.assigneeEmail || t.userId || '').toLowerCase();
-                    if (targetEmails.size && assigneeEmail && !targetEmails.has(assigneeEmail)) return false;
+                    const assigneeEmail = (t.assigneeEmail || t.userId || '').toLowerCase().trim();
+                    if (!assigneeEmail || !targetEmails.has(assigneeEmail)) return false;
                     const s = (t.status || '').toLowerCase().trim();
                     if (s === 'done' || s === 'completed' || (typeof isDone === 'function' && isDone(t.status))) return false;
                     return dpCalMatchesSearch(t);
@@ -66217,6 +66282,7 @@ async function openNewGroupModal() {
                     swimBtn.classList.toggle('inline-flex', hasTeamAccess && dpCalMode === 'week');
                 }
 
+                const calEmails = getDpCalendarTargetUserEmails();
                 const anchor = getDpCalAnchorDate();
                 const todayStr = todayIso();
 
@@ -66226,8 +66292,24 @@ async function openNewGroupModal() {
                         periodLabel.textContent = `${weekDays[0].monthShort} ${weekDays[0].dayNum} – ${weekDays[6].monthShort} ${weekDays[6].dayNum}, ${anchor.getFullYear()}`;
                     }
 
+                    // Collect each day once (with calEmails only) instead of re-scanning per member cell
+                    const rowsByDay = new Map();
+                    weekDays.forEach(d => {
+                        rowsByDay.set(d.iso, collectDailyPlanRowsForView(null, d.iso, calEmails).filter(dpCalMatchesSearch));
+                    });
+
                     if (dpCalSwimlanes && hasTeamAccess) {
-                        const memberEmails = getDailyPlanTargetUserEmails();
+                        const memberEmails = calEmails;
+                        const rowsByDayAndUser = new Map();
+                        weekDays.forEach(d => {
+                            const byUser = new Map();
+                            (rowsByDay.get(d.iso) || []).forEach(t => {
+                                const em = (t.plannedForUser || '').toLowerCase();
+                                if (!byUser.has(em)) byUser.set(em, []);
+                                byUser.get(em).push(t);
+                            });
+                            rowsByDayAndUser.set(d.iso, byUser);
+                        });
                         host.innerHTML = `
                             <div class="min-w-[960px] space-y-2">
                                 <div class="grid grid-cols-8 gap-2 px-1">
@@ -66240,6 +66322,7 @@ async function openNewGroupModal() {
                                 </div>
                                 ${memberEmails.map(email => {
                                     const info = getDpCalUserInfo(email);
+                                    const emailLower = email.toLowerCase();
                                     return `
                                         <div class="grid grid-cols-8 gap-2 items-stretch">
                                             <div class="dp-cal-col bg-slate-50/70 border border-slate-100 rounded-xl p-2.5 flex items-center gap-2">
@@ -66250,8 +66333,7 @@ async function openNewGroupModal() {
                                                 </div>
                                             </div>
                                             ${weekDays.map(d => {
-                                                const rows = collectDailyPlanRowsForView(null, d.iso)
-                                                    .filter(t => (t.plannedForUser || '').toLowerCase() === email.toLowerCase() && dpCalMatchesSearch(t));
+                                                const rows = rowsByDayAndUser.get(d.iso)?.get(emailLower) || [];
                                                 return `
                                                     <div ondragover="dpCalDragOver(event)" ondragleave="dpCalDragLeave(event)"
                                                         ondrop="dpCalDropToCell(event, '${d.iso}', '${escapeHtml(email)}')"
@@ -66269,7 +66351,7 @@ async function openNewGroupModal() {
                         host.innerHTML = `
                             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2.5 min-w-0 lg:min-w-[920px]">
                                 ${weekDays.map(d => {
-                                    const dayTasks = collectDailyPlanRowsForView(null, d.iso).filter(dpCalMatchesSearch);
+                                    const dayTasks = rowsByDay.get(d.iso) || [];
                                     const doneCount = dayTasks.filter(t => typeof isDailyPlanCompletedTask === 'function' && isDailyPlanCompletedTask(t.status, t.plannedForUser)).length;
                                     const pct = dayTasks.length ? Math.round((doneCount / dayTasks.length) * 100) : 0;
                                     const isToday = d.iso === todayStr;
@@ -66317,7 +66399,7 @@ async function openNewGroupModal() {
                             </div>
                             <div class="grid grid-cols-7 gap-2">
                                 ${cells.map(c => {
-                                    const dayTasks = collectDailyPlanRowsForView(null, c.iso).filter(dpCalMatchesSearch);
+                                    const dayTasks = collectDailyPlanRowsForView(null, c.iso, calEmails).filter(dpCalMatchesSearch);
                                     const isToday = c.iso === todayStr;
                                     return `
                                         <div ondragover="dpCalDragOver(event)" ondragleave="dpCalDragLeave(event)"
@@ -66339,7 +66421,7 @@ async function openNewGroupModal() {
                     `;
                 }
 
-                renderDpCalBacklog();
+                renderDpCalBacklog(calEmails);
             }
 
             function dpCalDragStart(e, taskId, oldUserEmail, oldDate) {
