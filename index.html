@@ -2621,6 +2621,39 @@
             color: #22C55E !important;
         }
 
+        /* Daily Plan Calendar View */
+        .dp-cal-dragging {
+            opacity: 0.45;
+            transform: rotate(1deg) scale(0.98);
+        }
+        .dp-cal-drop-active {
+            outline: 2px dashed #4f46e5 !important;
+            outline-offset: -2px;
+            background-color: rgba(79, 70, 229, 0.06) !important;
+        }
+        .dp-cal-line-clamp-2 {
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+        }
+        html.dark #dp-calendar-view .dp-cal-toolbar,
+        html.dark #dp-calendar-view .dp-cal-backlog {
+            background: #0F172A !important;
+            border-color: #263248 !important;
+        }
+        html.dark #dp-calendar-view .dp-cal-col {
+            background: #111927 !important;
+            border-color: #263248 !important;
+        }
+        html.dark #dp-calendar-view .dp-cal-card {
+            background: #161F2E !important;
+            border-color: #263248 !important;
+        }
+        html.dark #dp-calendar-view .dp-cal-card:hover {
+            border-color: #6366f1 !important;
+        }
+
         html.dark .border-slate-100,
         html.dark .border-slate-200,
         html.dark .border-slate-300,
@@ -5584,11 +5617,13 @@
                                         <iconify-icon icon="solar:refresh-circle-bold" id="dp-refresh-icon"
                                             width="18"></iconify-icon>
                                     </button>
-                                    <div class="hidden sm:flex bg-slate-50 p-0.5 rounded-lg border border-slate-100">
+                                    <div class="flex bg-slate-50 p-0.5 rounded-lg border border-slate-100">
                                         <button type="button" onclick="setDailyPlanView('table')" id="dp-view-table"
-                                            class="text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-md bg-white text-indigo-600 shadow-2xs transition-all">Table</button>
+                                            class="text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-md bg-white text-indigo-600 shadow-2xs transition-all cursor-pointer">Table</button>
+                                        <button type="button" onclick="setDailyPlanView('calendar')" id="dp-view-calendar"
+                                            class="text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-md text-slate-400 hover:text-slate-600 transition-all cursor-pointer">Calendar</button>
                                         <button type="button" onclick="setDailyPlanView('text')" id="dp-view-text"
-                                            class="text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-md text-slate-400 hover:text-slate-600 transition-all">Text</button>
+                                            class="text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-md text-slate-400 hover:text-slate-600 transition-all cursor-pointer">Text</button>
                                     </div>
                                     <div class="flex items-center gap-1.5 flex-wrap">
                                         <button type="button" onclick="filterDailyPlan('all')" id="dp-filter-all"
@@ -5631,6 +5666,66 @@
                                     <iconify-icon icon="solar:copy-bold" width="16"></iconify-icon>
                                     Copy Report
                                 </button>
+                            </div>
+                            <!-- Calendar View (Week / Month / Swimlanes + Drag & Drop) -->
+                            <div id="dp-calendar-view" class="hidden">
+                                <div class="dp-cal-toolbar px-4 sm:px-5 py-3 border-b border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <div class="inline-flex bg-white p-0.5 rounded-lg border border-slate-200/80 shadow-2xs">
+                                            <button type="button" onclick="setDpCalMode('week')" id="dp-cal-mode-week"
+                                                class="text-[11px] font-bold px-2.5 py-1 rounded-md bg-indigo-600 text-white transition-all cursor-pointer">Week</button>
+                                            <button type="button" onclick="setDpCalMode('month')" id="dp-cal-mode-month"
+                                                class="text-[11px] font-bold px-2.5 py-1 rounded-md text-slate-500 hover:text-slate-800 transition-all cursor-pointer">Month</button>
+                                        </div>
+                                        <div class="inline-flex items-center gap-0.5 bg-white border border-slate-200/80 rounded-lg p-0.5 shadow-2xs">
+                                            <button type="button" onclick="shiftDpCalPeriod(-1)" title="Previous"
+                                                class="px-2 py-1 rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-800 text-xs font-bold cursor-pointer">
+                                                <iconify-icon icon="solar:alt-arrow-left-linear" width="14"></iconify-icon>
+                                            </button>
+                                            <button type="button" onclick="goDpCalToday()"
+                                                class="px-2.5 py-1 rounded-md text-[11px] font-bold text-slate-700 hover:bg-slate-100 cursor-pointer">Today</button>
+                                            <button type="button" onclick="shiftDpCalPeriod(1)" title="Next"
+                                                class="px-2 py-1 rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-800 text-xs font-bold cursor-pointer">
+                                                <iconify-icon icon="solar:alt-arrow-right-linear" width="14"></iconify-icon>
+                                            </button>
+                                        </div>
+                                        <span id="dp-cal-period-label" class="text-xs font-black text-slate-800 px-1"></span>
+                                    </div>
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <button type="button" onclick="toggleDpCalSwimlanes()" id="dp-cal-swimlanes-btn"
+                                            class="hidden items-center gap-1.5 text-[11px] font-bold px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-indigo-300 transition-all cursor-pointer">
+                                            <iconify-icon icon="solar:users-group-rounded-bold" width="14"></iconify-icon>
+                                            <span>Team Swimlanes: Off</span>
+                                        </button>
+                                        <button type="button" onclick="toggleDpCalBacklog()" id="dp-cal-backlog-btn"
+                                            class="inline-flex items-center gap-1.5 text-[11px] font-bold px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-indigo-300 transition-all cursor-pointer">
+                                            <iconify-icon icon="solar:inbox-archive-bold" width="14"></iconify-icon>
+                                            <span id="dp-cal-backlog-btn-label">Backlog Dock</span>
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="flex flex-col xl:flex-row min-w-0">
+                                    <div id="dp-cal-grid-host" class="flex-1 min-w-0 p-3 sm:p-4 overflow-x-auto"></div>
+                                    <aside id="dp-cal-backlog-dock"
+                                        class="hidden dp-cal-backlog w-full xl:w-72 shrink-0 border-t xl:border-t-0 xl:border-l border-slate-100 bg-slate-50/70 p-3 space-y-2.5">
+                                        <div class="flex items-center justify-between">
+                                            <div>
+                                                <h4 class="text-[11px] font-black uppercase tracking-wider text-slate-600">Unscheduled Tasks</h4>
+                                                <p class="text-[11px] text-slate-400">Drag onto any day to schedule</p>
+                                            </div>
+                                            <span id="dp-cal-backlog-count"
+                                                class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-600">0</span>
+                                        </div>
+                                        <div id="dp-cal-backlog-list" class="space-y-2 max-h-[540px] overflow-y-auto pr-0.5"></div>
+                                    </aside>
+                                </div>
+                            </div>
+                            <!-- Floating Undo Toast for Calendar Drag & Drop -->
+                            <div id="dp-cal-undo-toast"
+                                class="hidden fixed bottom-6 right-6 z-50 bg-slate-900 text-white rounded-xl px-4 py-2.5 shadow-2xl border border-slate-700/60 flex items-center gap-3 text-xs">
+                                <span id="dp-cal-undo-msg" class="font-semibold"></span>
+                                <button type="button" onclick="undoDpCalMove()"
+                                    class="font-black text-indigo-400 hover:text-indigo-300 uppercase tracking-wider cursor-pointer">Undo</button>
                             </div>
                             <div id="dp-table-view" class="overflow-x-auto">
                                 <table class="w-full text-left">
@@ -58475,9 +58570,9 @@ async function openNewGroupModal() {
                 return `${checked.length} Users`;
             }
 
-            function collectDailyPlanRowsForView(preCollected) {
+            function collectDailyPlanRowsForView(preCollected, dateStrOverride) {
                 let uniquePlans;
-                const dateStr = document.getElementById('dp-date')?.value || todayIso();
+                const dateStr = dateStrOverride || document.getElementById('dp-date')?.value || todayIso();
                 if (preCollected && Array.isArray(preCollected)) {
                     uniquePlans = [...preCollected].filter(t => typeof isCurrentMonthTask === 'function' ? isCurrentMonthTask(t, dateStr, true) : true);
                 } else {
@@ -58660,16 +58755,19 @@ async function openNewGroupModal() {
 
             function updateDailyPlanViewButtons() {
                 const tableBtn = document.getElementById('dp-view-table');
+                const calBtn = document.getElementById('dp-view-calendar');
                 const textBtn = document.getElementById('dp-view-text');
-                const active = 'text-[10px] font-bold uppercase tracking-widest px-3 py-1.5 rounded-lg bg-white text-indigo-600 shadow-sm transition-all';
-                const inactive = 'text-[10px] font-bold uppercase tracking-widest px-3 py-1.5 rounded-lg text-slate-400 hover:text-slate-600 transition-all';
+                const active = 'text-[10px] font-bold uppercase tracking-widest px-3 py-1.5 rounded-lg bg-white text-indigo-600 shadow-sm transition-all cursor-pointer';
+                const inactive = 'text-[10px] font-bold uppercase tracking-widest px-3 py-1.5 rounded-lg text-slate-400 hover:text-slate-600 transition-all cursor-pointer';
                 if (tableBtn) tableBtn.className = dpViewMode === 'table' ? active : inactive;
+                if (calBtn) calBtn.className = dpViewMode === 'calendar' ? active : inactive;
                 if (textBtn) textBtn.className = dpViewMode === 'text' ? active : inactive;
             }
 
             function setDailyPlanView(mode) {
-                dpViewMode = mode === 'text' ? 'text' : 'table';
+                dpViewMode = (mode === 'text' || mode === 'calendar') ? mode : 'table';
                 document.getElementById('dp-table-view')?.classList.toggle('hidden', dpViewMode !== 'table');
+                document.getElementById('dp-calendar-view')?.classList.toggle('hidden', dpViewMode !== 'calendar');
                 document.getElementById('dp-text-view')?.classList.toggle('hidden', dpViewMode !== 'text');
                 updateDailyPlanViewButtons();
                 if (dpViewMode === 'text') renderDailyPlanTextReport();
@@ -59188,13 +59286,24 @@ async function openNewGroupModal() {
 
                 if (dpViewMode === 'text') {
                     document.getElementById('dp-table-view')?.classList.add('hidden');
+                    document.getElementById('dp-calendar-view')?.classList.add('hidden');
                     document.getElementById('dp-text-view')?.classList.remove('hidden');
                     updateDailyPlanViewButtons();
                     renderDailyPlanTextReport();
                     return;
                 }
 
+                if (dpViewMode === 'calendar') {
+                    document.getElementById('dp-table-view')?.classList.add('hidden');
+                    document.getElementById('dp-text-view')?.classList.add('hidden');
+                    document.getElementById('dp-calendar-view')?.classList.remove('hidden');
+                    updateDailyPlanViewButtons();
+                    renderDailyPlanCalendar();
+                    return;
+                }
+
                 document.getElementById('dp-table-view')?.classList.remove('hidden');
+                document.getElementById('dp-calendar-view')?.classList.add('hidden');
                 document.getElementById('dp-text-view')?.classList.add('hidden');
                 updateDailyPlanViewButtons();
 
@@ -65857,6 +65966,513 @@ async function openNewGroupModal() {
                 document.body.removeChild(link);
             }
 
+            // ── Daily Plan Calendar View & Drag-and-Drop ──────────────────────────
+            let dpCalMode = 'week'; // 'week' | 'month'
+            let dpCalSwimlanes = false;
+            let dpCalShowBacklog = false;
+            let dpCalDragged = null; // { taskId, oldUserEmail, oldDate }
+            let dpCalLastMove = null;
+            let dpCalUndoTimer = null;
+
+            function dpCalToIso(d) {
+                const y = d.getFullYear();
+                const m = String(d.getMonth() + 1).padStart(2, '0');
+                const day = String(d.getDate()).padStart(2, '0');
+                return `${y}-${m}-${day}`;
+            }
+
+            function getDpCalAnchorDate() {
+                const val = document.getElementById('dp-date')?.value || todayIso();
+                const parsed = new Date(`${val}T12:00:00`);
+                return isNaN(parsed.getTime()) ? new Date() : parsed;
+            }
+
+            function setDpCalAnchorDate(dateIso) {
+                const input = document.getElementById('dp-date');
+                if (input) input.value = dateIso;
+                if (typeof updateDpDateDisplay === 'function') updateDpDateDisplay(dateIso);
+            }
+
+            function getDpCalWeekDays(anchor) {
+                const d = new Date(anchor);
+                const day = d.getDay();
+                const diff = (day === 0 ? -6 : 1 - day);
+                d.setDate(d.getDate() + diff);
+                const out = [];
+                for (let i = 0; i < 7; i++) {
+                    const cur = new Date(d);
+                    cur.setDate(d.getDate() + i);
+                    out.push({
+                        iso: dpCalToIso(cur),
+                        dayShort: cur.toLocaleDateString('en-US', { weekday: 'short' }),
+                        dayNum: cur.getDate(),
+                        monthShort: cur.toLocaleDateString('en-US', { month: 'short' })
+                    });
+                }
+                return out;
+            }
+
+            function getDpCalMonthCells(anchor) {
+                const year = anchor.getFullYear();
+                const month = anchor.getMonth();
+                const first = new Date(year, month, 1);
+                const startOffset = (first.getDay() === 0 ? 6 : first.getDay() - 1);
+                const start = new Date(year, month, 1 - startOffset);
+                const cells = [];
+                for (let i = 0; i < 35; i++) {
+                    const cur = new Date(start);
+                    cur.setDate(start.getDate() + i);
+                    cells.push({
+                        iso: dpCalToIso(cur),
+                        dayNum: cur.getDate(),
+                        inMonth: cur.getMonth() === month
+                    });
+                }
+                return cells;
+            }
+
+            function setDpCalMode(mode) {
+                dpCalMode = mode === 'month' ? 'month' : 'week';
+                const wBtn = document.getElementById('dp-cal-mode-week');
+                const mBtn = document.getElementById('dp-cal-mode-month');
+                const act = 'text-[11px] font-bold px-2.5 py-1 rounded-md bg-indigo-600 text-white transition-all cursor-pointer';
+                const inact = 'text-[11px] font-bold px-2.5 py-1 rounded-md text-slate-500 hover:text-slate-800 transition-all cursor-pointer';
+                if (wBtn) wBtn.className = dpCalMode === 'week' ? act : inact;
+                if (mBtn) mBtn.className = dpCalMode === 'month' ? act : inact;
+                renderDailyPlanCalendar();
+            }
+
+            function shiftDpCalPeriod(dir) {
+                const anchor = getDpCalAnchorDate();
+                if (dpCalMode === 'week') anchor.setDate(anchor.getDate() + dir * 7);
+                else anchor.setMonth(anchor.getMonth() + dir);
+                setDpCalAnchorDate(dpCalToIso(anchor));
+                renderDailyPlan();
+            }
+
+            function goDpCalToday() {
+                setDpCalAnchorDate(todayIso());
+                renderDailyPlan();
+            }
+
+            function toggleDpCalSwimlanes() {
+                dpCalSwimlanes = !dpCalSwimlanes;
+                const btn = document.getElementById('dp-cal-swimlanes-btn');
+                if (btn) {
+                    const span = btn.querySelector('span');
+                    if (span) span.textContent = `Team Swimlanes: ${dpCalSwimlanes ? 'On' : 'Off'}`;
+                    btn.classList.toggle('border-indigo-400', dpCalSwimlanes);
+                    btn.classList.toggle('text-indigo-600', dpCalSwimlanes);
+                }
+                renderDailyPlanCalendar();
+            }
+
+            function toggleDpCalBacklog() {
+                dpCalShowBacklog = !dpCalShowBacklog;
+                document.getElementById('dp-cal-backlog-dock')?.classList.toggle('hidden', !dpCalShowBacklog);
+                const btn = document.getElementById('dp-cal-backlog-btn');
+                if (btn) {
+                    btn.classList.toggle('border-indigo-400', dpCalShowBacklog);
+                    btn.classList.toggle('text-indigo-600', dpCalShowBacklog);
+                }
+                if (dpCalShowBacklog) renderDpCalBacklog();
+            }
+
+            function openAssignPlanModalForDate(dateIso) {
+                if (typeof openAssignPlanModal === 'function') openAssignPlanModal();
+                const apDateInput = document.getElementById('ap-date');
+                if (apDateInput && dateIso) apDateInput.value = dateIso;
+            }
+
+            function dpCalMatchesSearch(t) {
+                if (!dpSearchQuery) return true;
+                const desc = (t.desc || t.summary || '').toLowerCase();
+                const id = (t.id || '').toLowerCase();
+                const client = (t.client || '').toLowerCase();
+                const assignee = (allUsersMap.get((t.plannedForUser || t.assigneeEmail || '').toLowerCase())?.name || t.plannedForUser || t.assignee || '').toLowerCase();
+                return desc.includes(dpSearchQuery) || id.includes(dpSearchQuery) || client.includes(dpSearchQuery) || assignee.includes(dpSearchQuery) || (typeof isMatchingClient === 'function' && isMatchingClient(t.client, dpSearchQuery));
+            }
+
+            function getDpCalUserInfo(email) {
+                const norm = (email || '').toLowerCase();
+                const u = allUsersMap.get(norm);
+                const name = u?.name || email?.split('@')[0] || 'User';
+                const parts = name.trim().split(/\s+/);
+                const initials = (parts.length > 1 ? parts[0][0] + parts[parts.length - 1][0] : name.slice(0, 2)).toUpperCase();
+                return { email: norm, name, initials };
+            }
+
+            function renderDpCalCard(t, dateIso, compact = false) {
+                const userEmail = (t.plannedForUser || t.assigneeEmail || currentUser?.email || '').toLowerCase();
+                const userInfo = getDpCalUserInfo(userEmail);
+                const status = (t.status || 'To Do').trim();
+                const dotColor = typeof getDpStatusDotColor === 'function' ? getDpStatusDotColor(status) : 'bg-slate-400';
+                const isDoneTask = typeof isDailyPlanCompletedTask === 'function' && isDailyPlanCompletedTask(status, userEmail);
+                const safeId = escapeHtml(t.id || '');
+                const safeEmail = escapeHtml(userEmail);
+                const safeTitle = escapeHtml(t.desc || t.summary || t.id || '');
+                const safeClient = escapeHtml(t.client || '');
+
+                let tagHtml = '';
+                if (t.isCarryOver) {
+                    tagHtml = `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200/70">Carry</span>`;
+                } else {
+                    const lowerDesc = `${t.status || ''} ${t.desc || ''} ${t.category || ''}`.toLowerCase();
+                    if (lowerDesc.includes('thumb')) {
+                        tagHtml = `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200/70">Thumb</span>`;
+                    } else if (lowerDesc.includes('poster') || lowerDesc.includes('design')) {
+                        tagHtml = `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200/70">Poster</span>`;
+                    }
+                }
+
+                if (compact) {
+                    return `
+                        <div draggable="true" data-dp-cal-card="${safeId}"
+                            ondragstart="dpCalDragStart(event, '${safeId}', '${safeEmail}', '${dateIso || ''}')"
+                            ondragend="dpCalDragEnd()"
+                            onclick="openDpEditModal('${safeId}', '${safeEmail}', '${dateIso || todayIso()}')"
+                            class="dp-cal-card group bg-white border border-slate-200/80 hover:border-indigo-400 rounded-lg px-2 py-1.5 cursor-grab active:cursor-grabbing shadow-2xs transition-all">
+                            <div class="flex items-center justify-between gap-1">
+                                <span class="text-[11px] font-mono font-bold text-indigo-600 truncate">${safeId}</span>
+                                <span class="w-2 h-2 rounded-full shrink-0 ${dotColor}" title="${escapeHtml(status)}"></span>
+                            </div>
+                            <p class="text-[11px] font-semibold text-slate-700 truncate mt-0.5 ${isDoneTask ? 'line-through opacity-60' : ''}">${safeTitle}</p>
+                        </div>
+                    `;
+                }
+
+                return `
+                    <div draggable="true" data-dp-cal-card="${safeId}"
+                        ondragstart="dpCalDragStart(event, '${safeId}', '${safeEmail}', '${dateIso || ''}')"
+                        ondragend="dpCalDragEnd()"
+                        onclick="openDpEditModal('${safeId}', '${safeEmail}', '${dateIso || todayIso()}')"
+                        class="dp-cal-card group bg-white border border-slate-200/80 hover:border-indigo-400 rounded-xl p-2.5 cursor-grab active:cursor-grabbing shadow-xs transition-all space-y-2">
+                        <div class="flex items-center justify-between gap-1.5">
+                            <div class="flex items-center gap-1 min-w-0">
+                                <iconify-icon icon="solar:hamburger-menu-linear" width="12" class="text-slate-300 group-hover:text-slate-500 shrink-0"></iconify-icon>
+                                <span class="text-[11px] font-mono font-bold text-indigo-600 truncate">${safeId}</span>
+                            </div>
+                            <div class="flex items-center gap-1 shrink-0">${tagHtml}</div>
+                        </div>
+                        <p class="text-xs font-semibold text-slate-800 leading-snug dp-cal-line-clamp-2 ${isDoneTask ? 'line-through opacity-60' : ''}">${safeTitle}</p>
+                        <div class="flex items-center justify-between gap-1.5 pt-1.5 border-t border-slate-100">
+                            <span class="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 truncate">
+                                <span class="w-2 h-2 rounded-full shrink-0 ${dotColor}"></span>
+                                <span class="truncate">${escapeHtml(status)}</span>
+                            </span>
+                            <div class="flex items-center gap-1.5 shrink-0">
+                                ${safeClient ? `<span class="text-[10px] font-semibold text-slate-400 truncate max-w-[64px]">${safeClient}</span>` : ''}
+                                <span class="w-5 h-5 rounded-full bg-indigo-600 text-white text-[10px] font-bold flex items-center justify-center" title="${escapeHtml(userInfo.name)}">${escapeHtml(userInfo.initials)}</span>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }
+
+            function renderDpCalBacklog() {
+                const listEl = document.getElementById('dp-cal-backlog-list');
+                const countEl = document.getElementById('dp-cal-backlog-count');
+                const btnLabel = document.getElementById('dp-cal-backlog-btn-label');
+                if (!listEl) return;
+
+                const targetEmails = new Set(getDailyPlanTargetUserEmails().map(e => e.toLowerCase()));
+                const scheduledIds = new Set();
+                targetEmails.forEach(email => {
+                    const uPlans = typeof getUserDailyPlans === 'function' ? getUserDailyPlans(email) : (dailyPlans[eKey(email)] || {});
+                    Object.entries(uPlans).forEach(([tid, pd]) => {
+                        if (pd && !pd.removed && pd.date) scheduledIds.add(tid.trim().toLowerCase());
+                    });
+                });
+
+                const unscheduled = (tasks || []).filter(t => {
+                    if (!t || !t.id) return false;
+                    if (scheduledIds.has(t.id.trim().toLowerCase())) return false;
+                    if (typeof isLearningTask === 'function' && isLearningTask(t)) return false;
+                    if (typeof isCurrentMonthTask === 'function' && !isCurrentMonthTask(t, todayIso(), true)) return false;
+                    const assigneeEmail = (t.assigneeEmail || t.userId || '').toLowerCase();
+                    if (targetEmails.size && assigneeEmail && !targetEmails.has(assigneeEmail)) return false;
+                    const s = (t.status || '').toLowerCase().trim();
+                    if (s === 'done' || s === 'completed' || (typeof isDone === 'function' && isDone(t.status))) return false;
+                    return dpCalMatchesSearch(t);
+                }).slice(0, 35);
+
+                if (countEl) countEl.textContent = unscheduled.length;
+                if (btnLabel) btnLabel.textContent = `Backlog (${unscheduled.length})`;
+
+                if (!dpCalShowBacklog) return;
+                listEl.innerHTML = unscheduled.length
+                    ? unscheduled.map(t => renderDpCalCard({ ...t, plannedForUser: t.assigneeEmail || t.userId || currentUser?.email || '' }, '', false)).join('')
+                    : `<div class="text-xs text-slate-400 italic text-center py-8">No unscheduled tasks matching filters.</div>`;
+            }
+
+            function renderDailyPlanCalendar() {
+                const host = document.getElementById('dp-cal-grid-host');
+                const periodLabel = document.getElementById('dp-cal-period-label');
+                const swimBtn = document.getElementById('dp-cal-swimlanes-btn');
+                if (!host) return;
+
+                const hasTeamAccess = typeof canViewDailyPlanTeamAccess === 'function' && canViewDailyPlanTeamAccess();
+                if (swimBtn) {
+                    swimBtn.classList.toggle('hidden', !hasTeamAccess || dpCalMode === 'month');
+                    swimBtn.classList.toggle('inline-flex', hasTeamAccess && dpCalMode === 'week');
+                }
+
+                const anchor = getDpCalAnchorDate();
+                const todayStr = todayIso();
+
+                if (dpCalMode === 'week') {
+                    const weekDays = getDpCalWeekDays(anchor);
+                    if (periodLabel) {
+                        periodLabel.textContent = `${weekDays[0].monthShort} ${weekDays[0].dayNum} – ${weekDays[6].monthShort} ${weekDays[6].dayNum}, ${anchor.getFullYear()}`;
+                    }
+
+                    if (dpCalSwimlanes && hasTeamAccess) {
+                        const memberEmails = getDailyPlanTargetUserEmails();
+                        host.innerHTML = `
+                            <div class="min-w-[960px] space-y-2">
+                                <div class="grid grid-cols-8 gap-2 px-1">
+                                    <div class="text-[10px] font-bold text-slate-400 uppercase tracking-wider py-1">Member</div>
+                                    ${weekDays.map(d => `
+                                        <div class="text-xs font-bold py-1.5 px-2 rounded-lg ${d.iso === todayStr ? 'bg-indigo-50 text-indigo-700' : 'text-slate-700'}">
+                                            ${d.dayShort} ${d.dayNum}
+                                        </div>
+                                    `).join('')}
+                                </div>
+                                ${memberEmails.map(email => {
+                                    const info = getDpCalUserInfo(email);
+                                    return `
+                                        <div class="grid grid-cols-8 gap-2 items-stretch">
+                                            <div class="dp-cal-col bg-slate-50/70 border border-slate-100 rounded-xl p-2.5 flex items-center gap-2">
+                                                <span class="w-7 h-7 rounded-full bg-indigo-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0">${escapeHtml(info.initials)}</span>
+                                                <div class="min-w-0">
+                                                    <div class="text-xs font-bold text-slate-800 truncate">${escapeHtml(info.name)}</div>
+                                                    <div class="text-[11px] text-slate-400 truncate">${escapeHtml(email)}</div>
+                                                </div>
+                                            </div>
+                                            ${weekDays.map(d => {
+                                                const rows = collectDailyPlanRowsForView(null, d.iso)
+                                                    .filter(t => (t.plannedForUser || '').toLowerCase() === email.toLowerCase() && dpCalMatchesSearch(t));
+                                                return `
+                                                    <div ondragover="dpCalDragOver(event)" ondragleave="dpCalDragLeave(event)"
+                                                        ondrop="dpCalDropToCell(event, '${d.iso}', '${escapeHtml(email)}')"
+                                                        class="dp-cal-col bg-slate-50/50 border ${d.iso === todayStr ? 'border-indigo-300' : 'border-slate-100'} rounded-xl p-1.5 space-y-1.5 min-h-[108px] transition-colors">
+                                                        ${rows.map(t => renderDpCalCard(t, d.iso, true)).join('')}
+                                                    </div>
+                                                `;
+                                            }).join('')}
+                                        </div>
+                                    `;
+                                }).join('')}
+                            </div>
+                        `;
+                    } else {
+                        host.innerHTML = `
+                            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2.5 min-w-0 lg:min-w-[920px]">
+                                ${weekDays.map(d => {
+                                    const dayTasks = collectDailyPlanRowsForView(null, d.iso).filter(dpCalMatchesSearch);
+                                    const doneCount = dayTasks.filter(t => typeof isDailyPlanCompletedTask === 'function' && isDailyPlanCompletedTask(t.status, t.plannedForUser)).length;
+                                    const pct = dayTasks.length ? Math.round((doneCount / dayTasks.length) * 100) : 0;
+                                    const isToday = d.iso === todayStr;
+                                    const overload = dayTasks.length >= 6;
+                                    return `
+                                        <div ondragover="dpCalDragOver(event)" ondragleave="dpCalDragLeave(event)"
+                                            ondrop="dpCalDropToCell(event, '${d.iso}', null)"
+                                            class="dp-cal-col flex flex-col rounded-xl border ${isToday ? 'border-indigo-400 ring-1 ring-indigo-400/50' : 'border-slate-200/80'} bg-slate-50/50 min-h-[300px] transition-colors">
+                                            <div class="p-2.5 border-b border-slate-100 space-y-1.5">
+                                                <div class="flex items-center justify-between gap-1">
+                                                    <div class="flex items-center gap-1.5">
+                                                        <span class="text-xs font-black ${isToday ? 'text-indigo-600' : 'text-slate-800'}">${d.dayShort} ${d.dayNum}</span>
+                                                        ${isToday ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-600 text-white">Today</span>` : ''}
+                                                    </div>
+                                                    <button type="button" onclick="openAssignPlanModalForDate('${d.iso}')" title="Assign task to ${d.iso}"
+                                                        class="w-6 h-6 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-white flex items-center justify-center text-sm font-bold transition-colors cursor-pointer">+</button>
+                                                </div>
+                                                <div class="flex items-center justify-between text-[11px] text-slate-500">
+                                                    <span>${dayTasks.length} task${dayTasks.length !== 1 ? 's' : ''}</span>
+                                                    ${overload ? `<span class="text-amber-600 font-bold">High load</span>` : (doneCount > 0 ? `<span class="text-emerald-600 font-semibold">${doneCount} done</span>` : '')}
+                                                </div>
+                                                <div class="h-1 w-full rounded-full bg-slate-200/80 overflow-hidden">
+                                                    <div class="h-full rounded-full bg-emerald-500 transition-all" style="width:${pct}%"></div>
+                                                </div>
+                                            </div>
+                                            <div class="p-2 space-y-2 flex-1">
+                                                ${dayTasks.length ? dayTasks.map(t => renderDpCalCard(t, d.iso, false)).join('') : `<div class="h-full min-h-[120px] flex items-center justify-center text-[11px] text-slate-400 italic">Drop task here</div>`}
+                                            </div>
+                                        </div>
+                                    `;
+                                }).join('')}
+                            </div>
+                        `;
+                    }
+                } else {
+                    if (periodLabel) {
+                        periodLabel.textContent = anchor.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+                    }
+                    const cells = getDpCalMonthCells(anchor);
+                    const headers = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+                    host.innerHTML = `
+                        <div class="min-w-[780px] space-y-2">
+                            <div class="grid grid-cols-7 gap-2">
+                                ${headers.map(h => `<div class="text-[11px] font-bold text-slate-400 uppercase tracking-wider px-2">${h}</div>`).join('')}
+                            </div>
+                            <div class="grid grid-cols-7 gap-2">
+                                ${cells.map(c => {
+                                    const dayTasks = collectDailyPlanRowsForView(null, c.iso).filter(dpCalMatchesSearch);
+                                    const isToday = c.iso === todayStr;
+                                    return `
+                                        <div ondragover="dpCalDragOver(event)" ondragleave="dpCalDragLeave(event)"
+                                            ondrop="dpCalDropToCell(event, '${c.iso}', null)"
+                                            class="dp-cal-col rounded-xl border ${isToday ? 'border-indigo-400 ring-1 ring-indigo-400/50' : 'border-slate-200/80'} bg-slate-50/50 p-1.5 min-h-[118px] space-y-1.5 transition-colors ${c.inMonth ? '' : 'opacity-45'}">
+                                            <div class="flex items-center justify-between px-1">
+                                                <span class="text-xs font-bold ${isToday ? 'text-indigo-600' : 'text-slate-700'}">${c.dayNum}</span>
+                                                <button type="button" onclick="openAssignPlanModalForDate('${c.iso}')" title="Assign task to ${c.iso}"
+                                                    class="w-5 h-5 rounded text-slate-400 hover:text-indigo-600 hover:bg-white flex items-center justify-center text-xs font-bold cursor-pointer">+</button>
+                                            </div>
+                                            <div class="space-y-1">
+                                                ${dayTasks.map(t => renderDpCalCard(t, c.iso, true)).join('')}
+                                            </div>
+                                        </div>
+                                    `;
+                                }).join('')}
+                            </div>
+                        </div>
+                    `;
+                }
+
+                renderDpCalBacklog();
+            }
+
+            function dpCalDragStart(e, taskId, oldUserEmail, oldDate) {
+                dpCalDragged = { taskId, oldUserEmail, oldDate };
+                if (e.dataTransfer) {
+                    e.dataTransfer.setData('text/plain', taskId);
+                    e.dataTransfer.effectAllowed = 'move';
+                }
+                setTimeout(() => {
+                    document.querySelectorAll(`[data-dp-cal-card="${taskId}"]`).forEach(el => el.classList.add('dp-cal-dragging'));
+                }, 0);
+            }
+
+            function dpCalDragEnd() {
+                document.querySelectorAll('.dp-cal-dragging').forEach(el => el.classList.remove('dp-cal-dragging'));
+                document.querySelectorAll('.dp-cal-drop-active').forEach(el => el.classList.remove('dp-cal-drop-active'));
+                dpCalDragged = null;
+            }
+
+            function dpCalDragOver(e) {
+                e.preventDefault();
+                if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+                e.currentTarget.classList.add('dp-cal-drop-active');
+            }
+
+            function dpCalDragLeave(e) {
+                e.currentTarget.classList.remove('dp-cal-drop-active');
+            }
+
+            async function dpCalMoveTask(taskId, oldUserEmail, newUserEmail, newDate, recordUndo = true) {
+                if (!currentUser?.email) return toast('Please sign in to reschedule plans', 'error');
+                const resolvedOldEmail = (oldUserEmail || currentUser.email).toLowerCase();
+                const resolvedNewEmail = (newUserEmail || resolvedOldEmail).toLowerCase();
+                const oldKey = eKey(resolvedOldEmail);
+                const newKey = eKey(resolvedNewEmail);
+                const isReassigned = resolvedNewEmail !== resolvedOldEmail;
+
+                const prevEntry = (dailyPlans[oldKey] && dailyPlans[oldKey][taskId]) ? { ...dailyPlans[oldKey][taskId] } : null;
+                const planEntry = {
+                    date: newDate,
+                    assignedBy: currentUser.email,
+                    assignedAt: Date.now()
+                };
+
+                const task = (tasks || []).find(t => t.id === taskId);
+                const isManualOrInternal = Boolean(task && (task.manual || isInternalTask(task)));
+
+                const updates = {};
+                updates[`worksync/daily_plans/${newKey}/${taskId}`] = planEntry;
+                if (isReassigned && oldKey) {
+                    if (isManualOrInternal) {
+                        updates[`worksync/daily_plans/${oldKey}/${taskId}`] = null;
+                    } else {
+                        updates[`worksync/daily_plans/${oldKey}/${taskId}`] = {
+                            removed: true,
+                            removedAt: Date.now(),
+                            removedBy: currentUser.email
+                        };
+                    }
+                }
+
+                if (isManualOrInternal && isReassigned && oldKey !== newKey) {
+                    const user = (typeof allUsersMap !== 'undefined' && allUsersMap.get(resolvedNewEmail)) || (typeof knownUserByEmail === 'function' ? knownUserByEmail(resolvedNewEmail) : null);
+                    const newName = user?.name || resolvedNewEmail.split('@')[0];
+                    const updatedTask = { ...task, assigneeEmail: resolvedNewEmail, userId: resolvedNewEmail, assignee: newName, _firebaseOwnerKey: newKey };
+                    updates[`worksync/manual_tasks/${newKey}/${taskId}`] = updatedTask;
+                    updates[`worksync/manual_tasks/${oldKey}/${taskId}`] = null;
+                    Object.assign(task, updatedTask);
+                }
+
+                // Optimistic local state update
+                if (!dailyPlans[newKey]) dailyPlans[newKey] = {};
+                dailyPlans[newKey][taskId] = planEntry;
+                if (isReassigned && oldKey) {
+                    if (!dailyPlans[oldKey]) dailyPlans[oldKey] = {};
+                    if (isManualOrInternal) delete dailyPlans[oldKey][taskId];
+                    else dailyPlans[oldKey][taskId] = updates[`worksync/daily_plans/${oldKey}/${taskId}`];
+                }
+                try { localStorage.setItem('worksync_daily_plans', JSON.stringify(dailyPlans)); } catch (err) { }
+
+                renderDailyPlan();
+
+                try {
+                    await update(ref(db), updates);
+                    if (typeof renderTasks === 'function') renderTasks();
+                    if (typeof isInternalTabActive === 'function' && isInternalTabActive()) renderInternalTasks();
+                    if (typeof updateStats === 'function') updateStats();
+
+                    if (recordUndo && prevEntry?.date) {
+                        dpCalLastMove = { taskId, oldUserEmail: resolvedOldEmail, oldDate: prevEntry.date, newUserEmail: resolvedNewEmail };
+                        const dLabel = new Date(`${newDate}T12:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+                        showDpCalUndoToast(`Moved ${taskId} to ${dLabel}`);
+                    } else {
+                        toast(`Scheduled ${taskId} for ${newDate}`, 'success');
+                    }
+                } catch (err) {
+                    console.error('[dpCalMoveTask] Failed:', err);
+                    toast('Failed to save move: ' + err.message, 'error');
+                }
+            }
+
+            function dpCalDropToCell(e, targetDate, targetUserEmail) {
+                e.preventDefault();
+                e.currentTarget.classList.remove('dp-cal-drop-active');
+                const taskId = (dpCalDragged && dpCalDragged.taskId) || (e.dataTransfer && e.dataTransfer.getData('text/plain'));
+                if (!taskId || !targetDate) return;
+                const oldUserEmail = dpCalDragged?.oldUserEmail || currentUser?.email || '';
+                const oldDate = dpCalDragged?.oldDate || '';
+                const finalUserEmail = targetUserEmail || oldUserEmail;
+                if (oldDate === targetDate && (!targetUserEmail || targetUserEmail.toLowerCase() === oldUserEmail.toLowerCase())) {
+                    return;
+                }
+                dpCalMoveTask(taskId, oldUserEmail, finalUserEmail, targetDate, true);
+            }
+
+            function showDpCalUndoToast(msg) {
+                const bar = document.getElementById('dp-cal-undo-toast');
+                const msgEl = document.getElementById('dp-cal-undo-msg');
+                if (!bar || !msgEl) return;
+                msgEl.textContent = msg;
+                bar.classList.remove('hidden');
+                clearTimeout(dpCalUndoTimer);
+                dpCalUndoTimer = setTimeout(() => bar.classList.add('hidden'), 5000);
+            }
+
+            function undoDpCalMove() {
+                if (!dpCalLastMove) return;
+                const { taskId, oldUserEmail, oldDate, newUserEmail } = dpCalLastMove;
+                dpCalLastMove = null;
+                document.getElementById('dp-cal-undo-toast')?.classList.add('hidden');
+                dpCalMoveTask(taskId, newUserEmail, oldUserEmail, oldDate, false);
+            }
+
             window.renderOperationEtaDashboard = renderOperationEtaDashboard;
             window.filterOperationEtaTable = filterOperationEtaTable;
             window.setOpsEtaStageFilter = setOpsEtaStageFilter;
@@ -65873,6 +66489,12 @@ async function openNewGroupModal() {
             window.renderClientDeliveryDashboard = renderClientDeliveryDashboard;
             window.renderDailyPlan = renderDailyPlan; window.refreshDailyPlanWithJiraSync = refreshDailyPlanWithJiraSync; window.openAssignPlanModal = openAssignPlanModal;
             window.setDailyPlanView = setDailyPlanView; window.openDailyPlanTextReport = openDailyPlanTextReport;
+            window.setDpCalMode = setDpCalMode; window.shiftDpCalPeriod = shiftDpCalPeriod; window.goDpCalToday = goDpCalToday;
+            window.toggleDpCalSwimlanes = toggleDpCalSwimlanes; window.toggleDpCalBacklog = toggleDpCalBacklog;
+            window.openAssignPlanModalForDate = openAssignPlanModalForDate;
+            window.dpCalDragStart = dpCalDragStart; window.dpCalDragEnd = dpCalDragEnd;
+            window.dpCalDragOver = dpCalDragOver; window.dpCalDragLeave = dpCalDragLeave; window.dpCalDropToCell = dpCalDropToCell;
+            window.undoDpCalMove = undoDpCalMove;
             window.copyDailyPlanReport = copyDailyPlanReport;
             window.showReportTasks = showReportTasks; window.showReportQcDetails = showReportQcDetails;
             window.initQcReportFilters = initQcReportFilters; // Expose to global scope
