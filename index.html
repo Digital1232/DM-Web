@@ -66276,40 +66276,27 @@ async function openNewGroupModal() {
                 return isDailyPlanBeforeQcStatus(status, userEmail);
             }
 
-            // Single-pass collector for Calendar View: scans tasks & plans ONCE across all visible dates
-            // and places each task on its scheduled/due/today cell without repeating across every day.
+            // Single-pass collector for Calendar View: manual-only entries starting from today (>= todayIso()).
+            // Never auto-populates unscheduled tasks or past days before today.
             function collectDpCalendarTasksByDate(dateIsoList, calEmails) {
                 const rowsByDate = new Map();
                 const dateSet = new Set(dateIsoList);
                 dateIsoList.forEach(d => rowsByDate.set(d, []));
 
                 const todayStr = todayIso();
-                const rangeStart = dateIsoList[0] || todayStr;
                 const scheduledIds = new Set();
 
                 if (!calEmails || !calEmails.length || !dateIsoList.length) {
                     return { rowsByDate, scheduledIds, allRangePlans: [] };
                 }
 
-                const calEmailSet = new Set(calEmails.map(e => e.toLowerCase()));
                 const allTasksList = (typeof window !== 'undefined' && window.allTasks) ? window.allTasks : (tasks || []);
 
-                // 1. Single pass over allTasksList: build taskMap and direct-assignee buckets
+                // 1. Build taskMap once
                 const taskMap = new Map();
-                const directBuckets = new Map();
-                const fallbackTasks = [];
-                calEmailSet.forEach(em => directBuckets.set(em, []));
-
                 for (let i = 0; i < allTasksList.length; i++) {
                     const t = allTasksList[i];
-                    if (!t || !t.id) continue;
-                    taskMap.set(t.id.trim().toLowerCase(), t);
-                    const directEm = (t.assigneeEmail || t.userId || t.plannedForUser || t.owner || t.email || t.userEmail || '').toLowerCase().trim();
-                    if (directEm && directBuckets.has(directEm)) {
-                        directBuckets.get(directEm).push(t);
-                    } else if (!directEm || !(typeof isInternalTask === 'function' && isInternalTask(t))) {
-                        fallbackTasks.push(t);
-                    }
+                    if (t && t.id) taskMap.set(t.id.trim().toLowerCase(), t);
                 }
 
                 // 2. Index strategyEvents once if present
@@ -66325,13 +66312,6 @@ async function openNewGroupModal() {
                     });
                 }
 
-                const autoJiraStatuses = typeof DAILY_PLAN_AUTO_INCLUDE_STATUSES !== 'undefined'
-                    ? DAILY_PLAN_AUTO_INCLUDE_STATUSES.map(s => s.toLowerCase())
-                    : ['rework designs', 'rework', 'thumbnail waiting', 'thumbnail'];
-                const autoInternalStatuses = typeof INTERNAL_DAILY_PLAN_AUTO_INCLUDE_STATUSES !== 'undefined'
-                    ? INTERNAL_DAILY_PLAN_AUTO_INCLUDE_STATUSES.map(s => s.toLowerCase())
-                    : ['to do', 'in progress', 'hold', 'rework', 'learnings', 'thumbnail waiting', 'thumbnail'];
-
                 const allRangePlans = [];
                 const placedKeySet = new Set();
                 const pushForDate = (targetDate, entry) => {
@@ -66346,26 +66326,22 @@ async function openNewGroupModal() {
                     rowsByDate.get(targetDate).push(entry);
                 };
 
-                // 3. Process each of the <= 5 calendar users once
+                // 3. Process only manually added/scheduled dailyPlans entries starting from today (>= todayStr)
                 calEmails.forEach(rawEmail => {
                     const userEmail = rawEmail.toLowerCase();
-                    const isKarthika = userEmail === 'karthikavilpower@gmail.com';
                     const userPlans = typeof getUserDailyPlans === 'function'
                         ? getUserDailyPlans(userEmail)
                         : ((typeof dailyPlans !== 'undefined' && dailyPlans[eKey(userEmail)]) || {});
 
-                    const removedIds = new Set();
-                    const userScheduledIds = new Set();
-
                     Object.entries(userPlans).forEach(([taskId, planData]) => {
+                        if (!planData || planData.removed || !planData.date) return;
+                        const planDateStr = String(planData.date).slice(0, 10);
+                        // Start Calendar View from today's plan onward; ignore past dates
+                        if (planDateStr < todayStr) return;
+
                         const cleanId = taskId.trim().toLowerCase();
-                        if (planData && planData.removed) {
-                            removedIds.add(cleanId);
-                            return;
-                        }
-                        if (!planData || !planData.date) return;
                         scheduledIds.add(cleanId);
-                        userScheduledIds.add(cleanId);
+                        if (!dateSet.has(planDateStr)) return;
 
                         let task = taskMap.get(cleanId);
                         if (!task) {
@@ -66391,8 +66367,6 @@ async function openNewGroupModal() {
                             }
                         }
                         if (!task) return;
-
-                        const planDateStr = String(planData.date).slice(0, 10);
                         if (typeof isCurrentMonthTask === 'function' && !isCurrentMonthTask(task, planDateStr, true)) return;
 
                         const effectiveTask = { ...task };
@@ -66406,98 +66380,13 @@ async function openNewGroupModal() {
                             }
                         }
 
-                        const isCompleted = isDailyPlanCompletedTask(effectiveTask.status, userEmail);
-                        if (dateSet.has(planDateStr)) {
-                            const isCarryOver = planDateStr < todayStr && isDailyPlanBeforeQcStatus(effectiveTask.status, userEmail);
-                            pushForDate(planDateStr, {
-                                ...effectiveTask,
-                                planData,
-                                plannedForUser: userEmail,
-                                isCarryOver
-                            });
-                        } else if (planDateStr < rangeStart && !isCompleted && isDailyPlanBeforeQcStatus(effectiveTask.status, userEmail) && dateSet.has(todayStr)) {
-                            pushForDate(todayStr, {
-                                ...effectiveTask,
-                                planData,
-                                plannedForUser: userEmail,
-                                isCarryOver: true
-                            });
-                        }
-                    });
-
-                    // Auto-include pass over only this user's tasks + small fallback set
-                    const considerTask = (task, isDirect) => {
-                        if (!task || !task.id) return;
-                        const tidLower = task.id.trim().toLowerCase();
-                        if (removedIds.has(tidLower) || userScheduledIds.has(tidLower)) return;
-                        if (typeof isLearningTask === 'function' && isLearningTask(task)) return;
-
-                        const isThumb = typeof isActualThumbnailTask === 'function' ? isActualThumbnailTask(task) : false;
-                        if (!isDirect) {
-                            const matched = (typeof assigneeMatches === 'function' && assigneeMatches(task, userEmail)) || (isKarthika && isThumb);
-                            if (!matched) return;
-                        }
-                        if (typeof isCurrentMonthTask === 'function' && !isCurrentMonthTask(task, todayStr, true)) return;
-
-                        const statusLower = (task.status || '').trim().toLowerCase();
-                        const isRework = statusLower.includes('rework');
-                        const isComp = isDailyPlanCompletedTask(task.status, userEmail);
-
-                        let targetDate = '';
-                        if (isComp) {
-                            if (task.lastCompletedDate) {
-                                targetDate = String(task.lastCompletedDate).slice(0, 10);
-                            } else if (task.completedAt) {
-                                targetDate = typeof task.completedAt === 'string'
-                                    ? task.completedAt.slice(0, 10)
-                                    : (typeof new Date(task.completedAt).toLocalYMD === 'function'
-                                        ? new Date(task.completedAt).toLocalYMD()
-                                        : new Date(task.completedAt).toISOString().slice(0, 10));
-                            }
-                        } else {
-                            const isJiraAuto = autoJiraStatuses.includes(statusLower) || isThumb || isRework;
-                            const isInternalAuto = (typeof isInternalTask === 'function' && isInternalTask(task)) &&
-                                (autoInternalStatuses.includes(statusLower) || statusLower === 'to do' || isThumb || isRework);
-                            if (!isJiraAuto && !isInternalAuto) return;
-
-                            const dueStr = task.duedate ? String(task.duedate).slice(0, 10) : '';
-                            if (dueStr) {
-                                targetDate = dateSet.has(dueStr) ? dueStr : (dueStr < rangeStart ? todayStr : '');
-                            } else {
-                                targetDate = todayStr;
-                            }
-                        }
-
-                        if (!targetDate || !dateSet.has(targetDate)) return;
-                        pushForDate(targetDate, {
-                            ...task,
-                            planData: { date: targetDate },
+                        pushForDate(planDateStr, {
+                            ...effectiveTask,
+                            planData,
                             plannedForUser: userEmail,
-                            isCarryOver: false,
-                            isAutoIncluded: true
+                            isCarryOver: false
                         });
-                    };
-
-                    (directBuckets.get(userEmail) || []).forEach(t => considerTask(t, true));
-                    for (let j = 0; j < fallbackTasks.length; j++) {
-                        considerTask(fallbackTasks[j], false);
-                    }
-
-                    if (typeof activeTaskId !== 'undefined' && activeTaskId && currentUser?.email && currentUser.email.toLowerCase() === userEmail && dateSet.has(todayStr)) {
-                        const activeTidLower = String(activeTaskId).trim().toLowerCase();
-                        if (!removedIds.has(activeTidLower)) {
-                            const runningTask = taskMap.get(activeTidLower);
-                            if (runningTask) {
-                                pushForDate(todayStr, {
-                                    ...runningTask,
-                                    planData: { date: todayStr },
-                                    plannedForUser: userEmail,
-                                    isCarryOver: false,
-                                    isAutoIncluded: true
-                                });
-                            }
-                        }
-                    }
+                    });
                 });
 
                 return { rowsByDate, scheduledIds, allRangePlans };
@@ -66509,6 +66398,7 @@ async function openNewGroupModal() {
                 const btnLabel = document.getElementById('dp-cal-backlog-btn-label');
                 if (!listEl) return;
 
+                const todayStr = todayIso();
                 const calEmails = Array.isArray(calEmailsOverride) ? calEmailsOverride : getDpCalendarTargetUserEmails();
                 const targetEmails = new Set(calEmails.map(e => e.toLowerCase()));
                 let scheduledIds = scheduledIdsOverride;
@@ -66517,19 +66407,23 @@ async function openNewGroupModal() {
                     targetEmails.forEach(email => {
                         const uPlans = typeof getUserDailyPlans === 'function' ? getUserDailyPlans(email) : (dailyPlans[eKey(email)] || {});
                         Object.entries(uPlans).forEach(([tid, pd]) => {
-                            if (pd && !pd.removed && pd.date) scheduledIds.add(tid.trim().toLowerCase());
+                            if (pd && !pd.removed && pd.date && String(pd.date).slice(0, 10) >= todayStr) {
+                                scheduledIds.add(tid.trim().toLowerCase());
+                            }
                         });
                     });
                 }
 
-                const todayStr = todayIso();
                 const unscheduled = targetEmails.size === 0 ? [] : (tasks || []).filter(t => {
                     if (!t || !t.id) return false;
                     if (scheduledIds.has(t.id.trim().toLowerCase())) return false;
                     if (typeof isLearningTask === 'function' && isLearningTask(t)) return false;
                     if (typeof isCurrentMonthTask === 'function' && !isCurrentMonthTask(t, todayStr, true)) return false;
                     const assigneeEmail = (t.assigneeEmail || t.userId || '').toLowerCase().trim();
-                    if (!assigneeEmail || !targetEmails.has(assigneeEmail)) return false;
+                    const matchesUser = assigneeEmail
+                        ? targetEmails.has(assigneeEmail)
+                        : (typeof assigneeMatches === 'function' && calEmails.some(em => assigneeMatches(t, em)));
+                    if (!matchesUser) return false;
                     const s = (t.status || '').toLowerCase().trim();
                     if (s === 'done' || s === 'completed' || (typeof isDone === 'function' && isDone(t.status))) return false;
                     return dpCalMatchesSearch(t);
@@ -66567,7 +66461,7 @@ async function openNewGroupModal() {
                     }
 
                     const { rowsByDate, scheduledIds, allRangePlans } = collectDpCalendarTasksByDate(weekDays.map(d => d.iso), calEmails);
-                    if (allRangePlans.length && typeof renderDailyPlanStats === 'function') {
+                    if (typeof renderDailyPlanStats === 'function') {
                         renderDailyPlanStats(allRangePlans);
                     }
                     const countEl = document.getElementById('dp-task-count');
@@ -66671,7 +66565,7 @@ async function openNewGroupModal() {
                     }
                     const cells = getDpCalMonthCells(anchor);
                     const { rowsByDate, scheduledIds, allRangePlans } = collectDpCalendarTasksByDate(cells.map(c => c.iso), calEmails);
-                    if (allRangePlans.length && typeof renderDailyPlanStats === 'function') {
+                    if (typeof renderDailyPlanStats === 'function') {
                         renderDailyPlanStats(allRangePlans);
                     }
                     const countEl = document.getElementById('dp-task-count');

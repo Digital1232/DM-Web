@@ -92,14 +92,18 @@ describe('Daily Plan Calendar View User Scoping & One Desk Performance', () => {
             dpCalSwimlanes: true,
             dpCalShowBacklog: true,
             dailyPlans: {
-                barathvilpower_gmail_com: { 'DEC-1': { date: '2026-12-03' } },
-                buvanesh_vilpower_com: { 'DEC-3': { date: '2026-12-05' } },
-                snehavilpower_gmail_com: { 'DEC-2': { date: '2026-12-05' } },
+                barathvilpower_gmail_com: {
+                    'DEC-1': { date: '2026-12-03' }, // past (< todayStr): excluded from Calendar View, available in Backlog
+                    'DEC-4': { date: '2026-12-07' }, // future (>= todayStr): shown on 2026-12-07
+                },
+                buvanesh_vilpower_com: { 'DEC-3': { date: '2026-12-05' } }, // today: shown on 2026-12-05
+                snehavilpower_gmail_com: { 'DEC-2': { date: '2026-12-05' } }, // non-calendar user: excluded
             },
             tasks: [
-                { id: 'DEC-1', desc: 'Barath planned', assigneeEmail: 'barathvilpower@gmail.com', status: 'In Progress' },
+                { id: 'DEC-1', desc: 'Barath past plan', assigneeEmail: 'barathvilpower@gmail.com', status: 'In Progress' },
                 { id: 'DEC-2', desc: 'Sneha planned', assigneeEmail: 'snehavilpower@gmail.com', status: 'In Progress' },
-                { id: 'DEC-3', desc: 'Buvanesh planned', assigneeEmail: 'buvanesh@vilpower.com', status: 'To Do' },
+                { id: 'DEC-3', desc: 'Buvanesh planned today', assigneeEmail: 'buvanesh@vilpower.com', status: 'To Do' },
+                { id: 'DEC-4', desc: 'Barath planned future', assigneeEmail: 'barathvilpower@gmail.com', status: 'To Do' },
                 { id: 'DEC-10', desc: 'Barath unscheduled', assigneeEmail: 'barathvilpower@gmail.com', status: 'To Do' },
                 { id: 'DEC-11', desc: 'Sneha unscheduled', assigneeEmail: 'snehavilpower@gmail.com', status: 'To Do' },
                 { id: 'DEC-12', desc: 'Unassigned task', assigneeEmail: '', status: 'To Do' },
@@ -163,19 +167,26 @@ describe('Daily Plan Calendar View User Scoping & One Desk Performance', () => {
         expect(hostEl.innerHTML).not.toContain('Nanjil');
         expect(hostEl.innerHTML).not.toContain('Sneha');
         expect(hostEl.innerHTML).not.toContain('Palanirajan');
-        // Explicitly planned DEC-1 (scheduled 2026-12-03) appears only ONCE in the week (not duplicated onto Dec 4/5/6)
-        expect(hostEl.innerHTML.match(/data-dp-cal-card="DEC-1"/g) || []).toHaveLength(1);
-        expect(hostEl.innerHTML).not.toContain('DEC-2');
-
-        // Switch to Month view and verify DEC-1 still appears ONLY ONCE across all 35 cells
-        vm.runInContext(`dpCalMode = 'month';`, ctx);
-        ctx.renderDailyPlanCalendar();
-        expect(hostEl.innerHTML.match(/data-dp-cal-card="DEC-1"/g) || []).toHaveLength(1);
+        // Past plan (DEC-1 on Dec 3) and unscheduled tasks (DEC-10, DEC-13) must NOT be auto-filled onto Calendar View
+        expect(hostEl.innerHTML).not.toContain('DEC-1');
+        expect(hostEl.innerHTML).not.toContain('DEC-10');
+        expect(hostEl.innerHTML).not.toContain('DEC-13');
+        // Today's manually planned task (DEC-3) appears once; Sneha's (DEC-2) is excluded
         expect(hostEl.innerHTML.match(/data-dp-cal-card="DEC-3"/g) || []).toHaveLength(1);
         expect(hostEl.innerHTML).not.toContain('DEC-2');
 
-        // Backlog must only include Barath & Buvanesh unscheduled tasks, not Sneha or Unassigned
-        expect(Number(backlogCountEl.textContent)).toBe(2);
+        // Switch to Month view and verify DEC-3 and DEC-4 appear once on their dates; DEC-1, DEC-10, DEC-13 stay excluded
+        vm.runInContext(`dpCalMode = 'month';`, ctx);
+        ctx.renderDailyPlanCalendar();
+        expect(hostEl.innerHTML.match(/data-dp-cal-card="DEC-3"/g) || []).toHaveLength(1);
+        expect(hostEl.innerHTML.match(/data-dp-cal-card="DEC-4"/g) || []).toHaveLength(1);
+        expect(hostEl.innerHTML).not.toContain('DEC-1');
+        expect(hostEl.innerHTML).not.toContain('DEC-2');
+        expect(hostEl.innerHTML).not.toContain('DEC-10');
+
+        // Backlog must include Barath & Buvanesh tasks not scheduled >= today (DEC-1, DEC-10, DEC-13), not Sneha or Unassigned
+        expect(Number(backlogCountEl.textContent)).toBe(3);
+        expect(backlogListEl.innerHTML).toContain('DEC-1');
         expect(backlogListEl.innerHTML).toContain('DEC-10');
         expect(backlogListEl.innerHTML).toContain('DEC-13');
         expect(backlogListEl.innerHTML).not.toContain('DEC-11');
