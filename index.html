@@ -5434,6 +5434,12 @@
                                         <iconify-icon icon="solar:board-linear" width="18"></iconify-icon>
                                         Board View
                                     </button>
+                                    <button onclick="openRecurringTasksModal()" id="internal-recurring-btn"
+                                        class="flex items-center gap-2 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 text-indigo-700 text-xs font-bold rounded-xl px-4 py-2.5 transition-all"
+                                        title="Create, edit, or delete recurring internal tasks">
+                                        <iconify-icon icon="solar:refresh-circle-bold" width="18"></iconify-icon>
+                                        Recurring Tasks
+                                    </button>
                                     <button onclick="openAddTaskModal('internal')"
                                         class="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl px-5 py-2.5 shadow-lg shadow-slate-200 transition-all">
                                         <iconify-icon icon="solar:add-circle-bold"></iconify-icon>
@@ -14213,6 +14219,32 @@
                             placeholder="Learning notes, topics covered, reflections..."
                             class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:ring-4 focus:ring-indigo-500/10 transition-all resize-none"></textarea>
                     </div>
+                    <div class="border-t border-slate-100 pt-3">
+                        <label
+                            class="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">Repeat / Recurring Schedule</label>
+                        <div class="grid grid-cols-2 gap-3">
+                            <select id="mt-internal-recurring" onchange="toggleRecurringScheduleFields('mt')"
+                                class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:ring-4 focus:ring-indigo-500/10 transition-all">
+                                <option value="">One-time (No Repeat)</option>
+                                <option value="daily">Daily</option>
+                                <option value="weekdays">Weekdays (Mon–Fri)</option>
+                                <option value="weekly">Weekly</option>
+                                <option value="monthly">Monthly</option>
+                            </select>
+                            <select id="mt-recurring-dow"
+                                class="hidden w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:ring-4 focus:ring-indigo-500/10 transition-all">
+                                <option value="1">Every Monday</option>
+                                <option value="2">Every Tuesday</option>
+                                <option value="3">Every Wednesday</option>
+                                <option value="4">Every Thursday</option>
+                                <option value="5">Every Friday</option>
+                                <option value="6">Every Saturday</option>
+                                <option value="0">Every Sunday</option>
+                            </select>
+                            <input id="mt-recurring-dom" type="number" min="1" max="31" value="1" placeholder="Day of month (1-31)"
+                                class="hidden w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:ring-4 focus:ring-indigo-500/10 transition-all">
+                        </div>
+                    </div>
                 </div>
             </div>
             <div class="flex gap-3 mt-8">
@@ -14508,6 +14540,31 @@
                     <textarea id="et-description" rows="3" placeholder="Learning notes, topics covered, reflections..."
                         class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:ring-4 focus:ring-indigo-500/10 transition-all resize-none"></textarea>
                 </div>
+                <div id="et-recurring-wrap" class="hidden">
+                    <label class="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">Repeat / Recurring Schedule</label>
+                    <div class="grid grid-cols-2 gap-3">
+                        <select id="et-recurring" onchange="toggleRecurringScheduleFields('et')"
+                            class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:ring-4 focus:ring-indigo-500/10 transition-all">
+                            <option value="">One-time (No Repeat)</option>
+                            <option value="daily">Daily</option>
+                            <option value="weekdays">Weekdays (Mon–Fri)</option>
+                            <option value="weekly">Weekly</option>
+                            <option value="monthly">Monthly</option>
+                        </select>
+                        <select id="et-recurring-dow"
+                            class="hidden w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:ring-4 focus:ring-indigo-500/10 transition-all">
+                            <option value="1">Every Monday</option>
+                            <option value="2">Every Tuesday</option>
+                            <option value="3">Every Wednesday</option>
+                            <option value="4">Every Thursday</option>
+                            <option value="5">Every Friday</option>
+                            <option value="6">Every Saturday</option>
+                            <option value="0">Every Sunday</option>
+                        </select>
+                        <input id="et-recurring-dom" type="number" min="1" max="31" value="1" placeholder="Day of month (1-31)"
+                            class="hidden w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:ring-4 focus:ring-indigo-500/10 transition-all">
+                    </div>
+                </div>
 
                 <!-- Task Attachments Section -->
                 <div class="border-t border-slate-200 pt-5 mt-5">
@@ -14556,6 +14613,126 @@
                 <button onclick="submitTaskUpdate()"
                     class="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl py-3.5 text-sm font-bold shadow-lg shadow-indigo-100 transition-all">Update
                     Task</button>
+            </div>
+        </div>
+    </dialog>
+
+    <!-- Modal: Recurring Internal Tasks Manager -->
+    <dialog id="recurringTasksModal" class="rounded-3xl shadow-2xl p-0 w-full max-w-4xl border-none overflow-hidden">
+        <div class="p-6 md:p-8 max-h-[90vh] flex flex-col">
+            <div class="flex justify-between items-center mb-5 shrink-0">
+                <div>
+                    <h3 class="text-lg font-black text-slate-900 tracking-tight flex items-center gap-2">
+                        <iconify-icon icon="solar:refresh-circle-bold" class="text-indigo-600" width="22"></iconify-icon>
+                        Recurring Internal Tasks
+                    </h3>
+                    <p class="text-xs text-slate-400 mt-0.5">Create new recurring tasks or edit &amp; delete recurring tasks already in the list</p>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button type="button" onclick="openRecurringTaskForm()" id="rec-new-btn"
+                        class="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl px-4 py-2 shadow-sm transition-all">
+                        <iconify-icon icon="solar:add-circle-bold" width="16"></iconify-icon>
+                        New Recurring Task
+                    </button>
+                    <button type="button" onclick="this.closest('dialog').close()"
+                        class="p-2 text-slate-400 hover:text-rose-500 transition-colors">
+                        <iconify-icon icon="solar:close-circle-bold" width="24"></iconify-icon>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Create / Edit Recurring Task Form -->
+            <div id="rec-form-panel" class="hidden bg-slate-50 border border-slate-200 rounded-2xl p-5 mb-5 shrink-0">
+                <div class="flex items-center justify-between mb-4">
+                    <h4 id="rec-form-title" class="text-xs font-black text-slate-700 uppercase tracking-widest">Create Recurring Task</h4>
+                    <button type="button" onclick="closeRecurringTaskForm()" class="text-xs font-bold text-slate-400 hover:text-slate-600">Cancel</button>
+                </div>
+                <input type="hidden" id="rec-edit-id">
+                <input type="hidden" id="rec-edit-source">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">
+                    <div>
+                        <label class="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Task Title</label>
+                        <input id="rec-title" type="text" placeholder="Enter recurring task title..."
+                            class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-500/20">
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Client</label>
+                        <select id="rec-client"
+                            class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-500/20">
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Assignee</label>
+                        <select id="rec-assignee"
+                            class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-500/20">
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Priority</label>
+                        <select id="rec-priority"
+                            class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-500/20">
+                            <option>Medium</option>
+                            <option>High</option>
+                            <option>Highest</option>
+                            <option>Low</option>
+                            <option>Lowest</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Frequency</label>
+                        <select id="rec-frequency" onchange="toggleRecurringScheduleFields('rec')"
+                            class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-500/20">
+                            <option value="daily">Daily</option>
+                            <option value="weekdays">Weekdays (Mon–Fri)</option>
+                            <option value="weekly">Weekly</option>
+                            <option value="monthly">Monthly</option>
+                        </select>
+                    </div>
+                    <div id="rec-schedule-extra" class="hidden">
+                        <label id="rec-schedule-extra-label" class="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Day</label>
+                        <select id="rec-recurring-dow"
+                            class="hidden w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-500/20">
+                            <option value="1">Every Monday</option>
+                            <option value="2">Every Tuesday</option>
+                            <option value="3">Every Wednesday</option>
+                            <option value="4">Every Thursday</option>
+                            <option value="5">Every Friday</option>
+                            <option value="6">Every Saturday</option>
+                            <option value="0">Every Sunday</option>
+                        </select>
+                        <input id="rec-recurring-dom" type="number" min="1" max="31" value="1" placeholder="Day of month (1-31)"
+                            class="hidden w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-500/20">
+                    </div>
+                </div>
+                <div class="mb-3">
+                    <label class="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Description / Notes</label>
+                    <input id="rec-description" type="text" placeholder="Optional notes..."
+                        class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-500/20">
+                </div>
+                <div class="flex justify-end gap-2">
+                    <button type="button" onclick="closeRecurringTaskForm()"
+                        class="px-4 py-2 text-xs font-bold text-slate-500 hover:bg-slate-200 rounded-xl transition-all">Cancel</button>
+                    <button type="button" onclick="saveRecurringTaskForm()" id="rec-save-btn"
+                        class="px-5 py-2 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl shadow-sm transition-all">Save Recurring Task</button>
+                </div>
+            </div>
+
+            <!-- Filter Bar -->
+            <div class="flex flex-wrap items-center gap-3 mb-4 shrink-0">
+                <div class="relative flex-1 min-w-[200px]">
+                    <iconify-icon icon="solar:magnifer-linear" class="absolute left-3 top-2.5 text-slate-400" width="16"></iconify-icon>
+                    <input id="rec-search-input" type="search" placeholder="Search recurring tasks..." oninput="renderRecurringTasksModalList()"
+                        class="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-4 py-2 text-xs font-semibold outline-none focus:ring-2 focus:ring-indigo-500/20">
+                </div>
+                <select id="rec-assignee-filter" onchange="renderRecurringTasksModalList()"
+                    class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold outline-none focus:ring-2 focus:ring-indigo-500/20">
+                    <option value="all">All Assignees</option>
+                </select>
+            </div>
+
+            <!-- Recurring Tasks List -->
+            <div id="rec-list-container" class="flex-1 overflow-y-auto space-y-2 pr-1 min-h-[220px]">
+                <!-- Populated by renderRecurringTasksModalList() -->
             </div>
         </div>
     </dialog>
@@ -20929,6 +21106,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     // Don't wait for these - let them load while user sees UI
                     const backgroundTasks = Promise.all([
                         loadManualTasks(),
+                        (typeof loadRecurringTasksAndOverrides === 'function' ? loadRecurringTasksAndOverrides() : Promise.resolve()),
                         loadDiscussions(),
                         loadQcReports(),
                         loadSnehaSelections(),
@@ -33714,6 +33892,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                                         </div>
                                     </div>
                                     ${renderTaskNameHtml(t, 'mb-1 leading-snug')}
+                                    ${(typeof isDailyRecurringTask === 'function' && isDailyRecurringTask(t) && !isMorningLearningTask(t)) ? `<span class="inline-flex items-center gap-1 text-[9px] font-bold uppercase text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded-full mb-1"><iconify-icon icon="solar:refresh-circle-bold" width="10"></iconify-icon>${escapeHtml(typeof formatRecurringFrequencyLabel === 'function' ? formatRecurringFrequencyLabel(t) : 'Recurring')}</span>` : ''}
                                     ${t.client ? `<p class="text-[10px] font-semibold text-slate-400 mb-3">${escapeHtml(t.client)}</p>` : '<div class="mb-3"></div>'}
                                     <div class="flex items-center justify-between border-t border-slate-100 pt-3">
                                         <select onchange="updateInternalTaskStatus('${t.id}', this.value)" class="text-[10px] font-bold px-2 py-1 rounded-full border outline-none cursor-pointer transition-all ${statusClass(t._canonicalStatus)}" style="background:transparent;" title="Change status">
@@ -33783,6 +33962,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     <td class="px-6 py-4 text-xs font-mono font-bold text-indigo-600"><button onclick="openEditTaskModal('${t.id}')" class="hover:underline hover:text-indigo-800 transition-colors text-left">${t.id}</button></td>
                     <td class="px-6 py-4 max-w-xs truncate text-xs text-slate-900">
                         ${renderTaskNameHtml(t, 'max-w-xs whitespace-normal break-words')}
+                        ${(typeof isDailyRecurringTask === 'function' && isDailyRecurringTask(t) && !isMorningLearningTask(t)) ? `<span class="inline-flex items-center gap-1 mt-1 text-[9px] font-bold uppercase text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded-full"><iconify-icon icon="solar:refresh-circle-bold" width="10"></iconify-icon>${escapeHtml(typeof formatRecurringFrequencyLabel === 'function' ? formatRecurringFrequencyLabel(t) : 'Recurring')}</span>` : ''}
                         ${isMorningLearningTask(t) ? `<span class="ml-1 text-[8px] font-bold uppercase text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded">${escapeHtml(t.timeSlot || getMorningLearningSlot(t.userId || t.assigneeEmail))}</span>` : ''}
                         ${(t.description || t.notes) ? `<div class="text-[10px] text-slate-400 mt-1 truncate">${escapeHtml(t.description || t.notes)}</div>` : ''}
                     </td>
@@ -34187,6 +34367,11 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         const taskConfig = MURUGESH_TASKS_CONFIG[i];
                         const baseIdStr = taskConfig.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 8).toUpperCase();
                         const taskId = `M-${baseIdStr}-${i}`;
+                        const recOverride = typeof getRecurringOverride === 'function' ? await getRecurringOverride(taskId) : null;
+                        if (recOverride?.deleted) {
+                            tasks = tasks.filter(tk => tk.id !== taskId);
+                            continue;
+                        }
 
                         let existing = null;
                         for (const ok of targetOwnerKeys) {
@@ -34198,20 +34383,26 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         }
 
                         if (!existing) {
+                            if (recOverride && !shouldRecurringTaskRunToday(recOverride, today)) continue;
                             const task = {
                                 id: taskId,
-                                desc: taskConfig.title,
-                                description: taskConfig.needsClient ? 'Requires Client Selection' : 'Daily Recurring Task',
-                                client: taskConfig.client || 'Others',
+                                desc: (recOverride?.customEdited && recOverride.desc) ? recOverride.desc : taskConfig.title,
+                                description: (recOverride?.customEdited && recOverride.description !== undefined) ? recOverride.description : (taskConfig.needsClient ? 'Requires Client Selection' : 'Daily Recurring Task'),
+                                client: (recOverride?.customEdited && recOverride.client) ? recOverride.client : (taskConfig.client || 'Others'),
                                 status: 'To do',
-                                priority: 'Medium',
-                                assignee: assigneeName,
-                                assigneeEmail: email,
+                                priority: (recOverride?.customEdited && recOverride.priority) ? recOverride.priority : 'Medium',
+                                assignee: (recOverride?.customEdited && recOverride.assignee) ? recOverride.assignee : assigneeName,
+                                assigneeEmail: (recOverride?.customEdited && recOverride.assigneeEmail) ? recOverride.assigneeEmail : email,
                                 manual: true,
                                 taskType: 'internal',
                                 murugeshTask: true,
                                 needsClient: taskConfig.needsClient,
-                                userId: email,
+                                recurring: true,
+                                recurringFreq: recOverride?.frequency || 'daily',
+                                ...(recOverride?.dayOfWeek !== undefined ? { dayOfWeek: recOverride.dayOfWeek } : {}),
+                                ...(recOverride?.dayOfMonth !== undefined ? { dayOfMonth: recOverride.dayOfMonth } : {}),
+                                ...(recOverride?.customEdited ? { customEdited: true } : {}),
+                                userId: (recOverride?.customEdited && recOverride.assigneeEmail) ? recOverride.assigneeEmail : email,
                                 createdAt: Date.now(),
                                 duedate: today
                             };
@@ -34220,19 +34411,22 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                             }
                             tasks = mergeTasksById([task, ...tasks]);
                         } else {
+                            const isCustomEdited = Boolean(existing.customEdited || recOverride?.customEdited);
+                            const effectiveSchedule = recOverride?.customEdited ? recOverride : existing;
+                            const shouldRunToday = typeof shouldRecurringTaskRunToday === 'function' ? shouldRecurringTaskRunToday(effectiveSchedule, today) : true;
                             const completedToday = existing.lastCompletedDate === today;
                             const isTerminal = existing.status === 'Completed' || isInternalDone(existing.status) || isDone(existing.status);
                             const isPastDueDate = !existing.duedate || existing.duedate !== today;
 
                             let updates = {};
-                            if (isPastDueDate || (isTerminal && !completedToday)) {
+                            if (shouldRunToday && (isPastDueDate || (isTerminal && !completedToday))) {
                                 updates.duedate = today;
                                 if (!completedToday) {
                                     updates.status = 'To do';
                                     updates.lastCompletedDate = null;
                                     updates.completedAt = null;
                                 }
-                                if (taskConfig.needsClient) {
+                                if (taskConfig.needsClient && !isCustomEdited) {
                                     updates.client = 'Others';
                                     updates.description = 'Requires Client Selection';
                                 }
@@ -34242,17 +34436,19 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                                 updates.status = 'To do';
                             }
 
-                            if (existing.client === 'Internal' || existing.client === 'Recurring Tasks' || !existing.client) {
-                                updates.client = taskConfig.client || 'Others';
+                            if (!isCustomEdited) {
+                                if (existing.client === 'Internal' || existing.client === 'Recurring Tasks' || !existing.client) {
+                                    updates.client = taskConfig.client || 'Others';
+                                }
+                                if (existing.needsClient !== taskConfig.needsClient) updates.needsClient = taskConfig.needsClient;
+                                if (!existing.assignee || existing.assignee !== assigneeName) updates.assignee = assigneeName;
+                                if (!existing.assigneeEmail || existing.assigneeEmail !== email) updates.assigneeEmail = email;
+                                if (!existing.userId || existing.userId !== email) updates.userId = email;
+                                if (existing.desc !== taskConfig.title) updates.desc = taskConfig.title;
                             }
                             if (!existing.murugeshTask) updates.murugeshTask = true;
-                            if (existing.needsClient !== taskConfig.needsClient) updates.needsClient = taskConfig.needsClient;
-                            if (!existing.assignee || existing.assignee !== assigneeName) updates.assignee = assigneeName;
-                            if (!existing.assigneeEmail || existing.assigneeEmail !== email) updates.assigneeEmail = email;
-                            if (!existing.userId || existing.userId !== email) updates.userId = email;
                             if (existing.manual !== true) updates.manual = true;
                             if (existing.taskType !== 'internal') updates.taskType = 'internal';
-                            if (existing.desc !== taskConfig.title) updates.desc = taskConfig.title;
 
                             const mergedTask = {
                                 ...existing,
@@ -34415,6 +34611,11 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         const taskConfig = AJITH_TASKS_CONFIG[i];
                         const baseIdStr = taskConfig.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 8).toUpperCase();
                         const taskId = `A-${baseIdStr}-${i}`;
+                        const recOverride = typeof getRecurringOverride === 'function' ? await getRecurringOverride(taskId) : null;
+                        if (recOverride?.deleted) {
+                            tasks = tasks.filter(tk => tk.id !== taskId);
+                            continue;
+                        }
 
                         let existing = null;
                         for (const ok of targetOwnerKeys) {
@@ -34426,20 +34627,26 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         }
 
                         if (!existing) {
+                            if (recOverride && !shouldRecurringTaskRunToday(recOverride, today)) continue;
                             const task = {
                                 id: taskId,
-                                desc: taskConfig.title,
-                                description: taskConfig.needsClient ? 'Requires Client Selection' : 'Daily Recurring Task',
-                                client: taskConfig.client || 'Internal',
+                                desc: (recOverride?.customEdited && recOverride.desc) ? recOverride.desc : taskConfig.title,
+                                description: (recOverride?.customEdited && recOverride.description !== undefined) ? recOverride.description : (taskConfig.needsClient ? 'Requires Client Selection' : 'Daily Recurring Task'),
+                                client: (recOverride?.customEdited && recOverride.client) ? recOverride.client : (taskConfig.client || 'Internal'),
                                 status: 'To do',
-                                priority: 'Medium',
-                                assignee: assigneeName,
-                                assigneeEmail: email,
+                                priority: (recOverride?.customEdited && recOverride.priority) ? recOverride.priority : 'Medium',
+                                assignee: (recOverride?.customEdited && recOverride.assignee) ? recOverride.assignee : assigneeName,
+                                assigneeEmail: (recOverride?.customEdited && recOverride.assigneeEmail) ? recOverride.assigneeEmail : email,
                                 manual: true,
                                 taskType: 'internal',
                                 ajithTask: true,
                                 needsClient: taskConfig.needsClient,
-                                userId: email,
+                                recurring: true,
+                                recurringFreq: recOverride?.frequency || 'daily',
+                                ...(recOverride?.dayOfWeek !== undefined ? { dayOfWeek: recOverride.dayOfWeek } : {}),
+                                ...(recOverride?.dayOfMonth !== undefined ? { dayOfMonth: recOverride.dayOfMonth } : {}),
+                                ...(recOverride?.customEdited ? { customEdited: true } : {}),
+                                userId: (recOverride?.customEdited && recOverride.assigneeEmail) ? recOverride.assigneeEmail : email,
                                 createdAt: Date.now(),
                                 duedate: today
                             };
@@ -34448,19 +34655,22 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                             }
                             tasks = mergeTasksById([task, ...tasks]);
                         } else {
+                            const isCustomEdited = Boolean(existing.customEdited || recOverride?.customEdited);
+                            const effectiveSchedule = recOverride?.customEdited ? recOverride : existing;
+                            const shouldRunToday = typeof shouldRecurringTaskRunToday === 'function' ? shouldRecurringTaskRunToday(effectiveSchedule, today) : true;
                             const completedToday = existing.lastCompletedDate === today;
                             const isTerminal = existing.status === 'Completed' || isInternalDone(existing.status) || isDone(existing.status);
                             const isPastDueDate = !existing.duedate || existing.duedate !== today;
 
                             let updates = {};
-                            if (isPastDueDate || (isTerminal && !completedToday)) {
+                            if (shouldRunToday && (isPastDueDate || (isTerminal && !completedToday))) {
                                 updates.duedate = today;
                                 if (!completedToday) {
                                     updates.status = 'To do';
                                     updates.lastCompletedDate = null;
                                     updates.completedAt = null;
                                 }
-                                if (taskConfig.needsClient) {
+                                if (taskConfig.needsClient && !isCustomEdited) {
                                     updates.client = 'Internal';
                                     updates.description = 'Requires Client Selection';
                                 }
@@ -34471,27 +34681,29 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                             }
 
                             if (!existing.ajithTask) updates.ajithTask = true;
-                            if (!existing.assignee || existing.assignee !== assigneeName) updates.assignee = assigneeName;
-                            if (!existing.assigneeEmail || existing.assigneeEmail !== email) updates.assigneeEmail = email;
-                            if (!existing.userId || existing.userId !== email) updates.userId = email;
                             if (existing.manual !== true) updates.manual = true;
                             if (existing.taskType !== 'internal') updates.taskType = 'internal';
-                            if (existing.desc !== taskConfig.title) updates.desc = taskConfig.title;
+                            if (!isCustomEdited) {
+                                if (!existing.assignee || existing.assignee !== assigneeName) updates.assignee = assigneeName;
+                                if (!existing.assigneeEmail || existing.assigneeEmail !== email) updates.assigneeEmail = email;
+                                if (!existing.userId || existing.userId !== email) updates.userId = email;
+                                if (existing.desc !== taskConfig.title) updates.desc = taskConfig.title;
 
-                            const targetClient = taskConfig.client || 'Internal';
-                            if (existing.client !== targetClient && !taskConfig.needsClient) {
-                                updates.client = targetClient;
-                                updates.description = 'Daily Recurring Task';
-                            }
-                            if (existing.needsClient !== taskConfig.needsClient) {
-                                updates.needsClient = taskConfig.needsClient;
-                                if (taskConfig.needsClient) {
-                                    updates.description = 'Requires Client Selection';
-                                    if (existing.client === targetClient) {
-                                        updates.client = 'Internal';
-                                    }
-                                } else {
+                                const targetClient = taskConfig.client || 'Internal';
+                                if (existing.client !== targetClient && !taskConfig.needsClient) {
+                                    updates.client = targetClient;
                                     updates.description = 'Daily Recurring Task';
+                                }
+                                if (existing.needsClient !== taskConfig.needsClient) {
+                                    updates.needsClient = taskConfig.needsClient;
+                                    if (taskConfig.needsClient) {
+                                        updates.description = 'Requires Client Selection';
+                                        if (existing.client === targetClient) {
+                                            updates.client = 'Internal';
+                                        }
+                                    } else {
+                                        updates.description = 'Daily Recurring Task';
+                                    }
                                 }
                             }
 
@@ -34602,25 +34814,36 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         const taskConfig = PALANI_TASKS_CONFIG[i];
                         const baseIdStr = taskConfig.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 8).toUpperCase();
                         const taskId = `P-${baseIdStr}-${i}`;
+                        const recOverride = typeof getRecurringOverride === 'function' ? await getRecurringOverride(taskId) : null;
+                        if (recOverride?.deleted) {
+                            tasks = tasks.filter(tk => tk.id !== taskId);
+                            continue;
+                        }
                         const path = `worksync/manual_tasks/${ownerKey}/${taskId}`;
 
                         const snap = await get(ref(db, path));
 
                         if (!snap.exists()) {
+                            if (recOverride && !shouldRecurringTaskRunToday(recOverride, today)) continue;
                             const task = {
                                 id: taskId,
-                                desc: taskConfig.title,
-                                description: 'Daily Recurring Task',
-                                client: taskConfig.client || 'Vilpower DM',
+                                desc: (recOverride?.customEdited && recOverride.desc) ? recOverride.desc : taskConfig.title,
+                                description: (recOverride?.customEdited && recOverride.description !== undefined) ? recOverride.description : 'Daily Recurring Task',
+                                client: (recOverride?.customEdited && recOverride.client) ? recOverride.client : (taskConfig.client || 'Vilpower DM'),
                                 status: 'To do',
-                                priority: 'High',
-                                assignee: currentUser.name || assigneeName,
-                                assigneeEmail: email,
+                                priority: (recOverride?.customEdited && recOverride.priority) ? recOverride.priority : 'High',
+                                assignee: (recOverride?.customEdited && recOverride.assignee) ? recOverride.assignee : (currentUser.name || assigneeName),
+                                assigneeEmail: (recOverride?.customEdited && recOverride.assigneeEmail) ? recOverride.assigneeEmail : email,
                                 manual: true,
                                 taskType: 'internal',
                                 palaniTask: true,
                                 needsClient: taskConfig.needsClient,
-                                userId: email,
+                                recurring: true,
+                                recurringFreq: recOverride?.frequency || 'daily',
+                                ...(recOverride?.dayOfWeek !== undefined ? { dayOfWeek: recOverride.dayOfWeek } : {}),
+                                ...(recOverride?.dayOfMonth !== undefined ? { dayOfMonth: recOverride.dayOfMonth } : {}),
+                                ...(recOverride?.customEdited ? { customEdited: true } : {}),
+                                userId: (recOverride?.customEdited && recOverride.assigneeEmail) ? recOverride.assigneeEmail : email,
                                 createdAt: Date.now(),
                                 duedate: today
                             };
@@ -34628,6 +34851,9 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                             tasks = mergeTasksById([task, ...tasks]);
                         } else {
                             const existing = snap.val();
+                            const isCustomEdited = Boolean(existing.customEdited || recOverride?.customEdited);
+                            const effectiveSchedule = recOverride?.customEdited ? recOverride : existing;
+                            const shouldRunToday = typeof shouldRecurringTaskRunToday === 'function' ? shouldRecurringTaskRunToday(effectiveSchedule, today) : true;
                             const completedToday = existing.lastCompletedDate === today;
                             const isTerminal = existing.status === 'Completed' || isInternalDone(existing.status) || isDone(existing.status);
                             const completedPreviousDay = existing.lastCompletedDate && existing.lastCompletedDate < today;
@@ -34635,15 +34861,17 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                             const needsDailyReset = !completedToday && (completedPreviousDay || (isTerminal && isPastDueDate));
 
                             let updates = {};
-                            if (needsDailyReset && isTerminal) {
-                                updates.status = 'To do';
-                                updates.duedate = today;
-                                updates.lastCompletedDate = null;
-                            } else if (existing.duedate !== today) {
-                                updates.duedate = today;
-                                if (isTerminal && !completedToday) {
+                            if (shouldRunToday) {
+                                if (needsDailyReset && isTerminal) {
                                     updates.status = 'To do';
+                                    updates.duedate = today;
                                     updates.lastCompletedDate = null;
+                                } else if (existing.duedate !== today) {
+                                    updates.duedate = today;
+                                    if (isTerminal && !completedToday) {
+                                        updates.status = 'To do';
+                                        updates.lastCompletedDate = null;
+                                    }
                                 }
                             }
 
@@ -34651,17 +34879,19 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                                 updates.status = 'To do';
                             }
 
-                            if (existing.client === 'Internal' || existing.client === 'Recurring Tasks' || !existing.client) {
-                                updates.client = taskConfig.client || 'Others';
+                            if (!isCustomEdited) {
+                                if (existing.client === 'Internal' || existing.client === 'Recurring Tasks' || !existing.client) {
+                                    updates.client = taskConfig.client || 'Others';
+                                }
+                                if (existing.needsClient !== taskConfig.needsClient) updates.needsClient = taskConfig.needsClient;
+                                if (!existing.assignee) updates.assignee = currentUser.name || assigneeName;
+                                if (!existing.assigneeEmail) updates.assigneeEmail = email;
+                                if (!existing.userId) updates.userId = email;
+                                if (existing.desc !== taskConfig.title) updates.desc = taskConfig.title;
                             }
                             if (!existing.palaniTask) updates.palaniTask = true;
-                            if (existing.needsClient !== taskConfig.needsClient) updates.needsClient = taskConfig.needsClient;
-                            if (!existing.assignee) updates.assignee = currentUser.name || assigneeName;
-                            if (!existing.assigneeEmail) updates.assigneeEmail = email;
-                            if (!existing.userId) updates.userId = email;
                             if (existing.manual !== true) updates.manual = true;
                             if (existing.taskType !== 'internal') updates.taskType = 'internal';
-                            if (existing.desc !== taskConfig.title) updates.desc = taskConfig.title;
 
                             if (Object.keys(updates).length) {
                                 await update(ref(db, path), updates);
@@ -34693,13 +34923,200 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 }
             }
 
+            let customRecurringTasks = {};
+            let recurringOverrides = {};
+            try {
+                recurringOverrides = JSON.parse(localStorage.getItem('worksync_recurring_overrides') || '{}') || {};
+            } catch (e) { recurringOverrides = {}; }
+            let recurringListenersAttached = false;
+
+            function shouldRecurringTaskRunToday(rec, ymdStr = todayIso()) {
+                if (!rec || rec.active === false || rec.deleted === true) return false;
+                const freq = String(rec.frequency || rec.recurringFreq || rec.recurring || 'daily').toLowerCase();
+                if (!freq) return false;
+                const [y, m, d] = String(ymdStr).split('-').map(Number);
+                if (!y || !m || !d) return true;
+                const dt = new Date(y, m - 1, d);
+                const dow = dt.getDay();
+                if (freq === 'weekdays' || freq === 'weekday-morning') return dow >= 1 && dow <= 5;
+                if (freq === 'weekly') {
+                    const targetDow = Number.isFinite(Number(rec.dayOfWeek)) ? Number(rec.dayOfWeek) : 1;
+                    return dow === targetDow;
+                }
+                if (freq === 'monthly') {
+                    const targetDom = Number.isFinite(Number(rec.dayOfMonth)) ? Number(rec.dayOfMonth) : 1;
+                    const lastDayOfMonth = new Date(y, m, 0).getDate();
+                    const effectiveDom = Math.min(Math.max(1, targetDom), lastDayOfMonth);
+                    return d === effectiveDom;
+                }
+                return true;
+            }
+            window.shouldRecurringTaskRunToday = shouldRecurringTaskRunToday;
+
+            function formatRecurringFrequencyLabel(rec) {
+                if (!rec) return 'Daily';
+                const freq = String(rec.frequency || rec.recurringFreq || (rec.recurring === 'weekday-morning' ? 'weekdays' : 'daily')).toLowerCase();
+                const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+                if (freq === 'weekdays' || freq === 'weekday-morning') return 'Weekdays';
+                if (freq === 'weekly') {
+                    const dow = Number.isFinite(Number(rec.dayOfWeek)) ? Number(rec.dayOfWeek) : 1;
+                    return `Weekly (${dayNames[dow] || 'Mon'})`;
+                }
+                if (freq === 'monthly') {
+                    const dom = Number.isFinite(Number(rec.dayOfMonth)) ? Number(rec.dayOfMonth) : 1;
+                    return `Monthly (Day ${dom})`;
+                }
+                return 'Daily';
+            }
+            window.formatRecurringFrequencyLabel = formatRecurringFrequencyLabel;
+
+            function toggleRecurringScheduleFields(prefix) {
+                const freqEl = document.getElementById(
+                    prefix === 'mt' ? 'mt-internal-recurring' : (prefix === 'et' ? 'et-recurring' : 'rec-frequency')
+                );
+                const dowEl = document.getElementById(`${prefix}-recurring-dow`);
+                const domEl = document.getElementById(`${prefix}-recurring-dom`);
+                const extraWrap = document.getElementById(`${prefix}-schedule-extra`);
+                const extraLabel = document.getElementById(`${prefix}-schedule-extra-label`);
+                if (!freqEl) return;
+                const val = freqEl.value;
+                if (dowEl) dowEl.classList.toggle('hidden', val !== 'weekly');
+                if (domEl) domEl.classList.toggle('hidden', val !== 'monthly');
+                if (extraWrap) extraWrap.classList.toggle('hidden', val !== 'weekly' && val !== 'monthly');
+                if (extraLabel) extraLabel.textContent = val === 'weekly' ? 'Day of Week' : 'Day of Month';
+            }
+            window.toggleRecurringScheduleFields = toggleRecurringScheduleFields;
+
+            async function getRecurringOverride(taskId) {
+                if (recurringOverrides && recurringOverrides[taskId]) return recurringOverrides[taskId];
+                if (!db) return null;
+                try {
+                    const snap = await get(ref(db, `worksync/recurring_overrides/${taskId}`));
+                    if (snap.exists()) {
+                        recurringOverrides[taskId] = snap.val();
+                        try { localStorage.setItem('worksync_recurring_overrides', JSON.stringify(recurringOverrides)); } catch (e) {}
+                        return recurringOverrides[taskId];
+                    }
+                } catch (e) {}
+                return null;
+            }
+
+            async function loadRecurringTasksAndOverrides() {
+                if (!db || !currentUser) return;
+                try {
+                    const [recSnap, ovSnap] = await Promise.all([
+                        get(ref(db, 'worksync/recurring_tasks')),
+                        get(ref(db, 'worksync/recurring_overrides'))
+                    ]);
+                    customRecurringTasks = recSnap.exists() ? (recSnap.val() || {}) : {};
+                    if (ovSnap.exists()) {
+                        recurringOverrides = ovSnap.val() || {};
+                        try { localStorage.setItem('worksync_recurring_overrides', JSON.stringify(recurringOverrides)); } catch (e) {}
+                    }
+                    if (!recurringListenersAttached) {
+                        recurringListenersAttached = true;
+                        onValue(ref(db, 'worksync/recurring_tasks'), snap => {
+                            customRecurringTasks = snap.exists() ? (snap.val() || {}) : {};
+                            if (document.getElementById('recurringTasksModal')?.open) renderRecurringTasksModalList();
+                        });
+                        onValue(ref(db, 'worksync/recurring_overrides'), snap => {
+                            recurringOverrides = snap.exists() ? (snap.val() || {}) : {};
+                            try { localStorage.setItem('worksync_recurring_overrides', JSON.stringify(recurringOverrides)); } catch (e) {}
+                            if (document.getElementById('recurringTasksModal')?.open) renderRecurringTasksModalList();
+                        });
+                    }
+                } catch (e) {
+                    console.warn('loadRecurringTasksAndOverrides warning:', e);
+                }
+            }
+            window.loadRecurringTasksAndOverrides = loadRecurringTasksAndOverrides;
+
+            async function ensureCustomRecurringTasks() {
+                if (!db || !currentUser) return;
+                const today = todayIso();
+                const entries = Object.values(customRecurringTasks || {});
+                if (!entries.length) return;
+
+                for (const rec of entries) {
+                    if (!rec || !rec.id || rec.active === false) continue;
+                    if (!shouldRecurringTaskRunToday(rec, today)) continue;
+
+                    const assigneeEmail = rec.assigneeEmail || currentUser.email || '';
+                    if (!assigneeEmail) continue;
+                    const canManage = isAdmin() || isManager() || assigneeEmail.toLowerCase() === (currentUser.email || '').toLowerCase();
+                    if (!canManage) continue;
+
+                    const ownerKey = eKey(assigneeEmail);
+                    const path = `worksync/manual_tasks/${ownerKey}/${rec.id}`;
+                    try {
+                        const snap = await get(ref(db, path));
+                        if (!snap.exists()) {
+                            const task = {
+                                id: rec.id,
+                                desc: rec.desc || rec.title || 'Recurring Task',
+                                description: rec.description || '',
+                                client: rec.client || 'Others',
+                                status: 'To do',
+                                priority: rec.priority || 'Medium',
+                                assignee: rec.assignee || allUsersMap.get(assigneeEmail.toLowerCase())?.name || assigneeEmail,
+                                assigneeEmail,
+                                manual: true,
+                                taskType: 'internal',
+                                recurring: true,
+                                recurringId: rec.id,
+                                recurringFreq: rec.frequency || 'daily',
+                                ...(rec.dayOfWeek !== undefined ? { dayOfWeek: rec.dayOfWeek } : {}),
+                                ...(rec.dayOfMonth !== undefined ? { dayOfMonth: rec.dayOfMonth } : {}),
+                                userId: assigneeEmail,
+                                createdAt: rec.createdAt || Date.now(),
+                                duedate: today
+                            };
+                            await set(ref(db, path), task);
+                            tasks = mergeTasksById([task, ...tasks]);
+                        } else {
+                            const existing = snap.val();
+                            const completedToday = existing.lastCompletedDate === today;
+                            const isTerminal = existing.status === 'Completed' || isInternalDone(existing.status) || isDone(existing.status);
+                            const isPastDueDate = !existing.duedate || existing.duedate !== today;
+
+                            const updates = {};
+                            if (isPastDueDate || (isTerminal && !completedToday)) {
+                                updates.duedate = today;
+                                if (!completedToday) {
+                                    updates.status = 'To do';
+                                    updates.lastCompletedDate = null;
+                                    updates.completedAt = null;
+                                }
+                            }
+                            if (!existing.recurring) updates.recurring = true;
+                            if (!existing.recurringId) updates.recurringId = rec.id;
+                            if (existing.recurringFreq !== (rec.frequency || 'daily')) updates.recurringFreq = rec.frequency || 'daily';
+
+                            if (Object.keys(updates).length) {
+                                await update(ref(db, path), updates);
+                            }
+                            const merged = { ...existing, ...updates, id: rec.id };
+                            tasks = mergeTasksById([merged, ...tasks]);
+                        }
+                    } catch (err) {
+                        console.warn('ensureCustomRecurringTasks error for', rec.id, err);
+                    }
+                }
+                if (isInternalTabActive()) renderInternalTasks();
+                else if (typeof scheduleTasksHubRefresh === 'function') scheduleTasksHubRefresh();
+                if ((activeView === 'dailyplan' || isDailyPlanTabActive())) renderDailyPlan();
+            }
+            window.ensureCustomRecurringTasks = ensureCustomRecurringTasks;
+
             async function ensureAllRecurringTasks() {
                 try {
+                    await loadRecurringTasksAndOverrides();
                     await Promise.allSettled([
                         runMorningLearningSetup(),
                         ensureMurugeshDailyTasks(),
                         ensureAjithDailyTasks(),
-                        ensurePalaniDailyTasks()
+                        ensurePalaniDailyTasks(),
+                        ensureCustomRecurringTasks()
                     ]);
                 } catch (e) {
                     console.warn('ensureAllRecurringTasks warning:', e);
@@ -55689,6 +56106,13 @@ async function openNewGroupModal() {
                 if (internalDueEl) internalDueEl.value = todayStr;
                 const internalDescEl = document.getElementById('mt-internal-description');
                 if (internalDescEl) internalDescEl.value = '';
+                const mtRecEl = document.getElementById('mt-internal-recurring');
+                if (mtRecEl) mtRecEl.value = '';
+                const mtDowEl = document.getElementById('mt-recurring-dow');
+                if (mtDowEl) mtDowEl.value = String(now.getDay());
+                const mtDomEl = document.getElementById('mt-recurring-dom');
+                if (mtDomEl) mtDomEl.value = String(now.getDate());
+                if (typeof toggleRecurringScheduleFields === 'function') toggleRecurringScheduleFields('mt');
                 document.getElementById('mt-platform').value = 'internal';
                 document.getElementById('mt-task-type').value = taskType === 'internal' ? 'internal' : 'manual';
                 document.getElementById('mt-task-type-field')?.classList.toggle('hidden', taskType === 'internal');
@@ -55803,7 +56227,12 @@ async function openNewGroupModal() {
                         const createdTs = createdDate === todayLocalStr
                             ? Date.now()
                             : new Date(cy, cm - 1, cd, 10, 0, 0).getTime();
-                        const taskId = await getNextInternalTaskId(idDate);
+                        const recFreq = taskType === 'internal' ? (document.getElementById('mt-internal-recurring')?.value || '') : '';
+                        const recDow = Number(document.getElementById('mt-recurring-dow')?.value ?? new Date().getDay());
+                        const recDom = Math.min(31, Math.max(1, Number(document.getElementById('mt-recurring-dom')?.value || new Date().getDate())));
+                        const taskId = recFreq
+                            ? `REC-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`
+                            : await getNextInternalTaskId(idDate);
                         const initialStatus = startNow ? 'In Progress' : status;
                         const task = {
                             id: taskId,
@@ -55819,9 +56248,36 @@ async function openNewGroupModal() {
                             createdAt: createdTs,
                             createdDate,
                             duedate,
+                            ...(recFreq ? {
+                                recurring: true,
+                                recurringId: taskId,
+                                recurringFreq: recFreq,
+                                ...(recFreq === 'weekly' ? { dayOfWeek: recDow } : {}),
+                                ...(recFreq === 'monthly' ? { dayOfMonth: recDom } : {})
+                            } : {}),
                             ...(startNow ? { startedAt: Date.now(), lastStartedDate: todayIso() } : {}),
                             ...(description ? { description } : {})
                         };
+                        if (recFreq && db) {
+                            const recTemplate = {
+                                id: taskId,
+                                desc: title,
+                                description,
+                                client,
+                                priority,
+                                assignee: assigneeNameVal,
+                                assigneeEmail: assigneeEmail || currentUser.email,
+                                frequency: recFreq,
+                                ...(recFreq === 'weekly' ? { dayOfWeek: recDow } : {}),
+                                ...(recFreq === 'monthly' ? { dayOfMonth: recDom } : {}),
+                                active: true,
+                                createdBy: currentUser?.email || '',
+                                createdAt: createdTs,
+                                updatedAt: Date.now()
+                            };
+                            if (typeof customRecurringTasks === 'object' && customRecurringTasks) customRecurringTasks[taskId] = recTemplate;
+                            set(ref(db, `worksync/recurring_tasks/${taskId}`), recTemplate).catch(e => console.warn('Recurring template save error:', e));
+                        }
                         const writePromise = set(ref(db, `worksync/manual_tasks/${eKey(assigneeEmail || currentUser.email)}/${taskId}`), task);
                         await Promise.race([
                             writePromise,
@@ -55972,6 +56428,23 @@ async function openNewGroupModal() {
                 const descInput = document.getElementById('et-description');
                 if (descWrap) descWrap.classList.toggle('hidden', !isInternalTask(task));
                 if (descInput) descInput.value = task.description || task.notes || '';
+
+                const etRecWrap = document.getElementById('et-recurring-wrap');
+                const etRecSelect = document.getElementById('et-recurring');
+                const etDowSelect = document.getElementById('et-recurring-dow');
+                const etDomInput = document.getElementById('et-recurring-dom');
+                const showEtRecurring = isInternalTask(task) && !isShoot && !isMorningLearningTask(task);
+                if (etRecWrap) etRecWrap.classList.toggle('hidden', !showEtRecurring);
+                if (showEtRecurring && etRecSelect) {
+                    const ov = (typeof recurringOverrides === 'object' && recurringOverrides) ? recurringOverrides[task.id] : null;
+                    const recTpl = (typeof customRecurringTasks === 'object' && customRecurringTasks) ? customRecurringTasks[task.recurringId || task.id] : null;
+                    const isRec = Boolean(recTpl || task.recurringFreq || task.recurring || task.murugeshTask || task.ajithTask || task.palaniTask);
+                    const freqVal = ov?.frequency || recTpl?.frequency || task.recurringFreq || (isRec ? (task.recurring === 'weekday-morning' ? 'weekdays' : 'daily') : '');
+                    etRecSelect.value = freqVal;
+                    if (etDowSelect) etDowSelect.value = String(ov?.dayOfWeek ?? recTpl?.dayOfWeek ?? task.dayOfWeek ?? new Date().getDay());
+                    if (etDomInput) etDomInput.value = String(ov?.dayOfMonth ?? recTpl?.dayOfMonth ?? task.dayOfMonth ?? new Date().getDate());
+                    if (typeof toggleRecurringScheduleFields === 'function') toggleRecurringScheduleFields('et');
+                }
 
                 // Populate Client dropdown
                 const clientSelect = document.getElementById('et-client');
@@ -56211,6 +56684,76 @@ async function openNewGroupModal() {
                         clearCurrentTask(newAssigneeEmail || originalTask.userId || originalTask.assigneeEmail).catch(() => {});
                     }
 
+                    if (isInternalTask(originalTask) && !isMorningLearningTask(originalTask)) {
+                        const etRecEl = document.getElementById('et-recurring');
+                        if (etRecEl) {
+                            const recFreq = etRecEl.value || '';
+                            const recDow = Number(document.getElementById('et-recurring-dow')?.value ?? new Date().getDay());
+                            const recDom = Math.min(31, Math.max(1, Number(document.getElementById('et-recurring-dom')?.value || new Date().getDate())));
+                            const isLegacyRec = Boolean(originalTask.murugeshTask || originalTask.ajithTask || originalTask.palaniTask || /^(M|A|P)-/.test(String(taskId)));
+                            const recId = originalTask.recurringId || taskId;
+                            if (isLegacyRec) {
+                                updates.customEdited = true;
+                                updates.recurring = Boolean(recFreq);
+                                updates.recurringFreq = recFreq || '';
+                                if (recFreq === 'weekly') updates.dayOfWeek = recDow;
+                                if (recFreq === 'monthly') updates.dayOfMonth = recDom;
+                                const ovData = {
+                                    customEdited: true,
+                                    desc: updates.desc,
+                                    client: updates.client,
+                                    priority: updates.priority,
+                                    description: updates.description || '',
+                                    assignee: updates.assignee,
+                                    assigneeEmail: updates.assigneeEmail,
+                                    frequency: recFreq || 'daily',
+                                    ...(recFreq === 'weekly' ? { dayOfWeek: recDow } : {}),
+                                    ...(recFreq === 'monthly' ? { dayOfMonth: recDom } : {}),
+                                    updatedAt: Date.now()
+                                };
+                                if (typeof recurringOverrides === 'object' && recurringOverrides) recurringOverrides[taskId] = ovData;
+                                try { localStorage.setItem('worksync_recurring_overrides', JSON.stringify(recurringOverrides || {})); } catch (e) {}
+                                if (db && typeof set === 'function') {
+                                    set(ref(db, `worksync/recurring_overrides/${taskId}`), ovData).catch(() => {});
+                                }
+                            } else if (recFreq) {
+                                updates.recurring = true;
+                                updates.recurringId = recId;
+                                updates.recurringFreq = recFreq;
+                                if (recFreq === 'weekly') updates.dayOfWeek = recDow;
+                                if (recFreq === 'monthly') updates.dayOfMonth = recDom;
+                                const recTemplate = {
+                                    id: recId,
+                                    desc: updates.desc,
+                                    description: updates.description || '',
+                                    client: updates.client,
+                                    priority: updates.priority,
+                                    assignee: updates.assignee,
+                                    assigneeEmail: updates.assigneeEmail || originalTask.userId || currentUser?.email || '',
+                                    frequency: recFreq,
+                                    ...(recFreq === 'weekly' ? { dayOfWeek: recDow } : {}),
+                                    ...(recFreq === 'monthly' ? { dayOfMonth: recDom } : {}),
+                                    active: true,
+                                    createdBy: originalTask.createdBy || currentUser?.email || '',
+                                    createdAt: originalTask.createdAt || Date.now(),
+                                    updatedAt: Date.now()
+                                };
+                                if (typeof customRecurringTasks === 'object' && customRecurringTasks) customRecurringTasks[recId] = recTemplate;
+                                if (db && typeof set === 'function') {
+                                    set(ref(db, `worksync/recurring_tasks/${recId}`), recTemplate).catch(() => {});
+                                }
+                            } else if (originalTask.recurringId || String(taskId).startsWith('REC-')) {
+                                updates.recurring = false;
+                                updates.recurringId = null;
+                                updates.recurringFreq = null;
+                                if (typeof customRecurringTasks === 'object' && customRecurringTasks) delete customRecurringTasks[recId];
+                                if (db && typeof remove === 'function') {
+                                    remove(ref(db, `worksync/recurring_tasks/${recId}`)).catch(() => {});
+                                }
+                            }
+                        }
+                    }
+
                     Object.assign(tasks[taskIndex], updates);
 
                     // If assignee changes for a manual task, we must move it in Firebase
@@ -56368,6 +56911,22 @@ async function openNewGroupModal() {
                             ops.push(remove(ref(db, `worksync/manual_tasks/${userKey}/${gt.id}`)));
                         });
 
+                        // Also clean up recurring template or tombstone legacy recurring tasks so they don't regenerate
+                        const isLegacyRec = Boolean(gt.murugeshTask || gt.ajithTask || gt.palaniTask || /^(M|A|P)-/.test(String(gt.id || '')));
+                        const recId = gt.recurringId || (String(gt.id || '').startsWith('REC-') ? gt.id : '');
+                        if (recId) {
+                            if (typeof customRecurringTasks === 'object' && customRecurringTasks) delete customRecurringTasks[recId];
+                            ops.push(remove(ref(db, `worksync/recurring_tasks/${recId}`)));
+                        }
+                        if (isLegacyRec) {
+                            const delOv = { deleted: true, deletedAt: Date.now(), deletedBy: currentUser?.email || '' };
+                            if (typeof recurringOverrides === 'object' && recurringOverrides) recurringOverrides[gt.id] = delOv;
+                            try { localStorage.setItem('worksync_recurring_overrides', JSON.stringify(recurringOverrides || {})); } catch (e) {}
+                            if (typeof set === 'function') {
+                                ops.push(set(ref(db, `worksync/recurring_overrides/${gt.id}`), delOv));
+                            }
+                        }
+
                         if (typeof dailyPlans === 'object' && dailyPlans) {
                             Object.entries(dailyPlans).forEach(([uKey, plans]) => {
                                 if (plans && typeof plans === 'object' && Object.prototype.hasOwnProperty.call(plans, gt.id)) {
@@ -56418,6 +56977,390 @@ async function openNewGroupModal() {
             async function deleteInternalTask(taskId) {
                 return deleteManualTask(taskId);
             }
+
+            function getAllManagedRecurringItems() {
+                const items = [];
+                const seenIds = new Set();
+
+                // 1. Custom recurring tasks
+                Object.values(customRecurringTasks || {}).forEach(rec => {
+                    if (!rec || !rec.id || rec.active === false) return;
+                    seenIds.add(rec.id);
+                    items.push({
+                        id: rec.id,
+                        source: 'custom',
+                        desc: rec.desc || rec.title || '',
+                        description: rec.description || '',
+                        client: rec.client || 'Others',
+                        priority: rec.priority || 'Medium',
+                        assignee: rec.assignee || allUsersMap.get((rec.assigneeEmail || '').toLowerCase())?.name || rec.assigneeEmail || 'Unassigned',
+                        assigneeEmail: rec.assigneeEmail || '',
+                        frequency: rec.frequency || 'daily',
+                        dayOfWeek: rec.dayOfWeek,
+                        dayOfMonth: rec.dayOfMonth
+                    });
+                });
+
+                // 2. Active recurring tasks already in the internal tasks list (legacy M-/A-/P- or flagged recurring)
+                (tasks || []).forEach(t => {
+                    if (!t || !t.id || seenIds.has(t.id)) return;
+                    if (!isInternalTask(t)) return;
+                    if (isMorningLearningTask(t)) return;
+                    const isLegacy = Boolean(t.murugeshTask || t.ajithTask || t.palaniTask || /^(M|A|P)-/.test(String(t.id)));
+                    const isRec = isLegacy || Boolean(t.recurring || t.recurringFreq || (typeof isDailyRecurringTask === 'function' && isDailyRecurringTask(t)));
+                    if (!isRec) return;
+                    const ov = (recurringOverrides || {})[t.id];
+                    if (ov?.deleted) return;
+                    seenIds.add(t.id);
+                    items.push({
+                        id: t.id,
+                        source: isLegacy ? 'builtin' : 'custom',
+                        desc: (ov?.customEdited && ov.desc) ? ov.desc : (t.desc || ''),
+                        description: (ov?.customEdited && ov.description !== undefined) ? ov.description : (t.description || ''),
+                        client: (ov?.customEdited && ov.client) ? ov.client : (t.client || 'Others'),
+                        priority: (ov?.customEdited && ov.priority) ? ov.priority : (t.priority || 'Medium'),
+                        assignee: (ov?.customEdited && ov.assignee) ? ov.assignee : (t.assignee || assigneeName(t) || 'Unassigned'),
+                        assigneeEmail: (ov?.customEdited && ov.assigneeEmail) ? ov.assigneeEmail : (t.assigneeEmail || t.userId || ''),
+                        frequency: ov?.frequency || t.recurringFreq || 'daily',
+                        dayOfWeek: ov?.dayOfWeek ?? t.dayOfWeek,
+                        dayOfMonth: ov?.dayOfMonth ?? t.dayOfMonth
+                    });
+                });
+
+                return items;
+            }
+            window.getAllManagedRecurringItems = getAllManagedRecurringItems;
+
+            function openRecurringTasksModal() {
+                const modal = document.getElementById('recurringTasksModal');
+                if (!modal) return;
+                closeRecurringTaskForm();
+
+                const assigneeFilterEl = document.getElementById('rec-assignee-filter');
+                if (assigneeFilterEl) {
+                    const prev = assigneeFilterEl.value || 'all';
+                    assigneeFilterEl.innerHTML = `<option value="all">All Assignees</option>` +
+                        getUniqueAssigneeUsers().map(u => `<option value="${escapeHtml(u.email)}">${escapeHtml(u.name)}</option>`).join('');
+                    assigneeFilterEl.value = prev;
+                }
+                const searchEl = document.getElementById('rec-search-input');
+                if (searchEl) searchEl.value = '';
+
+                renderRecurringTasksModalList();
+                modal.showModal();
+            }
+            window.openRecurringTasksModal = openRecurringTasksModal;
+
+            function openRecurringTaskForm(item = null) {
+                const panel = document.getElementById('rec-form-panel');
+                if (!panel) return;
+                panel.classList.remove('hidden');
+
+                const clientEl = document.getElementById('rec-client');
+                if (clientEl) populateClientSelect(clientEl, item?.client || '');
+                const assigneeEl = document.getElementById('rec-assignee');
+                if (assigneeEl) {
+                    assigneeEl.innerHTML = `<option value="">Unassigned</option>` +
+                        getUniqueAssigneeUsers().map(u => `<option value="${escapeHtml(u.email)}">${escapeHtml(u.name)}</option>`).join('');
+                    assigneeEl.value = item?.assigneeEmail || (currentUser?.email || '');
+                }
+
+                document.getElementById('rec-edit-id').value = item?.id || '';
+                document.getElementById('rec-edit-source').value = item?.source || 'custom';
+                document.getElementById('rec-form-title').textContent = item ? `Edit Recurring Task (${item.id})` : 'Create Recurring Task';
+                document.getElementById('rec-save-btn').textContent = item ? 'Update Recurring Task' : 'Create Recurring Task';
+                document.getElementById('rec-title').value = item?.desc || '';
+                document.getElementById('rec-priority').value = item?.priority || 'Medium';
+                document.getElementById('rec-frequency').value = item?.frequency || 'daily';
+                document.getElementById('rec-recurring-dow').value = String(item?.dayOfWeek ?? new Date().getDay());
+                document.getElementById('rec-recurring-dom').value = String(item?.dayOfMonth ?? new Date().getDate());
+                document.getElementById('rec-description').value = item?.description || '';
+                toggleRecurringScheduleFields('rec');
+                document.getElementById('rec-title').focus();
+            }
+            window.openRecurringTaskForm = openRecurringTaskForm;
+
+            function closeRecurringTaskForm() {
+                const panel = document.getElementById('rec-form-panel');
+                if (panel) panel.classList.add('hidden');
+                const idEl = document.getElementById('rec-edit-id');
+                if (idEl) idEl.value = '';
+            }
+            window.closeRecurringTaskForm = closeRecurringTaskForm;
+
+            async function saveRecurringTaskForm() {
+                const editId = document.getElementById('rec-edit-id')?.value.trim() || '';
+                const editSource = document.getElementById('rec-edit-source')?.value || 'custom';
+                const title = document.getElementById('rec-title')?.value.trim() || '';
+                const client = document.getElementById('rec-client')?.value || '';
+                const assigneeEmail = document.getElementById('rec-assignee')?.value || '';
+                const priority = document.getElementById('rec-priority')?.value || 'Medium';
+                const frequency = document.getElementById('rec-frequency')?.value || 'daily';
+                const dayOfWeek = Number(document.getElementById('rec-recurring-dow')?.value ?? new Date().getDay());
+                const dayOfMonth = Math.min(31, Math.max(1, Number(document.getElementById('rec-recurring-dom')?.value || new Date().getDate())));
+                const description = document.getElementById('rec-description')?.value.trim() || '';
+
+                if (!title) return toast('Enter a recurring task title', 'error');
+                if (!client) return toast('Select a client', 'error');
+
+                const assigneeNameVal = assigneeEmail ? (allUsersMap.get(assigneeEmail.toLowerCase())?.name || assigneeEmail) : 'Unassigned';
+                const today = todayIso();
+
+                try {
+                    if (editId && editSource === 'builtin') {
+                        const ovData = {
+                            customEdited: true,
+                            desc: title,
+                            client,
+                            priority,
+                            description,
+                            assignee: assigneeNameVal,
+                            assigneeEmail,
+                            frequency,
+                            ...(frequency === 'weekly' ? { dayOfWeek } : {}),
+                            ...(frequency === 'monthly' ? { dayOfMonth } : {}),
+                            updatedAt: Date.now()
+                        };
+                        recurringOverrides[editId] = ovData;
+                        try { localStorage.setItem('worksync_recurring_overrides', JSON.stringify(recurringOverrides)); } catch (e) {}
+                        if (db) await set(ref(db, `worksync/recurring_overrides/${editId}`), ovData);
+
+                        const existingIdx = tasks.findIndex(t => t.id === editId);
+                        if (existingIdx !== -1) {
+                            const orig = tasks[existingIdx];
+                            const taskUpdates = {
+                                desc: title,
+                                client,
+                                priority,
+                                description,
+                                assignee: assigneeNameVal,
+                                assigneeEmail,
+                                recurring: true,
+                                recurringFreq: frequency,
+                                ...(frequency === 'weekly' ? { dayOfWeek } : {}),
+                                ...(frequency === 'monthly' ? { dayOfMonth } : {}),
+                                customEdited: true,
+                                updatedAt: Date.now()
+                            };
+                            Object.assign(tasks[existingIdx], taskUpdates);
+                            const ownerKey = orig._firebaseOwnerKey || eKey(orig.userId || orig.assigneeEmail || assigneeEmail || currentUser?.email);
+                            if (db && ownerKey) {
+                                await update(ref(db, `worksync/manual_tasks/${ownerKey}/${editId}`), taskUpdates).catch(() => {});
+                            }
+                        }
+                        toast('Recurring task updated', 'success');
+                    } else {
+                        const recId = editId || `REC-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+                        const existingTpl = customRecurringTasks[recId];
+                        const recTemplate = {
+                            id: recId,
+                            desc: title,
+                            description,
+                            client,
+                            priority,
+                            assignee: assigneeNameVal,
+                            assigneeEmail: assigneeEmail || currentUser?.email || '',
+                            frequency,
+                            ...(frequency === 'weekly' ? { dayOfWeek } : {}),
+                            ...(frequency === 'monthly' ? { dayOfMonth } : {}),
+                            active: true,
+                            createdBy: existingTpl?.createdBy || currentUser?.email || '',
+                            createdAt: existingTpl?.createdAt || Date.now(),
+                            updatedAt: Date.now()
+                        };
+                        customRecurringTasks[recId] = recTemplate;
+                        if (db) await set(ref(db, `worksync/recurring_tasks/${recId}`), recTemplate);
+
+                        const targetEmail = recTemplate.assigneeEmail;
+                        const targetOwnerKey = eKey(targetEmail);
+                        const existingIdx = tasks.findIndex(t => t.id === recId);
+                        if (existingIdx !== -1) {
+                            const orig = tasks[existingIdx];
+                            const oldOwnerKey = orig._firebaseOwnerKey || eKey(orig.userId || orig.assigneeEmail || targetEmail);
+                            const taskUpdates = {
+                                desc: title,
+                                client,
+                                priority,
+                                description,
+                                assignee: assigneeNameVal,
+                                assigneeEmail: targetEmail,
+                                userId: targetEmail,
+                                recurring: true,
+                                recurringId: recId,
+                                recurringFreq: frequency,
+                                ...(frequency === 'weekly' ? { dayOfWeek } : {}),
+                                ...(frequency === 'monthly' ? { dayOfMonth } : {}),
+                                updatedAt: Date.now()
+                            };
+                            Object.assign(tasks[existingIdx], taskUpdates);
+                            if (db) {
+                                if (oldOwnerKey && oldOwnerKey !== targetOwnerKey) {
+                                    await remove(ref(db, `worksync/manual_tasks/${oldOwnerKey}/${recId}`)).catch(() => {});
+                                    await set(ref(db, `worksync/manual_tasks/${targetOwnerKey}/${recId}`), tasks[existingIdx]);
+                                } else {
+                                    await update(ref(db, `worksync/manual_tasks/${targetOwnerKey}/${recId}`), taskUpdates).catch(() => {});
+                                }
+                            }
+                        } else if (shouldRecurringTaskRunToday(recTemplate, today)) {
+                            const newTask = {
+                                id: recId,
+                                desc: title,
+                                description,
+                                client,
+                                status: 'To do',
+                                priority,
+                                assignee: assigneeNameVal,
+                                assigneeEmail: targetEmail,
+                                manual: true,
+                                taskType: 'internal',
+                                recurring: true,
+                                recurringId: recId,
+                                recurringFreq: frequency,
+                                ...(frequency === 'weekly' ? { dayOfWeek } : {}),
+                                ...(frequency === 'monthly' ? { dayOfMonth } : {}),
+                                userId: targetEmail,
+                                createdAt: Date.now(),
+                                createdDate: today,
+                                duedate: today
+                            };
+                            if (db && targetOwnerKey) {
+                                await set(ref(db, `worksync/manual_tasks/${targetOwnerKey}/${recId}`), newTask);
+                            }
+                            tasks = mergeTasksById([newTask, ...tasks]);
+                        }
+                        toast(editId ? 'Recurring task updated' : 'Recurring task created', 'success');
+                    }
+
+                    closeRecurringTaskForm();
+                    renderRecurringTasksModalList();
+                    PerfOptimizer.invalidateCache('filterTasks');
+                    if (isInternalTabActive()) renderInternalTasks();
+                    renderTasks();
+                    populateInternalClientFilter();
+                    populateInternalAssigneeFilter();
+                } catch (err) {
+                    console.error('saveRecurringTaskForm failed:', err);
+                    toast('Failed to save recurring task: ' + err.message, 'error');
+                }
+            }
+            window.saveRecurringTaskForm = saveRecurringTaskForm;
+
+            function editRecurringTaskFromModal(id, source) {
+                const items = getAllManagedRecurringItems();
+                const found = items.find(i => i.id === id && i.source === source) || items.find(i => i.id === id);
+                if (!found) return toast('Recurring task not found', 'error');
+                openRecurringTaskForm(found);
+            }
+            window.editRecurringTaskFromModal = editRecurringTaskFromModal;
+
+            async function deleteRecurringTaskFromModal(id, source) {
+                const items = getAllManagedRecurringItems();
+                const found = items.find(i => i.id === id);
+                const label = found?.desc || id;
+                if (!confirm(`Are you sure you want to delete recurring task "${label}"? It will no longer appear in the list.`)) return;
+
+                try {
+                    const existingTask = tasks.find(t => isSameTaskId(t.id, id));
+                    if (existingTask) {
+                        // Reuse deleteManualTask without double-confirm by performing the same cleanup
+                        if (typeof activeTaskId !== 'undefined' && activeTaskId && isSameTaskId(activeTaskId, existingTask.id)) {
+                            return toast('Please stop or end the active timer before deleting this task.', 'warning');
+                        }
+                        const keysToRemove = new Set();
+                        if (existingTask._firebaseOwnerKey) keysToRemove.add(existingTask._firebaseOwnerKey);
+                        if (existingTask.userId) keysToRemove.add(eKey(existingTask.userId));
+                        if (existingTask.assigneeEmail) keysToRemove.add(eKey(existingTask.assigneeEmail));
+                        if (currentUser?.email) keysToRemove.add(eKey(currentUser.email));
+                        await Promise.allSettled(
+                            Array.from(keysToRemove).filter(Boolean).map(uk => remove(ref(db, `worksync/manual_tasks/${uk}/${existingTask.id}`)))
+                        );
+                        tasks = tasks.filter(t => !isSameTaskId(t.id, id));
+                    }
+
+                    if (source === 'builtin' || /^(M|A|P)-/.test(String(id))) {
+                        const delOv = { deleted: true, deletedAt: Date.now(), deletedBy: currentUser?.email || '' };
+                        recurringOverrides[id] = delOv;
+                        try { localStorage.setItem('worksync_recurring_overrides', JSON.stringify(recurringOverrides)); } catch (e) {}
+                        if (db) await set(ref(db, `worksync/recurring_overrides/${id}`), delOv);
+                    } else {
+                        delete customRecurringTasks[id];
+                        if (db) await remove(ref(db, `worksync/recurring_tasks/${id}`));
+                    }
+
+                    renderRecurringTasksModalList();
+                    PerfOptimizer.invalidateCache('filterTasks');
+                    if (isInternalTabActive()) renderInternalTasks();
+                    renderTasks();
+                    toast('Recurring task deleted', 'success');
+                } catch (err) {
+                    console.error('deleteRecurringTaskFromModal error:', err);
+                    toast('Failed to delete recurring task: ' + err.message, 'error');
+                }
+            }
+            window.deleteRecurringTaskFromModal = deleteRecurringTaskFromModal;
+
+            function renderRecurringTasksModalList() {
+                const container = document.getElementById('rec-list-container');
+                if (!container) return;
+                const search = (document.getElementById('rec-search-input')?.value || '').trim().toLowerCase();
+                const assigneeFilter = (document.getElementById('rec-assignee-filter')?.value || 'all').toLowerCase();
+
+                let items = getAllManagedRecurringItems();
+                if (assigneeFilter !== 'all') {
+                    items = items.filter(i => (i.assigneeEmail || '').toLowerCase() === assigneeFilter);
+                }
+                if (search) {
+                    items = items.filter(i =>
+                        (i.desc || '').toLowerCase().includes(search) ||
+                        (i.client || '').toLowerCase().includes(search) ||
+                        (i.assignee || '').toLowerCase().includes(search) ||
+                        (i.id || '').toLowerCase().includes(search)
+                    );
+                }
+
+                if (!items.length) {
+                    container.innerHTML = `<div class="py-10 text-center text-xs text-slate-400 border-2 border-dashed border-slate-200 rounded-2xl">No recurring internal tasks found. Click "New Recurring Task" to create one.</div>`;
+                    return;
+                }
+
+                container.innerHTML = items.map(item => {
+                    const safeId = escapeHtml(item.id).replace(/'/g, "\\'");
+                    const safeSource = escapeHtml(item.source).replace(/'/g, "\\'");
+                    const freqLabel = formatRecurringFrequencyLabel(item);
+                    const badgeCls = item.source === 'custom'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-slate-100 text-slate-600 border-slate-200';
+                    return `
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 bg-white border border-slate-200 rounded-2xl hover:border-indigo-200 transition-all">
+                        <div class="min-w-0 flex-1">
+                            <div class="flex flex-wrap items-center gap-2 mb-1">
+                                <span class="text-xs font-bold text-slate-900 truncate">${escapeHtml(item.desc)}</span>
+                                <span class="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                    <iconify-icon icon="solar:refresh-circle-bold" width="11"></iconify-icon>${escapeHtml(freqLabel)}
+                                </span>
+                                <span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border ${badgeCls}">${item.source === 'custom' ? 'Custom' : 'Built-in'}</span>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+                                <span class="font-mono text-[10px] text-slate-400">${escapeHtml(item.id)}</span>
+                                <span>Client: <strong class="text-slate-700">${escapeHtml(item.client)}</strong></span>
+                                <span>Assignee: <strong class="text-slate-700">${escapeHtml(item.assignee)}</strong></span>
+                                <span>Priority: <strong class="text-slate-700">${escapeHtml(item.priority)}</strong></span>
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <button type="button" onclick="editRecurringTaskFromModal('${safeId}', '${safeSource}')"
+                                class="flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 rounded-xl transition-all" title="Edit Recurring Task">
+                                <iconify-icon icon="solar:pen-linear" width="14"></iconify-icon> Edit
+                            </button>
+                            <button type="button" onclick="deleteRecurringTaskFromModal('${safeId}', '${safeSource}')"
+                                class="flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-xl transition-all" title="Delete Recurring Task">
+                                <iconify-icon icon="solar:trash-bin-trash-linear" width="14"></iconify-icon> Delete
+                            </button>
+                        </div>
+                    </div>`;
+                }).join('');
+            }
+            window.renderRecurringTasksModalList = renderRecurringTasksModalList;
 
             let manualTasksUnsubs = [];
             let _manualCacheSaveTimer = null;
