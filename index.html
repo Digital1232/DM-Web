@@ -49898,11 +49898,32 @@ async function openNewGroupModal() {
                 return { breakdown, category, labels };
             }
 
+            const completedPopupReads = new Map();
+            const completedPopupEmail = email => String(email || '').trim().toLowerCase()
+                .replace(/^(.+)vilpower@gmail\.com$/, '$1@vilpower.com')
+                .replace(/^murugeshkumar@vilpower\.com$/, 'murugesh@vilpower.com');
+
+            function readCompletedPopupData(key, read) {
+                const cached = completedPopupReads.get(key);
+                if (cached && cached.until > Date.now()) return cached.promise;
+                const entry = { until: Date.now() + 20000, promise: null };
+                entry.promise = read().catch(error => {
+                    if (completedPopupReads.get(key) === entry) completedPopupReads.delete(key);
+                    throw error;
+                });
+                completedPopupReads.set(key, entry);
+                return entry.promise;
+            }
+
             window.showFiveThirtyTaskPopup = async function (force = false) {
                 const popup = document.getElementById('fiveThirtyPopup');
                 if (!popup) return;
 
-                if (!currentUser) return;
+                if (!currentUser || popup.open) return;
+                const requestId = Symbol();
+                popup.completedRequest = requestId;
+                popup.innerHTML = '<p class="p-5 text-sm text-slate-600" role="status">Loading today\'s completed tasks…</p>';
+                popup.showModal();
 
                 const SNEHA_EMAIL = 'snehavilpower@gmail.com';
 
@@ -49922,34 +49943,77 @@ async function openNewGroupModal() {
                 const todayStartTsVal = todayStart.getTime();
                 const todayEndTsVal = todayStartTsVal + 86400000;
 
-                const getTaskTs = (tk) => tk.completedAt || tk.updatedAt || (tk.duedate ? new Date(tk.duedate).getTime() : 0) || tk.createdAt || (tk.created ? new Date(tk.created).getTime() : 0);
-
                 const isAdminView = isAdmin();
+                const todayIsoKey = todayIso();
+                const viewer = completedPopupEmail(currentUser.email);
+                const cachePrefix = JSON.stringify([todayIsoKey, viewer, isAdminView]);
+                let usersToShow = isAdminView
+                    ? [...allUsersMap.values()].filter(u => u.email && u.email !== '123')
+                        .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+                    : [currentUser];
 
-                console.log('=== 5:30 Popup Debug ===');
-                console.log('currentUser:', currentUser?.email);
-                console.log('isAdminView:', isAdminView);
-                console.log('Total tasks available:', tasks.length);
-                console.log('Today date range:', new Date(todayStartTsVal), 'to', new Date());
+                try {
+                    for (const key of completedPopupReads.keys()) {
+                        if (!key.startsWith(cachePrefix)) completedPopupReads.delete(key);
+                    }
+                    const [attendanceSnap, requestsSnap] = await Promise.all([
+                        readCompletedPopupData(cachePrefix + ':attendance', () =>
+                            get(query(ref(db, 'worksync/attendance_events'), orderByChild('date'), equalTo(todayIsoKey)))),
+                        readCompletedPopupData(cachePrefix + ':leave', () => get(isAdminView
+                            ? ref(db, 'worksync/requests')
+                            : query(ref(db, 'worksync/requests'), orderByChild('userId'), equalTo(currentUser.email))))
+                    ]);
+                    const checkedIn = new Set(Object.values(attendanceSnap.val() || {})
+                        .filter(event => event?.type === 'check_in' && event.date === todayIsoKey)
+                        .map(event => completedPopupEmail(event.userId || event.userEmail || event.email)));
+                    const onLeave = new Set(Object.values(requestsSnap.val() || {})
+                        .filter(request => {
+                            if (!request || !['leave', 'saturday'].includes(request.type)) return false;
+                            const approved = request.status === 'approved' ||
+                                (request.status !== 'rejected' && Array.isArray(request.approvals) && request.approvals.length > 0 &&
+                                    request.approvals.every(item => item.status === 'approved'));
+                            const from = String(request.fromDate || request.date || '').slice(0, 10);
+                            const to = String(request.toDate || request.date || from).slice(0, 10);
+                            return approved && from && from <= todayIsoKey && todayIsoKey <= to;
+                        })
+                        .map(request => completedPopupEmail(request.userId || request.userEmail)));
+                    usersToShow = usersToShow.filter(user => {
+                        const email = completedPopupEmail(user.email);
+                        return checkedIn.has(email) && !onLeave.has(email);
+                    });
+                } catch (error) {
+                    console.error('[CompletedTasks] Could not verify attendance or leave:', error);
+                    if (popup.open && popup.completedRequest === requestId) {
+                        popup.innerHTML = '<p class="p-5 text-sm text-rose-700">Could not verify today’s attendance and leave. Close this report and try again.</p>';
+                    }
+                    return;
+                }
+                if (!popup.open || popup.completedRequest !== requestId) return;
 
                 let snehaSelections = [];
                 let qcReports = [];
-                try {
-                    const [snehaSnap, qcSnap, internalPrepSnap] = await Promise.all([
-                        get(ref(db, 'worksync/sneha_work_selections')),
-                        get(ref(db, 'worksync/qc_reports')),
-                        get(ref(db, 'worksync/internal_task_preparations'))
-                    ]);
-                    snehaSelections = [
-                        ...Object.values(snehaSnap.val() || {}),
-                        ...Object.values(internalPrepSnap.val() || {})
-                    ];
-                    qcReports = Object.values(qcSnap.val() || {});
-                } catch (err) {
-                    console.error('Failed to load Sneha/QC data for 5:30 popup:', err);
+                if (usersToShow.some(user => completedPopupEmail(user.email) === completedPopupEmail(SNEHA_EMAIL))) {
+                    try {
+                        const [snehaSnap, qcSnap, internalPrepSnap] = await readCompletedPopupData(cachePrefix + ':supplement', () =>
+                            Promise.all(['sneha_work_selections', 'qc_reports', 'internal_task_preparations']
+                                .map(path => get(ref(db, 'worksync/' + path)))));
+                        snehaSelections = [...Object.values(snehaSnap.val() || {}), ...Object.values(internalPrepSnap.val() || {})];
+                        qcReports = Object.values(qcSnap.val() || {});
+                    } catch (error) {
+                        console.error('[CompletedTasks] Could not load supplementary tasks:', error);
+                    }
+                }
+                if (!popup.open || popup.completedRequest !== requestId) return;
+
+                const logTaskIdsByUser = new Map();
+                for (const log of Array.isArray(allTimeLogs) ? allTimeLogs : []) {
+                    const timestamp = Number(log?.startTime || log?.endTime || 0);
+                    if (!log?.taskId || timestamp < todayStartTsVal || timestamp >= todayEndTsVal) continue;
+                    const email = completedPopupEmail(log.userId);
+                    if (!logTaskIdsByUser.has(email)) logTaskIdsByUser.set(email, new Set());
+                    logTaskIdsByUser.get(email).add(String(log.taskId).trim().toLowerCase());
                 }
 
-                const todayIsoKey = (typeof todayIso === 'function' ? todayIso() : new Date(todayStartTsVal).toLocalYMD());
                 // Instantly sanitize any tasks with contaminated lastCompletedDate from past months
                 (tasks || []).forEach(t => {
                     if (t && t.lastCompletedDate === todayIsoKey && typeof isCurrentMonthTask === 'function' && !isCurrentMonthTask(t, todayIsoKey)) {
@@ -49959,7 +50023,6 @@ async function openNewGroupModal() {
                 });
 
                 const buildUserTodayItems = (userEmail) => {
-                    console.log(`\n[DEBUG] ========== Building items for ${userEmail} ==========`);
                     const itemMap = new Map();
 
                     const addItem = (taskId, task, extraLabel, displayStatus) => {
@@ -50004,12 +50067,8 @@ async function openNewGroupModal() {
                         const isCompleted = isTaskCompletedStatus(t.status) || isDone(t.status) || isInternalDone(t.status);
                         if (!isCompleted || isExcludedTask(t)) return;
 
-                        const hasUserLogsToday = Array.isArray(allTimeLogs) && allTimeLogs.some(l =>
-                            isSameTaskId(l.taskId, t.id) &&
-                            String(l.userId || '').toLowerCase() === userEmail &&
-                            Number(l.startTime || l.endTime || 0) >= todayStartTsVal &&
-                            Number(l.startTime || l.endTime || 0) < todayEndTsVal
-                        );
+                        const hasUserLogsToday = logTaskIdsByUser.get(completedPopupEmail(userEmail))
+                            ?.has(String(t.id).trim().toLowerCase()) || false;
 
                         const matches = assigneeMatches(t, userEmail) ||
                             (t.userId && t.userId.toLowerCase() === userEmail) ||
@@ -50030,10 +50089,9 @@ async function openNewGroupModal() {
                         }
                     });
 
-                    console.log(`[DEBUG] Final completed tasks for ${userEmail}: ${userCompletedTasks.length}`);
                     userCompletedTasks.forEach(t => addItem(t.id, t, '', t.status));
 
-                    if (userEmail === SNEHA_EMAIL) {
+                    if (completedPopupEmail(userEmail) === completedPopupEmail(SNEHA_EMAIL)) {
                         const todaySelections = snehaSelections.filter(s =>
                             (s.userId || '').toLowerCase() === SNEHA_EMAIL &&
                             Number(s.timestamp || 0) >= todayStartTsVal &&
@@ -50066,16 +50124,6 @@ async function openNewGroupModal() {
 
                     return Array.from(itemMap.values());
                 };
-
-                // Admins see all users; everyone else sees only their own report
-                let usersToShow = [];
-                if (isAdminView) {
-                    usersToShow = Array.from(allUsersMap.values())
-                        .filter(u => u.email && u.email !== '123')
-                        .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-                } else {
-                    usersToShow = [currentUser];
-                }
 
                 const userReports = [];
                 usersToShow.forEach(user => {
@@ -50211,8 +50259,7 @@ async function openNewGroupModal() {
                 </div>
                 `;
 
-                popup.innerHTML = html;
-                popup.showModal();
+                if (popup.open && popup.completedRequest === requestId) popup.innerHTML = html;
             };
 
             async function generateAndDisplayDailyReport(reportTimeLabel) {
