@@ -33251,7 +33251,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         <td class="px-4 py-4 hidden md:table-cell"><span class="text-[10px] font-bold ${priorityClass(t.priority)}">${escapeHtml(t.priority || 'Medium')}</span></td>
                         <td class="px-4 py-4 text-xs font-medium whitespace-nowrap">${dueHtml}</td>
                         <td class="px-4 py-4 whitespace-nowrap">${renderTaskTimeCell(t)}</td>
-                        <td class="px-4 py-4 text-right">${actions}</td>
+                        <td class="px-4 py-4 text-right"><div class="flex items-center justify-end gap-1">${videoProgressButton(t)}${actions}</div></td>
                     </tr>`;
                 });
                 if (list.length > MAX_ROWS) {
@@ -33453,6 +33453,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                                     ${isStrategyTask(t) ? `<button type="button" onclick="openTaskResourcesDrawer('${t.id}')" class="text-left text-xs font-bold text-slate-900 hover:text-indigo-600 hover:underline transition-colors mb-3 whitespace-normal break-words cursor-pointer w-full group flex items-center gap-1.5" title="View Strategy Task Resources & Folder"><span>${escapeHtml(t.desc)}</span><iconify-icon icon="solar:folder-with-files-bold" width="13" class="text-indigo-500 shrink-0 opacity-80 group-hover:opacity-100"></iconify-icon></button>` : `<p class="text-xs font-bold text-slate-900 mb-3 whitespace-normal break-words leading-snug">${escapeHtml(t.desc)}</p>`}
                                     <div class="flex items-center justify-between border-t border-slate-100 pt-3 mt-3">
                                         <div class="flex items-center gap-1">
+                                            ${videoProgressButton(t)}
                                             ${t.manual ? `<button onclick="openEditTaskModal('${t.id}')" class="p-1.5 text-slate-400 hover:text-indigo-600 rounded-lg transition-colors" title="Edit Task"><iconify-icon icon="solar:pen-linear" width="14"></iconify-icon></button>` : ''}
                                         </div>
                                         
@@ -33544,6 +33545,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         <td class="px-6 py-4 text-right">
                             <div class="flex items-center justify-end gap-1">
                                 ${editBtn}
+                                ${videoProgressButton(t)}
                                 ${isSameTaskId(activeTaskId, t.id) ? `
                                     <div class="flex items-center justify-end gap-2">
                                         <button onclick="${taskOnHold ? 'resumeTaskTimer()' : 'holdTask()'}" class="flex items-center gap-1 text-[10px] font-bold px-3 py-1.5 rounded-xl transition-all ${taskOnHold ? 'bg-emerald-50 text-emerald-600 hover:bg-emerald-100' : 'bg-amber-50 text-amber-600 hover:bg-amber-100'}">
@@ -33943,6 +33945,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                                         <div class="flex items-center gap-1 shrink-0 ml-2">
                                             ${t.isOnHold && !isSameTaskId(activeTaskId, t.id) ? `<span class="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 flex items-center gap-1"><iconify-icon icon="solar:pause-circle-bold" width="10"></iconify-icon>Hold</span>` : ''}
                                             ${dueDateHtml}
+                                            ${videoProgressButton(t)}
                                             <button type="button" onclick="event.stopPropagation(); openEditTaskModal('${escapeHtml(t.id).replace(/'/g, "\\'")}')" class="p-1 text-slate-400 hover:text-indigo-600 rounded-md transition-colors" title="Edit Task"><iconify-icon icon="solar:pen-linear" width="13"></iconify-icon></button>
                                             ${!isMorningLearningTask(t) ? `<button type="button" onclick="event.stopPropagation(); deleteInternalTask('${escapeHtml(t.id).replace(/'/g, "\\'")}')" class="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md transition-colors" title="Delete Task"><iconify-icon icon="solar:trash-bin-trash-linear" width="13"></iconify-icon></button>` : ''}
                                         </div>
@@ -34050,6 +34053,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     <td class="px-6 py-4 text-right">
                         <div class="flex items-center justify-end gap-1">
                             <button type="button" onclick="openEditTaskModal('${escapeHtml(t.id).replace(/'/g, "\\'")}')" class="p-2 text-slate-400 hover:text-indigo-600 rounded-lg transition-colors" title="Edit Task"><iconify-icon icon="solar:pen-linear" width="16"></iconify-icon></button>
+                            ${videoProgressButton(t)}
                             ${!isMorningLearningTask(t) ? `<button type="button" onclick="deleteInternalTask('${escapeHtml(t.id).replace(/'/g, "\\'")}')" class="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors" title="Delete Task"><iconify-icon icon="solar:trash-bin-trash-linear" width="16"></iconify-icon></button>` : ''}
                             ${isSameTaskId(activeTaskId, t.id) ? `
                                 <div class="flex items-center justify-end gap-2">
@@ -36077,6 +36081,216 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 const desc = (task.desc || '').toLowerCase();
                 return type.includes('video') || type.includes('reel') || type.includes('motion') || type.includes('animation') || desc.includes('video') || desc.includes('reel');
             }
+
+            function mergeVideoIntervals(intervals) {
+                const merged = [];
+                for (const [start, end] of intervals.filter(([s, e]) => Number.isFinite(s) && e > s).sort((a, b) => a[0] - b[0])) {
+                    const last = merged[merged.length - 1];
+                    if (last && start <= last[1]) last[1] = Math.max(end, last[1]);
+                    else merged.push([start, end]);
+                }
+                return merged;
+            }
+
+            function measureVideoProgress(taskId, logs, attendance, running, now, minutes, completed) {
+                const key = value => String(value || '').trim().toUpperCase();
+                const video = [];
+                const interrupted = [];
+                for (const log of logs) {
+                    if (!log?.taskId) continue;
+                    const end = Number(log.endTime);
+                    const start = Number(log.startTime) || end - Number(log.durationSeconds) * 1000;
+                    const target = key(log.taskId) === key(taskId) && !log.isBreakLog ? video : interrupted;
+                    target.push([start, Math.min(end, now)]);
+                }
+                if (running?.start) {
+                    (key(running.taskId) === key(taskId) ? video : interrupted).push([Number(running.start), now]);
+                }
+                let breakStart = null;
+                let checkout = null;
+                for (const event of [...attendance].sort((a, b) => a.timestamp - b.timestamp)) {
+                    const time = Number(event.timestamp);
+                    if (!Number.isFinite(time) || time > now) continue;
+                    if (event.type === 'break_start') breakStart ??= time;
+                    if (event.type === 'break_end' || event.type === 'check_out') {
+                        const start = breakStart ?? (event.type === 'break_end' && event.duration > 0 ? time - Number(event.duration) : null);
+                        if (start !== null) interrupted.push([start, time]);
+                        breakStart = null;
+                    }
+                    if (event.type === 'check_out') checkout ??= time;
+                    if (event.type === 'check_in' && checkout !== null) {
+                        interrupted.push([checkout, time]);
+                        checkout = null;
+                    }
+                }
+                if (breakStart !== null) interrupted.push([breakStart, now]);
+                if (checkout !== null) interrupted.push([checkout, now]);
+                const editing = mergeVideoIntervals(video);
+                const exclusions = mergeVideoIntervals(interrupted);
+                let excludedIndex = 0;
+                let activeMs = 0;
+                for (const [start, end] of editing) {
+                    while (exclusions[excludedIndex]?.[1] <= start) excludedIndex++;
+                    activeMs += end - start;
+                    for (let i = excludedIndex; i < exclusions.length && exclusions[i][0] < end; i++) {
+                        const [from, to] = exclusions[i];
+                        activeMs -= Math.min(end, to) - Math.max(start, from);
+                    }
+                }
+                const budgetMs = Math.max(120, Number(minutes) || 120) * 60000;
+                return {
+                    startedAt: editing[0]?.[0],
+                    activeMs,
+                    remainingMs: Math.max(0, budgetMs - activeMs),
+                    estimate: completed ? 100 : Math.min(100, Math.round(100 * activeMs / budgetMs)),
+                    exceeded: !completed && activeMs >= budgetMs,
+                };
+            }
+
+            function videoProgressButton(task) {
+                if (!isVideoTask(task) || task.isDiscussionTask || task.discussionId || isMorningLearningTask(task)) return '';
+                return `<button type="button" data-video-task="${escapeHtml(task.id)}"
+                    onclick="event.stopPropagation(); window.openVideoProgress(this.dataset.videoTask)"
+                    class="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-[10px] font-bold hover:bg-indigo-100"
+                    title="View or update video editing progress">Progress</button>`;
+            }
+
+            let videoProgressSession = null;
+            function renderVideoProgress() {
+                const session = videoProgressSession;
+                const dialog = document.getElementById('video-progress-dialog');
+                if (!session || !dialog.open) return;
+                const { id, editor, record, attendance } = session;
+                const now = Date.now();
+                const task = lookupTaskInfo(id);
+                const self = completedPopupEmail(currentUser?.email) === editor;
+                const remote = currentWorkUsers.find(user => completedPopupEmail(user.email) === editor)?.currentTask;
+                const running = self
+                    ? isCheckedIn && !taskOnHold && !breakStartTime && { taskId: activeTaskId, start: taskStartTime }
+                    : remote?.state === 'working' && new Date(Number(remote.updatedAt || remote.startedAt)).toLocalYMD() === todayIso()
+                        && { taskId: remote.taskId, start: remote.startedAt };
+                const localAttendance = attendanceEvents.filter(event => completedPopupEmail(event.userId || event.userEmail) === editor);
+                const events = [...localAttendance, ...attendance];
+                if (self && breakStartTime) events.push({ type: 'break_start', timestamp: breakStartTime });
+                const logs = [...allTimeLogs, ...todayTimeLogs]
+                    .filter(log => completedPopupEmail(log?.userId) === editor);
+                const done = isTaskCompletedStatus(task?.status);
+                const stats = measureVideoProgress(id, logs, events, running, now, record.plannedMinutes, done);
+                const formatDuration = ms => {
+                    const minutes = Math.floor(ms / 60000);
+                    return minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes}m`;
+                };
+                const reported = Number.isInteger(record.percent) ? `${record.percent}%` : 'No update yet';
+                dialog.querySelector('[data-video-reported]').textContent = reported;
+                dialog.querySelector('[data-video-estimate]').textContent = done ? 'Completed' : `${stats.estimate}% estimated`;
+                dialog.querySelector('progress').value = done ? 100 : record.percent ?? stats.estimate;
+                const flags = [];
+                if (stats.exceeded) flags.push('Editing time exceeded');
+                if (!done && record.expectedEnd && now >= record.expectedEnd) flags.push('Overdue');
+                dialog.querySelector('[data-video-time]').textContent = [
+                    `${formatDuration(stats.activeMs)} edited`,
+                    ...(done ? [] : [`${formatDuration(stats.remainingMs)} planned editing remaining`]),
+                    ...flags,
+                ].join(' · ');
+                const formatStamp = value => new Date(value).toLocaleString();
+                dialog.querySelector('[data-video-audit]').textContent = [
+                    stats.startedAt ? `Started ${formatStamp(stats.startedAt)}` : '',
+                    record.expectedEnd ? `Due ${formatStamp(record.expectedEnd)}` : '',
+                    Number.isInteger(record.percent) && record.reportedAt
+                        ? `Updated by ${record.reportedBy} · ${formatStamp(record.reportedAt)}` : '',
+                ].filter(Boolean).join(' · ');
+            }
+
+            window.openVideoProgress = async function (id) {
+                const task = lookupTaskInfo(id);
+                if (!currentUser || !db || !task || !isVideoTask(task)) return;
+                const dialog = document.getElementById('video-progress-dialog');
+                if (dialog.open) return;
+                const owner = task.plannedForUser || task.assigneeEmail || task.userId || currentUser.email;
+                const editor = completedPopupEmail(owner);
+                const taskKey = encodeURIComponent(String(id).trim().toUpperCase()).replace(/\./g, '%2E');
+                const progressRef = ref(db, `worksync/video_progress/${taskKey}/${eKey(editor)}`);
+                const form = dialog.querySelector('form');
+                const message = dialog.querySelector('[data-video-message]');
+                const session = { id, editor, progressRef, attendance: [], record: {}, timer: null };
+                videoProgressSession = session;
+                dialog.querySelector('[data-video-title]').textContent = `${id} · ${task.desc || task.summary || 'Video task'}`;
+                form.hidden = true;
+                message.textContent = 'Loading progress…';
+                dialog.showModal();
+                renderVideoProgress();
+                const aliases = new Set([owner.toLowerCase(), editor]);
+                if (editor.endsWith('@vilpower.com')) aliases.add(editor.replace('@vilpower.com', 'vilpower@gmail.com'));
+                if (editor === 'murugesh@vilpower.com') aliases.add('murugeshkumar@vilpower.com');
+                const attendanceRead = Promise.allSettled([...aliases].map(email =>
+                    get(query(ref(db, 'worksync/attendance_events'), orderByChild('userId'), equalTo(email)))));
+                try {
+                    const snapshot = await get(progressRef);
+                    if (videoProgressSession !== session || !dialog.open) return;
+                    session.record = snapshot.val() || {};
+                    form.elements.percent.value = session.record.percent ?? '';
+                    form.elements.minutes.value = session.record.plannedMinutes || 120;
+                    const due = session.record.expectedEnd ? new Date(session.record.expectedEnd) : null;
+                    form.elements.expectedEnd.value = due
+                        ? new Date(due.getTime() - due.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+                        : '';
+                    form.hidden = !(isAdmin() || completedPopupEmail(currentUser.email) === editor);
+                    message.textContent = '';
+                } catch (error) {
+                    console.error('[VideoProgress] Load failed:', error);
+                    message.textContent = 'Could not load saved video progress. Close and try again.';
+                }
+                if (videoProgressSession !== session || !dialog.open) return;
+                renderVideoProgress();
+                session.timer = setInterval(renderVideoProgress, 5000);
+                const attendanceResults = await attendanceRead;
+                if (videoProgressSession !== session || !dialog.open) return;
+                session.attendance = attendanceResults.flatMap(result => result.status === 'fulfilled'
+                    ? Object.values(result.value.val() || {}) : []);
+                renderVideoProgress();
+            };
+
+            window.saveVideoProgress = async function (event) {
+                event.preventDefault();
+                const session = videoProgressSession;
+                if (!session || !currentUser ||
+                    !(isAdmin() || completedPopupEmail(currentUser.email) === session.editor)) return;
+                const form = event.currentTarget;
+                if (!form.reportValidity()) return;
+                const message = form.closest('dialog').querySelector('[data-video-message]');
+                const button = form.querySelector('button[type="submit"]');
+                const percent = form.elements.percent.value === '' ? null : Number(form.elements.percent.value);
+                const enteredDate = form.elements.expectedEnd.value;
+                const expectedEnd = enteredDate ? new Date(enteredDate).getTime() : null;
+                const reportedChanged = percent !== (session.record.percent ?? null);
+                const updateData = {
+                    percent,
+                    plannedMinutes: Number(form.elements.minutes.value),
+                    expectedEnd,
+                    reportedBy: percent === null ? null : reportedChanged
+                        ? currentUser.name || currentUser.email : session.record.reportedBy ?? null,
+                    reportedAt: percent === null ? null : reportedChanged
+                        ? Date.now() : session.record.reportedAt ?? null,
+                };
+                button.disabled = true;
+                try {
+                    await update(session.progressRef, updateData);
+                    if (videoProgressSession !== session) return;
+                    session.record = updateData;
+                    renderVideoProgress();
+                    message.textContent = 'Progress saved.';
+                } catch (error) {
+                    console.error('[VideoProgress] Save failed:', error);
+                    if (videoProgressSession === session) message.textContent = 'Could not save progress. Try again.';
+                } finally {
+                    button.disabled = false;
+                }
+            };
+
+            window.closeVideoProgress = function () {
+                clearInterval(videoProgressSession?.timer);
+                videoProgressSession = null;
+            };
 
             // Default sections for internal task preparation popup (same as Jira video task sections)
             const INTERNAL_PREP_SECTIONS = [
@@ -60475,6 +60689,7 @@ async function openNewGroupModal() {
                                 <button onclick="${(t.manual || isInternal) ? `openEditTaskModal('${t.id}')` : `openDpEditModal('${t.id}','${t.plannedForUser}','${(t.planData?.date || todayIso())}')`}" class="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-lg transition-colors" title="Edit">
                                     <iconify-icon icon="solar:pen-2-linear" width="16"></iconify-icon>
                                 </button>
+                                ${videoProgressButton(t)}
                                 <button onclick="removeFromDailyPlan('${t.id}', '${t.plannedForUser}')" class="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors" title="Delete from plan">
                                     <iconify-icon icon="solar:trash-bin-trash-linear" width="16"></iconify-icon>
                                 </button>
@@ -71806,6 +72021,45 @@ async function openNewGroupModal() {
             }
         }
     </script>
+    <dialog id="video-progress-dialog" onclose="window.closeVideoProgress()"
+        class="w-[calc(100%-2rem)] max-w-md rounded-2xl bg-white p-5 shadow-2xl backdrop:bg-slate-900/50 dark:bg-slate-900 dark:text-white">
+        <div class="flex items-start justify-between gap-3">
+            <div>
+                <h2 class="font-bold">Video editing progress</h2>
+                <p data-video-title class="mt-1 text-xs text-slate-500"></p>
+            </div>
+            <button type="button" class="rounded-lg border px-3 py-1 text-xs"
+                onclick="this.closest('dialog').close()">Close</button>
+        </div>
+        <div class="mt-4 rounded-xl border border-slate-200 p-3 dark:border-slate-700">
+            <div class="flex justify-between gap-2 text-sm">
+                <span><strong data-video-reported></strong> <span class="text-xs">reported</span></span>
+                <span class="font-medium" data-video-estimate></span>
+            </div>
+            <progress class="mt-2 h-2 w-full accent-indigo-600" max="100" value="0" aria-label="Video progress"></progress>
+            <p class="mt-2 text-xs" data-video-time></p>
+            <p class="mt-1 text-xs text-slate-500" data-video-audit></p>
+        </div>
+        <form class="mt-4" onsubmit="window.saveVideoProgress(event)" hidden>
+            <div class="grid grid-cols-2 gap-3">
+                <label class="text-xs font-semibold">Reported completion (%)
+                    <input name="percent" type="number" min="0" max="100" step="1" placeholder="Optional"
+                        class="mt-1 w-full rounded-lg border border-slate-300 bg-transparent p-2 text-sm">
+                </label>
+                <label class="text-xs font-semibold">Planned editing (minutes)
+                    <input name="minutes" type="number" min="120" step="1" required
+                        class="mt-1 w-full rounded-lg border border-slate-300 bg-transparent p-2 text-sm">
+                </label>
+                <label class="col-span-2 text-xs font-semibold">Expected end time
+                    <input name="expectedEnd" type="datetime-local"
+                        class="mt-1 w-full rounded-lg border border-slate-300 bg-transparent p-2 text-sm">
+                </label>
+            </div>
+            <button type="submit" class="mt-3 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-bold text-white">Save progress</button>
+        </form>
+        <p data-video-message role="status" class="mt-2 text-xs text-slate-600 dark:text-slate-300"></p>
+    </dialog>
+
     <!-- 5:30 Daily Completed Tasks Popup Modal -->
     <dialog id="fiveThirtyPopup"
         class="rounded-3xl shadow-2xl p-0 backdrop:bg-slate-900/50 backdrop:backdrop-blur-sm w-full max-w-md border-0 bg-white z-[10000]"
