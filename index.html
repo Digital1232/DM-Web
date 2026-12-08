@@ -49947,10 +49947,16 @@ async function openNewGroupModal() {
                 const todayIsoKey = todayIso();
                 const viewer = completedPopupEmail(currentUser.email);
                 const cachePrefix = JSON.stringify([todayIsoKey, viewer, isAdminView]);
-                let usersToShow = isAdminView
-                    ? [...allUsersMap.values()].filter(u => u.email && u.email !== '123')
-                        .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
-                    : [currentUser];
+                let usersToShow = [currentUser];
+                if (isAdminView) {
+                    const roster = new Map();
+                    for (const user of [...currentWorkUsers, ...allUsersMap.values()]) {
+                        if (!user?.email || user.email === '123') continue;
+                        roster.set(completedPopupEmail(user.email), user);
+                    }
+                    usersToShow = [...roster.values()].sort((a, b) =>
+                        (a.name || a.email).localeCompare(b.name || b.email));
+                }
 
                 try {
                     for (const key of completedPopupReads.keys()) {
@@ -50130,9 +50136,6 @@ async function openNewGroupModal() {
                     const userEmail = (user.email || '').toLowerCase();
                     const todayItems = buildUserTodayItems(userEmail);
 
-                    // Only skip if no tasks AND this is not a non-admin user
-                    if (!todayItems.length && isAdminView) return;
-
                     const groupedByClient = {};
                     todayItems.forEach(({ task, extraLabel, displayStatus }) => {
                         const client = task.client || 'Other';
@@ -50140,13 +50143,9 @@ async function openNewGroupModal() {
                         groupedByClient[client].push({ task, extraLabel, displayStatus });
                     });
 
-                    // Always add user report for non-admins, even if empty
-                    // For admins, only add if there are tasks
-                    if (!isAdminView || todayItems.length > 0) {
-                        userReports.push({ user, groupedByClient, totalCount: todayItems.length });
-                    }
-
+                    userReports.push({ user, groupedByClient, totalCount: todayItems.length });
                 });
+                userReports.sort((a, b) => Number(b.totalCount > 0) - Number(a.totalCount > 0));
 
                 const statusBadge = (status) => {
                     const s = (status || '').toLowerCase();
@@ -50161,7 +50160,7 @@ async function openNewGroupModal() {
                 };
 
                 const subtitle = isAdminView
-                    ? 'Grouped by user &amp; client – 17:30 daily summary'
+                    ? `${userReports.length} eligible employee${userReports.length === 1 ? '' : 's'} · 17:30 daily summary`
                     : 'Grouped by client – 17:30 daily summary';
 
                 let html = `
@@ -50180,8 +50179,8 @@ async function openNewGroupModal() {
                     <div class="overflow-y-auto max-h-[420px] space-y-4 pr-1 custom-scrollbar">
                 `;
 
-                if (!userReports.length || userReports.every(r => r.totalCount === 0)) {
-                    html += `<p class="text-xs italic text-slate-400 py-8 text-center">No tasks completed today.</p>`;
+                if (!userReports.length) {
+                    html += `<p class="text-xs italic text-slate-400 py-8 text-center">No eligible check-ins today.</p>`;
                 } else {
                     userReports.forEach(({ user, groupedByClient, totalCount }) => {
                         if (isAdminView) {
@@ -50197,7 +50196,7 @@ async function openNewGroupModal() {
                         }
 
                         if (totalCount === 0) {
-                            html += `<p class="text-[10px] italic text-slate-300 pl-2 py-1">No tasks completed today.</p>`;
+                            html += `<p class="text-[10px] italic text-slate-300 pl-2 py-1">No completed tasks recorded today.</p>`;
                         } else {
                             Object.entries(groupedByClient).forEach(([client, list]) => {
                                 html += `
