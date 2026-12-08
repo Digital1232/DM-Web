@@ -16611,7 +16611,7 @@
 
     <script type="module">
         console.log('[Module] Firebase module script starting...');
-        let initializeApp, getDatabase, ref, onValue, onChildAdded, off, set, push, update, remove, onDisconnect, query, orderByChild, orderByKey, equalTo, limitToLast, endAt, endBefore, get;
+        let initializeApp, getDatabase, ref, onValue, onChildAdded, off, set, push, update, remove, onDisconnect, query, orderByChild, orderByKey, equalTo, limitToLast, startAt, endAt, endBefore, get;
         let getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged;
         let getStorage, sRef, uploadBytes, getDownloadURL;
 
@@ -16667,7 +16667,7 @@
                 }
             }
             ({ initializeApp } = fb.app);
-            ({ getDatabase, ref, onValue, onChildAdded, off, set, push, update, remove, onDisconnect, query, orderByChild, orderByKey, equalTo, limitToLast, endAt, endBefore, get } = fb.database);
+            ({ getDatabase, ref, onValue, onChildAdded, off, set, push, update, remove, onDisconnect, query, orderByChild, orderByKey, equalTo, limitToLast, startAt, endAt, endBefore, get } = fb.database);
             ({ getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } = fb.auth);
             ({ getStorage, ref: sRef, uploadBytes, getDownloadURL } = fb.storage);
             console.log('[Module] Firebase imports complete');
@@ -16728,6 +16728,7 @@
             orderByKey = () => ({});
             equalTo = () => ({});
             limitToLast = () => ({});
+            startAt = () => ({});
             endAt = () => ({});
             endBefore = () => ({});
             get = async () => ({ exists: () => false, val: () => null });
@@ -50011,8 +50012,22 @@ async function openNewGroupModal() {
                 }
                 if (!popup.open || popup.completedRequest !== requestId) return;
 
+                let reportTimeLogs = [...todayTimeLogs, ...allTimeLogs];
+                if (isAdminView && usersToShow.length) {
+                    try {
+                        const timeLogSnaps = await readCompletedPopupData(cachePrefix + ':timelogs', () =>
+                            Promise.all(['startTime', 'endTime'].map(field =>
+                                get(query(ref(db, 'worksync/timelogs'), orderByChild(field),
+                                    startAt(todayStartTsVal), endBefore(todayEndTsVal))))));
+                        reportTimeLogs = timeLogSnaps.flatMap(snap => Object.values(snap.val() || {}));
+                    } catch (error) {
+                        console.warn('[CompletedTasks] Using cached time logs:', error);
+                    }
+                }
+                if (!popup.open || popup.completedRequest !== requestId) return;
+
                 const logTaskIdsByUser = new Map();
-                for (const log of Array.isArray(allTimeLogs) ? allTimeLogs : []) {
+                for (const log of reportTimeLogs) {
                     const loggedToday = [log?.startTime, log?.endTime].some(timestamp =>
                         Number(timestamp) >= todayStartTsVal && Number(timestamp) < todayEndTsVal);
                     if (!log?.taskId || !loggedToday) continue;
