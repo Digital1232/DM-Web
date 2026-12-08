@@ -50013,20 +50013,13 @@ async function openNewGroupModal() {
 
                 const logTaskIdsByUser = new Map();
                 for (const log of Array.isArray(allTimeLogs) ? allTimeLogs : []) {
-                    const timestamp = Number(log?.startTime || log?.endTime || 0);
-                    if (!log?.taskId || timestamp < todayStartTsVal || timestamp >= todayEndTsVal) continue;
+                    const loggedToday = [log?.startTime, log?.endTime].some(timestamp =>
+                        Number(timestamp) >= todayStartTsVal && Number(timestamp) < todayEndTsVal);
+                    if (!log?.taskId || !loggedToday) continue;
                     const email = completedPopupEmail(log.userId);
                     if (!logTaskIdsByUser.has(email)) logTaskIdsByUser.set(email, new Set());
                     logTaskIdsByUser.get(email).add(String(log.taskId).trim().toLowerCase());
                 }
-
-                // Instantly sanitize any tasks with contaminated lastCompletedDate from past months
-                (tasks || []).forEach(t => {
-                    if (t && t.lastCompletedDate === todayIsoKey && typeof isCurrentMonthTask === 'function' && !isCurrentMonthTask(t, todayIsoKey)) {
-                        t.lastCompletedDate = null;
-                        delete t.completedAt;
-                    }
-                });
 
                 const buildUserTodayItems = (userEmail) => {
                     const itemMap = new Map();
@@ -50052,10 +50045,6 @@ async function openNewGroupModal() {
                         }
                     };
 
-                    // Gather tasks for userEmail from all pools (tasks, internalTasks, manualTasks, dailyPlans)
-                    const userPlans = typeof getUserDailyPlans === 'function' ? getUserDailyPlans(userEmail) : (dailyPlans[eKey(userEmail)] || {});
-                    const todayIsoKey = (typeof todayIso === 'function' ? todayIso() : new Date(todayStartTsVal).toLocalYMD());
-
                     const pool = [
                         ...(tasks || []),
                         ...(window.internalTasks || []),
@@ -50076,19 +50065,20 @@ async function openNewGroupModal() {
                         const hasUserLogsToday = logTaskIdsByUser.get(completedPopupEmail(userEmail))
                             ?.has(String(t.id).trim().toLowerCase()) || false;
 
+                        const normalizedUser = completedPopupEmail(userEmail);
                         const matches = assigneeMatches(t, userEmail) ||
-                            (t.userId && t.userId.toLowerCase() === userEmail) ||
-                            (t.assigneeEmail && t.assigneeEmail.toLowerCase() === userEmail) ||
+                            [t.userId, t.assigneeEmail, t.plannedForUser].some(email =>
+                                email && completedPopupEmail(email) === normalizedUser) ||
                             hasUserLogsToday;
 
                         if (!matches) return;
 
-                        // Must belong to the current month
-                        const isCurMonth = typeof isCurrentMonthTask === 'function' ? isCurrentMonthTask(t, todayIsoKey) : true;
-                        if (!isCurMonth) return;
-
-                        // STRICT COMPLETION CHECK: Must actually have been completed TODAY
-                        const isTodayTask = wasTaskCompletedInRange(t, todayStartTsVal, todayEndTsVal, hasUserLogsToday);
+                        // Older tasks can count when the completion date proves they were finished today.
+                        const isCurMonth = typeof isCurrentMonthTask !== 'function' || isCurrentMonthTask(t, todayIsoKey);
+                        const candidate = isCurMonth ? t : { ...t, lastCompletedDate: null };
+                        const isTodayTask = wasTaskCompletedInRange(
+                            candidate, todayStartTsVal, todayEndTsVal, isCurMonth && hasUserLogsToday
+                        );
 
                         if (isTodayTask) {
                             userCompletedTasks.push(t);
