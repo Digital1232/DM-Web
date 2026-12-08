@@ -36147,12 +36147,101 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 };
             }
 
+            const videoProgressRecords = new Map();
+
+            function isEditingVideo(task) {
+                return task && isVideoTask(task) && !task.isDiscussionTask && !task.discussionId
+                    && !isMorningLearningTask(task)
+                    && !/^\s*thumbnail\b/i.test(task.issueType || task.type || '')
+                    && !/^\s*thumbnail\s*[-–—:]/i.test(task.desc || task.summary || '');
+            }
+
+            function workingVideoTimer(taskId, editor, now = Date.now()) {
+                if (completedPopupEmail(currentUser?.email) === editor) {
+                    return isCheckedIn && !taskOnHold && !breakStartTime && taskStartTime
+                        && isSameTaskId(taskId, activeTaskId) ? { taskId, start: taskStartTime } : null;
+                }
+                const remote = currentWorkUsers.find(user => completedPopupEmail(user.email) === editor)?.currentTask;
+                const start = Number(remote?.startedAt);
+                return remote?.state === 'working' && start > 0 && start <= now
+                    && new Date(Number(remote.updatedAt || start)).toLocalYMD() === todayIso()
+                    && isSameTaskId(taskId, remote.taskId) ? { taskId, start } : null;
+            }
+
+            function videoProgressRef(taskId, editor) {
+                const key = encodeURIComponent(String(taskId).trim().toUpperCase()).replace(/\./g, '%2E');
+                return ref(db, `worksync/video_progress/${key}/${eKey(editor)}`);
+            }
+
+            function readVideoProgress(taskId, editor) {
+                const target = videoProgressRef(taskId, editor);
+                const key = target.toString();
+                const cached = videoProgressRecords.get(key);
+                if (cached && cached.until > Date.now()) return cached;
+                const entry = { record: cached?.record, until: Date.now() + 30000 };
+                entry.promise = get(target).then(snap => {
+                    entry.record = snap.val() || {};
+                    return entry.record;
+                }).catch(error => {
+                    console.warn('[VideoProgress] Progress read failed:', error);
+                    return entry.record || {};
+                });
+                videoProgressRecords.set(key, entry);
+                return entry;
+            }
+
+            function editingVideoStats(taskId, editor, running, now, record, extraAttendance = []) {
+                const events = [...attendanceEvents.filter(event =>
+                    completedPopupEmail(event.userId || event.userEmail) === editor), ...extraAttendance];
+                if (completedPopupEmail(currentUser?.email) === editor && breakStartTime) {
+                    events.push({ type: 'break_start', timestamp: breakStartTime });
+                }
+                const logs = [...allTimeLogs, ...todayTimeLogs]
+                    .filter(log => completedPopupEmail(log?.userId) === editor);
+                return measureVideoProgress(taskId, logs, events, running, now, record.plannedMinutes, false);
+            }
+
             function videoProgressButton(task) {
-                if (!isVideoTask(task) || task.isDiscussionTask || task.discussionId || isMorningLearningTask(task)) return '';
-                return `<button type="button" data-video-task="${escapeHtml(task.id)}"
-                    onclick="event.stopPropagation(); window.openVideoProgress(this.dataset.videoTask)"
-                    class="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-[10px] font-bold hover:bg-indigo-100"
-                    title="View or update video editing progress">Progress</button>`;
+                if (!isEditingVideo(task) || isTaskCompletedStatus(task.status)) return '';
+                const owner = task.plannedForUser || task.assigneeEmail || task.userId || currentUser?.email;
+                if (!owner) return '';
+                return `<button type="button" hidden data-video-task="${escapeHtml(task.id)}"
+                    data-video-owner="${escapeHtml(owner)}"
+                    onclick="event.stopPropagation(); window.openVideoProgress(this.dataset.videoTask, this.dataset.videoOwner)"
+                    class="one-video-progress" aria-label="Open video editing progress">
+                    <span class="one-video-progress-label"><span>Editing</span><strong data-video-row-percent>—</strong></span>
+                    <progress max="100" value="0" aria-label="Editing progress"></progress>
+                </button>`;
+            }
+
+            let videoProgressRefreshAt = 0;
+            function refreshVideoProgressBars(now = Date.now()) {
+                if (!db || !currentUser) return;
+                const stats = new Map();
+                for (const button of document.querySelectorAll('.one-video-progress')) {
+                    const { videoTask: taskId, videoOwner: owner } = button.dataset;
+                    const editor = completedPopupEmail(owner);
+                    const running = workingVideoTimer(taskId, editor, now);
+                    button.hidden = !running;
+                    if (!running) continue;
+                    const key = JSON.stringify([taskId, editor]);
+                    if (!stats.has(key)) {
+                        const { record } = readVideoProgress(taskId, editor);
+                        const estimate = editingVideoStats(taskId, editor, running, now, record || {}).estimate;
+                        stats.set(key, {
+                            estimate,
+                            percent: Number.isInteger(record?.percent) ? record.percent : estimate,
+                            reported: Number.isInteger(record?.percent),
+                        });
+                    }
+                    const progress = stats.get(key);
+                    button.querySelector('strong').textContent = `${progress.percent}%`;
+                    button.querySelector('progress').value = progress.percent;
+                    button.title = progress.reported
+                        ? `${progress.percent}% reported · ${progress.estimate}% estimated`
+                        : `${progress.estimate}% estimated · Open to report progress`;
+                    button.setAttribute('aria-label', button.title);
+                }
             }
 
             let videoProgressSession = null;
@@ -36162,34 +36251,26 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 if (!session || !dialog.open) return;
                 const { id, editor, record, attendance } = session;
                 const now = Date.now();
-                const task = lookupTaskInfo(id);
-                const self = completedPopupEmail(currentUser?.email) === editor;
-                const remote = currentWorkUsers.find(user => completedPopupEmail(user.email) === editor)?.currentTask;
-                const running = self
-                    ? isCheckedIn && !taskOnHold && !breakStartTime && { taskId: activeTaskId, start: taskStartTime }
-                    : remote?.state === 'working' && new Date(Number(remote.updatedAt || remote.startedAt)).toLocalYMD() === todayIso()
-                        && { taskId: remote.taskId, start: remote.startedAt };
-                const localAttendance = attendanceEvents.filter(event => completedPopupEmail(event.userId || event.userEmail) === editor);
-                const events = [...localAttendance, ...attendance];
-                if (self && breakStartTime) events.push({ type: 'break_start', timestamp: breakStartTime });
-                const logs = [...allTimeLogs, ...todayTimeLogs]
-                    .filter(log => completedPopupEmail(log?.userId) === editor);
-                const done = isTaskCompletedStatus(task?.status);
-                const stats = measureVideoProgress(id, logs, events, running, now, record.plannedMinutes, done);
+                const running = workingVideoTimer(id, editor, now);
+                if (!running) {
+                    dialog.close();
+                    return;
+                }
+                const stats = editingVideoStats(id, editor, running, now, record, attendance);
                 const formatDuration = ms => {
                     const minutes = Math.floor(ms / 60000);
                     return minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes}m`;
                 };
                 const reported = Number.isInteger(record.percent) ? `${record.percent}%` : 'No update yet';
                 dialog.querySelector('[data-video-reported]').textContent = reported;
-                dialog.querySelector('[data-video-estimate]').textContent = done ? 'Completed' : `${stats.estimate}% estimated`;
-                dialog.querySelector('progress').value = done ? 100 : record.percent ?? stats.estimate;
+                dialog.querySelector('[data-video-estimate]').textContent = `${stats.estimate}% estimated`;
+                dialog.querySelector('progress').value = record.percent ?? stats.estimate;
                 const flags = [];
                 if (stats.exceeded) flags.push('Editing time exceeded');
-                if (!done && record.expectedEnd && now >= record.expectedEnd) flags.push('Overdue');
+                if (record.expectedEnd && now >= record.expectedEnd) flags.push('Overdue');
                 dialog.querySelector('[data-video-time]').textContent = [
                     `${formatDuration(stats.activeMs)} edited`,
-                    ...(done ? [] : [`${formatDuration(stats.remainingMs)} planned editing remaining`]),
+                    `${formatDuration(stats.remainingMs)} planned editing remaining`,
                     ...flags,
                 ].join(' · ');
                 const formatStamp = value => new Date(value).toLocaleString();
@@ -36201,15 +36282,15 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 ].filter(Boolean).join(' · ');
             }
 
-            window.openVideoProgress = async function (id) {
+            window.openVideoProgress = async function (id, owner) {
                 const task = lookupTaskInfo(id);
-                if (!currentUser || !db || !task || !isVideoTask(task)) return;
+                if (!currentUser || !db || !isEditingVideo(task) || isTaskCompletedStatus(task.status)) return;
                 const dialog = document.getElementById('video-progress-dialog');
                 if (dialog.open) return;
-                const owner = task.plannedForUser || task.assigneeEmail || task.userId || currentUser.email;
+                owner ||= task.plannedForUser || task.assigneeEmail || task.userId || currentUser.email;
                 const editor = completedPopupEmail(owner);
-                const taskKey = encodeURIComponent(String(id).trim().toUpperCase()).replace(/\./g, '%2E');
-                const progressRef = ref(db, `worksync/video_progress/${taskKey}/${eKey(editor)}`);
+                if (!workingVideoTimer(id, editor)) return;
+                const progressRef = videoProgressRef(id, editor);
                 const form = dialog.querySelector('form');
                 const message = dialog.querySelector('[data-video-message]');
                 const session = { id, editor, progressRef, attendance: [], record: {}, timer: null };
@@ -36228,6 +36309,9 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     const snapshot = await get(progressRef);
                     if (videoProgressSession !== session || !dialog.open) return;
                     session.record = snapshot.val() || {};
+                    videoProgressRecords.set(progressRef.toString(), {
+                        record: session.record, until: Date.now() + 30000, promise: Promise.resolve(session.record),
+                    });
                     form.elements.percent.value = session.record.percent ?? '';
                     form.elements.minutes.value = session.record.plannedMinutes || 120;
                     const due = session.record.expectedEnd ? new Date(session.record.expectedEnd) : null;
@@ -36253,7 +36337,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
             window.saveVideoProgress = async function (event) {
                 event.preventDefault();
                 const session = videoProgressSession;
-                if (!session || !currentUser ||
+                if (!session || !currentUser || !workingVideoTimer(session.id, session.editor) ||
                     !(isAdmin() || completedPopupEmail(currentUser.email) === session.editor)) return;
                 const form = event.currentTarget;
                 if (!form.reportValidity()) return;
@@ -36277,7 +36361,11 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     await update(session.progressRef, updateData);
                     if (videoProgressSession !== session) return;
                     session.record = updateData;
+                    videoProgressRecords.set(session.progressRef.toString(), {
+                        record: updateData, until: Date.now() + 30000, promise: Promise.resolve(updateData),
+                    });
                     renderVideoProgress();
+                    refreshVideoProgressBars();
                     message.textContent = 'Progress saved.';
                 } catch (error) {
                     console.error('[VideoProgress] Save failed:', error);
@@ -38954,6 +39042,11 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
             }
 
             function updateLiveBoardTimers() {
+                const now = Date.now();
+                if (now - videoProgressRefreshAt >= 3000) {
+                    videoProgressRefreshAt = now;
+                    refreshVideoProgressBars(now);
+                }
                 const timers = document.querySelectorAll('.live-task-timer');
                 timers.forEach(el => {
                     const startedAt = parseInt(el.dataset.started);
@@ -72021,22 +72114,50 @@ async function openNewGroupModal() {
             }
         }
     </script>
+    <style>
+        .one-video-progress[hidden] { display: none; }
+        .one-video-progress {
+            width: 7rem; padding: .42rem .55rem; border-radius: .75rem;
+            border: 1px solid #dfe5ff; background: #f5f7ff; color: #343389;
+            text-align: left; flex-shrink: 0; transition: background .15s, border-color .15s;
+        }
+        .one-video-progress:hover { background: #eeefff; border-color: #a5b4fc; }
+        .one-video-progress:focus-visible { outline: 2px solid #4f46e5; outline-offset: 2px; }
+        .one-video-progress-label { display: flex; justify-content: space-between; font-size: .68rem; font-weight: 650; }
+        .one-video-dialog .one-video-metrics { background: #f5f7ff; }
+        .dark .one-video-dialog .one-video-metrics { background: #1e2547; }
+        .one-video-progress progress, .one-video-dialog progress {
+            display: block; width: 100%; height: .36rem; border: 0;
+            border-radius: 999px; overflow: hidden; background: #dce4fb; color: #4f46e5;
+        }
+        .one-video-progress progress { margin-top: .3rem; }
+        .one-video-dialog progress { height: .6rem; }
+        .one-video-progress progress::-webkit-progress-bar, .one-video-dialog progress::-webkit-progress-bar {
+            background: #dce4fb; border-radius: 999px;
+        }
+        .one-video-progress progress::-webkit-progress-value, .one-video-dialog progress::-webkit-progress-value {
+            background: linear-gradient(90deg, #4f46e5, #7768e8); border-radius: 999px;
+        }
+        .one-video-progress progress::-moz-progress-bar, .one-video-dialog progress::-moz-progress-bar {
+            background: #4f46e5; border-radius: 999px;
+        }
+    </style>
     <dialog id="video-progress-dialog" onclose="window.closeVideoProgress()"
-        class="w-[calc(100%-2rem)] max-w-md rounded-2xl bg-white p-5 shadow-2xl backdrop:bg-slate-900/50 dark:bg-slate-900 dark:text-white">
+        class="one-video-dialog w-[calc(100%-2rem)] max-w-md rounded-2xl bg-white p-5 shadow-2xl backdrop:bg-slate-900/50 dark:bg-slate-900 dark:text-white" aria-labelledby="video-progress-heading">
         <div class="flex items-start justify-between gap-3">
             <div>
-                <h2 class="font-bold">Video editing progress</h2>
+                <h2 class="text-lg font-black" id="video-progress-heading">Video editing progress</h2>
                 <p data-video-title class="mt-1 text-xs text-slate-500"></p>
             </div>
             <button type="button" class="rounded-lg border px-3 py-1 text-xs"
                 onclick="this.closest('dialog').close()">Close</button>
         </div>
-        <div class="mt-4 rounded-xl border border-slate-200 p-3 dark:border-slate-700">
+        <div class="one-video-metrics mt-4 rounded-2xl border border-slate-200 p-4 dark:border-slate-700">
             <div class="flex justify-between gap-2 text-sm">
-                <span><strong data-video-reported></strong> <span class="text-xs">reported</span></span>
+                <span><strong class="text-lg" data-video-reported></strong> <span class="text-xs">reported</span></span>
                 <span class="font-medium" data-video-estimate></span>
             </div>
-            <progress class="mt-2 h-2 w-full accent-indigo-600" max="100" value="0" aria-label="Video progress"></progress>
+            <progress class="mt-3 w-full" max="100" value="0" aria-label="Video progress"></progress>
             <p class="mt-2 text-xs" data-video-time></p>
             <p class="mt-1 text-xs text-slate-500" data-video-audit></p>
         </div>
