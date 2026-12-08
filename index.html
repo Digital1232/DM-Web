@@ -18559,7 +18559,8 @@
 
             function isDailyPlanCompletedTask(status, userEmail = null) {
                 if (!status) return false;
-                const s = String(status).trim().toLowerCase();
+                const rawStatus = String(status).trim().replace(/\s+/g, ' ').toLowerCase();
+                const s = rawStatus === 'client send' ? 'client sent' : rawStatus;
                 const normUser = (userEmail || '').toLowerCase();
                 const isAjith = typeof AJITH_EMAILS !== 'undefined'
                     ? (AJITH_EMAILS.some(e => normUser.includes(e.split('@')[0])) || normUser.includes('ajith'))
@@ -20771,6 +20772,72 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 return plannedTasks.filter(pt => typeof isLearningTask === 'function' ? !isLearningTask(pt) : true);
             }
 
+            function dailyPlanTaskMap() {
+                const taskMap = new Map();
+                // The actively synced task list takes priority over legacy snapshots.
+                for (const task of [...(window.allTasks || []), ...(tasks || [])]) {
+                    if (!task?.id) continue;
+                    const key = String(task.id).trim().toLowerCase();
+                    if (task.isLiveStandIn && taskMap.has(key)) continue;
+                    taskMap.set(key, task);
+                }
+                return taskMap;
+            }
+
+            const dailyPlanStatusCheckedAt = new Map();
+
+            function dailyPlanJiraKey(task) {
+                if (!task || task.manual || task.taskType === 'internal' || task.isLiveStandIn) return '';
+                const key = String(task.jiraId || task.jiraKey || task.id || '').trim().toUpperCase();
+                return /^[A-Z][A-Z0-9_]*-\d+$/.test(key) && !isInternalTask(task) ? key : '';
+            }
+
+            async function refreshDailyPlanIssueStatuses(rows) {
+                if (!currentUser) return;
+                const now = Date.now();
+                const viewer = currentUser.email;
+                const requested = new Map();
+                for (const row of rows) {
+                    const key = dailyPlanJiraKey(row);
+                    if (!key || now - (dailyPlanStatusCheckedAt.get(key) || 0) < 60000) continue;
+                    dailyPlanStatusCheckedAt.set(key, now);
+                    requested.set(key, row.status);
+                }
+                if (!requested.size) return;
+                const keys = [...requested.keys()];
+                let changed = false;
+                for (let offset = 0; offset < keys.length; offset += 40) {
+                    const batch = keys.slice(offset, offset + 40);
+                    try {
+                        const issues = await fetchAllJiraIssues('key in (' + batch.join(',') + ')', 'status,resolutiondate');
+                        if (currentUser?.email !== viewer) return;
+                        const currentTasks = dailyPlanTaskMap();
+                        for (const issue of issues) {
+                            const key = String(issue.key || '').toUpperCase();
+                            const status = issue.fields?.status?.name;
+                            if (!status || !requested.has(key)) continue;
+                            const task = currentTasks.get(key.toLowerCase());
+                            if (task && task.status === requested.get(key) && task.status !== status) {
+                                task.status = status;
+                                task.resolutiondate = issue.fields.resolutiondate || null;
+                                changed = true;
+                            }
+                            if (typeof strategyEvents !== 'undefined') {
+                                for (const event of Object.values(strategyEvents || {})) {
+                                    if (String(event?.jiraId || event?.jiraTaskId || '').toUpperCase() !== key
+                                        || event.status !== requested.get(key) || event.status === status) continue;
+                                    event.status = status;
+                                    changed = true;
+                                }
+                            }
+                        }
+                    } catch (error) {
+                        console.warn('[DailyPlan] Jira status refresh failed:', error);
+                    }
+                }
+                if (changed) renderDailyPlan();
+            }
+
             function collectDailyPlanTasksForUser(userEmail, dateStr) {
                 const selectedDate = new Date(dateStr);
                 selectedDate.setHours(0, 0, 0, 0);
@@ -20795,12 +20862,8 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 }
 
                 // Fast O(1) task lookup map
-                const allTasksList = window.allTasks || tasks || [];
-                const taskMap = new Map();
-                for (let i = 0; i < allTasksList.length; i++) {
-                    const t = allTasksList[i];
-                    if (t && t.id) taskMap.set(t.id.trim().toLowerCase(), t);
-                }
+                const taskMap = dailyPlanTaskMap();
+                const allTasksList = [...taskMap.values()];
 
                 const removedTaskIds = new Set();
                 const rescheduledFutureTaskIds = new Set();
@@ -20969,7 +21032,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 if (activeTaskId && currentUser && currentUser.email && currentUser.email.toLowerCase() === userEmail.toLowerCase()) {
                     const activeTidLower = String(activeTaskId).trim().toLowerCase();
                     const runningTask = !removedTaskIds.has(activeTidLower) ? taskMap.get(activeTidLower) : null;
-                    if (runningTask && !plannedTasks.some(pt => pt.id === runningTask.id)) {
+                    if (runningTask && isDailyPlanBeforeQcStatus(runningTask.status, userEmail) && !plannedTasks.some(pt => pt.id === runningTask.id)) {
                         plannedTasks.unshift({
                             ...runningTask,
                             planData: { date: dateStr },
@@ -59969,10 +60032,7 @@ async function openNewGroupModal() {
                     uniquePlans = uniquePlans.filter(t => isDailyPlanCompletedTask(t.status, t.plannedForUser));
                 } else if (dpFilter === 'active') {
                     // Filter for active/pending Pre-QC tasks only
-                    uniquePlans = uniquePlans.filter(t => {
-                        if (activeTaskId && t.id === activeTaskId) return true;
-                        return isDailyPlanBeforeQcStatus(t.status, t.plannedForUser);
-                    });
+                    uniquePlans = uniquePlans.filter(t => isDailyPlanBeforeQcStatus(t.status, t.plannedForUser));
                 } else if (dpFilter === 'carryover') {
                     uniquePlans = uniquePlans.filter(t => t.isCarryOver && isDailyPlanBeforeQcStatus(t.status, t.plannedForUser));
                 } else if (dpFilter === 'thumbnails') {
@@ -60002,7 +60062,6 @@ async function openNewGroupModal() {
                     // Default / 'all' view: Only show active tasks before Quality Check (Pre-QC)
                     // Tasks moved to Quality Check, Done, or Completed are hidden from default view (accessible under 'Completed' tab)
                     uniquePlans = uniquePlans.filter(t => {
-                        if (activeTaskId && t.id === activeTaskId) return true;
                         const s = (t.status || '').toLowerCase().trim();
                         if (s === 'done' || s === 'completed' || isDone(t.status) || isInternalDone(t.status) || isDailyPlanCompletedTask(t.status, t.plannedForUser)) {
                             return false;
@@ -60657,6 +60716,7 @@ async function openNewGroupModal() {
 
                 // Pass pre-collected allPlans to avoid re-scanning all users and tasks
                 let uniquePlans = collectDailyPlanRowsForView(allPlans);
+                void refreshDailyPlanIssueStatuses(uniquePlans);
 
                 // Search query filter
                 if (dpSearchQuery) {
