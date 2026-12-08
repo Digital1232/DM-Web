@@ -3,7 +3,7 @@
  * Provides offline shell support, asset caching, and PWABuilder / TWA compliance.
  */
 
-const CACHE_NAME = 'onedesk-pwa-v1.1.47';
+const CACHE_NAME = 'onedesk-pwa-v1.1.48';
 
 // Core shell assets to pre-cache
 const PRECACHE_ASSETS = [
@@ -65,10 +65,14 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-First with Cache Fallback
+  // Network-First with 6s timeout + Cache Fallback
   event.respondWith(
-    fetch(event.request)
-      .then((networkResponse) => {
+    (async () => {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timeoutId = controller ? setTimeout(() => controller.abort(), 6000) : null;
+      try {
+        const networkResponse = await fetch(event.request, controller ? { signal: controller.signal } : undefined);
+        if (timeoutId) clearTimeout(timeoutId);
         if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
           const responseClone = networkResponse.clone();
           caches.open(CACHE_NAME).then((cache) => {
@@ -76,8 +80,8 @@ self.addEventListener('fetch', (event) => {
           });
         }
         return networkResponse;
-      })
-      .catch(async () => {
+      } catch (err) {
+        if (timeoutId) clearTimeout(timeoutId);
         const cachedResponse = await caches.match(event.request);
         if (cachedResponse) {
           return cachedResponse;
@@ -95,7 +99,8 @@ self.addEventListener('fetch', (event) => {
           statusText: 'Service Unavailable',
           headers: { 'Content-Type': 'text/plain' }
         });
-      })
+      }
+    })()
   );
 });
 

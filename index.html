@@ -3104,19 +3104,41 @@
     <script>
         try {
             const cachedUser = localStorage.getItem('worksync_user');
-            if (cachedUser) {
+            const parsedUser = cachedUser ? JSON.parse(cachedUser) : null;
+            if (parsedUser && parsedUser.email) {
                 document.documentElement.classList.add('has-user');
                 document.documentElement.classList.remove('no-user');
                 document.documentElement.classList.remove('auth-pending');
             } else {
+                if (cachedUser) localStorage.removeItem('worksync_user');
                 document.documentElement.classList.add('no-user');
                 document.documentElement.classList.remove('has-user');
                 document.documentElement.classList.remove('auth-pending');
             }
         } catch (e) {
+            try { localStorage.removeItem('worksync_user'); } catch (_) {}
             document.documentElement.classList.add('no-user');
+            document.documentElement.classList.remove('has-user');
+            document.documentElement.classList.remove('auth-pending');
         }
         window.apSelectedTasks = window.apSelectedTasks || new Set();
+
+        // Watchdog: never leave users trapped on #loading-view if the module script hangs or fails
+        setTimeout(function () {
+            var root = document.documentElement;
+            if (!root.classList.contains('app-ready') && (root.classList.contains('has-user') || root.classList.contains('auth-pending'))) {
+                console.warn('[BootWatchdog] App did not become ready within 15s; releasing loading screen');
+                root.classList.remove('has-user', 'auth-pending');
+                root.classList.add('no-user');
+                var lv = document.getElementById('loading-view');
+                if (lv) {
+                    lv.classList.add('hidden');
+                    lv.style.display = 'none';
+                }
+                var loginView = document.getElementById('login-view');
+                if (loginView) loginView.classList.remove('hidden');
+            }
+        }, 15000);
     </script>
 
     <script>
@@ -16594,7 +16616,7 @@
         let getStorage, sRef, uploadBytes, getDownloadURL;
 
         // Helper: import with timeout to prevent indefinite hanging on slow/blocked CDN
-        function importWithTimeout(url, timeoutMs = 15000) {
+        function importWithTimeout(url, timeoutMs = 8000) {
             return Promise.race([
                 import(url),
                 new Promise((_, reject) => setTimeout(() => reject(new Error(`Import timed out after ${timeoutMs}ms: ${url}`)), timeoutMs))
@@ -16609,17 +16631,21 @@
 
         async function loadFirebaseFromCDN(baseUrl, isEsm = false) {
             if (isEsm) {
-                // jsDelivr +esm uses a single entry point pattern
-                const fb = await importWithTimeout(`https://cdn.jsdelivr.net/npm/firebase@${FIREBASE_VERSION}/app/+esm`);
-                const fbDb = await importWithTimeout(`https://cdn.jsdelivr.net/npm/firebase@${FIREBASE_VERSION}/database/+esm`);
-                const fbAuth = await importWithTimeout(`https://cdn.jsdelivr.net/npm/firebase@${FIREBASE_VERSION}/auth/+esm`);
-                const fbStorage = await importWithTimeout(`https://cdn.jsdelivr.net/npm/firebase@${FIREBASE_VERSION}/storage/+esm`);
+                // jsDelivr +esm uses a single entry point pattern (load in parallel)
+                const [fb, fbDb, fbAuth, fbStorage] = await Promise.all([
+                    importWithTimeout(`https://cdn.jsdelivr.net/npm/firebase@${FIREBASE_VERSION}/app/+esm`),
+                    importWithTimeout(`https://cdn.jsdelivr.net/npm/firebase@${FIREBASE_VERSION}/database/+esm`),
+                    importWithTimeout(`https://cdn.jsdelivr.net/npm/firebase@${FIREBASE_VERSION}/auth/+esm`),
+                    importWithTimeout(`https://cdn.jsdelivr.net/npm/firebase@${FIREBASE_VERSION}/storage/+esm`)
+                ]);
                 return { app: fb, database: fbDb, auth: fbAuth, storage: fbStorage };
             }
-            const app = await importWithTimeout(`${baseUrl}/firebase-app.js`);
-            const database = await importWithTimeout(`${baseUrl}/firebase-database.js`);
-            const auth = await importWithTimeout(`${baseUrl}/firebase-auth.js`);
-            const storage = await importWithTimeout(`${baseUrl}/firebase-storage.js`);
+            const [app, database, auth, storage] = await Promise.all([
+                importWithTimeout(`${baseUrl}/firebase-app.js`),
+                importWithTimeout(`${baseUrl}/firebase-database.js`),
+                importWithTimeout(`${baseUrl}/firebase-auth.js`),
+                importWithTimeout(`${baseUrl}/firebase-storage.js`)
+            ]);
             return { app, database, auth, storage };
         }
 
@@ -16664,8 +16690,13 @@
             }
 
             if (typeof hideInitialLoading === 'function') hideInitialLoading();
-            document.documentElement.classList.remove('auth-pending');
-            document.getElementById('loading-view')?.classList.add('hidden');
+            document.documentElement.classList.remove('auth-pending', 'has-user', 'app-ready');
+            document.documentElement.classList.add('no-user');
+            const loadingEl = document.getElementById('loading-view');
+            if (loadingEl) {
+                loadingEl.classList.add('hidden');
+                loadingEl.style.display = 'none';
+            }
             document.getElementById('login-view')?.classList.remove('hidden');
             const errorMsg = 'Unable to connect to server. Please check your internet connection and try refreshing the page.';
             // Show a toast-style notification instead of blocking alert
@@ -17730,7 +17761,10 @@
             try {
                 const cachedUser = localStorage.getItem('worksync_user');
                 if (cachedUser) {
-                    currentUser = JSON.parse(cachedUser);
+                    const parsed = JSON.parse(cachedUser);
+                    if (parsed && parsed.email) {
+                        currentUser = parsed;
+                    }
                 }
             } catch (e) {
                 console.error("FCP: Failed to restore currentUser from localStorage:", e);
