@@ -337,7 +337,7 @@ describe('Strategy Calendar Video Event - Single Thumbnail Creation', () => {
         expect(thumbnailCreations).toHaveLength(1);
         expect(thumbnailCreations[0].payload.fields.parent.key).toBe(parentCreations[0].key);
         expect(thumbnailCreations[0].payload.fields.summary).toBe('Thumbnail – Launch Promo Reel');
-        expect(dailyPlanSets.some(d => d.path.includes(thumbnailCreations[0].key))).toBe(true);
+        expect(dailyPlanSets.some(d => d.path.includes(thumbnailCreations[0].key))).toBe(false);
     });
 
     it('deduplicates concurrent checkAndCreateThumbnailSubTask calls for the same parent video task', async () => {
@@ -404,10 +404,14 @@ describe('Strategy Calendar Video Event - Single Thumbnail Creation', () => {
             })
         });
 
-        await ctx.checkAndCreateThumbnailSubTask(parentTask, 'barathvilpower@gmail.com', true);
+        await ctx.checkAndCreateThumbnailSubTask(parentTask, 'barathvilpower@gmail.com', true, {
+            assignToDailyPlan: true,
+            planDate: '2026-12-08',
+            requireVideoEditor: true
+        });
 
         expect(createdIssues).toHaveLength(0);
-        expect(dailyPlanSets.some(d => d.path.includes('DEC-401'))).toBe(true);
+        expect(dailyPlanSets.some(d => d.path.includes('DEC-401') && d.data?.date === '2026-12-08')).toBe(true);
     });
 
     it('creates at most ONE thumbnail subtask when linking an existing Jira task with Video format and Thumbnail Waiting status', async () => {
@@ -468,5 +472,53 @@ describe('Strategy Calendar Video Event - Single Thumbnail Creation', () => {
         await ctx.checkAndCreateThumbnailSubTask(childSubtask, 'barathvilpower@gmail.com', true);
 
         expect(createdIssues).toHaveLength(0);
+    });
+
+    it('assigns thumbnail to Karthika Daily Plan for the selected plan date when assigning a video to a video editor, and skips non-video editors', async () => {
+        const parentTask = {
+            id: 'DEC-700',
+            desc: 'Product Demo Video',
+            summary: 'Product Demo Video',
+            status: 'To Do',
+            assigneeEmail: 'barathvilpower@gmail.com',
+            format: 'Video',
+            duedate: '2026-12-12',
+            manual: false,
+            taskType: 'jira'
+        };
+        const thumbSubtask = {
+            id: 'DEC-701',
+            parentId: 'DEC-700',
+            desc: 'Thumbnail – Product Demo Video',
+            summary: 'Thumbnail – Product Demo Video',
+            status: 'To Do',
+            assigneeEmail: 'karthikavilpower@gmail.com',
+            issueType: 'Sub-task',
+            manual: false,
+            taskType: 'jira'
+        };
+
+        const { ctx, createdIssues, dailyPlanSets } = buildStrategyThumbnailHarness({
+            initialTasks: [parentTask, thumbSubtask]
+        });
+
+        // Assigning to a non-video editor in Daily Plan should NOT assign thumbnail to Karthika
+        await ctx.checkAndCreateThumbnailSubTask(parentTask, 'snehavilpower@gmail.com', true, {
+            assignToDailyPlan: true,
+            planDate: '2026-12-09',
+            requireVideoEditor: true
+        });
+        expect(dailyPlanSets).toHaveLength(0);
+
+        // Assigning to a video editor in Daily Plan SHOULD assign thumbnail to Karthika for that plan date
+        await ctx.checkAndCreateThumbnailSubTask(parentTask, 'barathvilpower@gmail.com', true, {
+            assignToDailyPlan: true,
+            planDate: '2026-12-09',
+            requireVideoEditor: true
+        });
+        expect(createdIssues).toHaveLength(0);
+        expect(dailyPlanSets).toHaveLength(1);
+        expect(dailyPlanSets[0].path).toBe('worksync/daily_plans/karthikavilpower_gmail_com/DEC-701');
+        expect(dailyPlanSets[0].data.date).toBe('2026-12-09');
     });
 });

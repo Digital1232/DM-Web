@@ -20700,7 +20700,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         const s = (task.status || '').trim().toLowerCase();
                         const isThumb = typeof isActualThumbnailTask === 'function' ? isActualThumbnailTask(task) : false;
                         const isRework = s.includes('rework');
-                        const statusMatch = DAILY_PLAN_AUTO_INCLUDE_STATUSES.some(st => st.toLowerCase() === s) || isThumb || isRework;
+                        const statusMatch = DAILY_PLAN_AUTO_INCLUDE_STATUSES.some(st => st.toLowerCase() === s) || isRework;
                         // Karthika only auto-matches actual thumbnail tasks, NEVER a main video task!
                         const userMatch = assigneeMatches(task, userEmail) || (isKarthikaCollector && isThumb);
                         return statusMatch && userMatch;
@@ -20886,7 +20886,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     }
 
                     // Condition B: DAILY_PLAN_AUTO_INCLUDE_STATUSES (current-month Jira tasks only)
-                    const isJiraAutoStatus = DAILY_PLAN_AUTO_INCLUDE_STATUSES.some(s => s.toLowerCase() === taskStatusLower) || isThumbnailTask || isReworkTask;
+                    const isJiraAutoStatus = DAILY_PLAN_AUTO_INCLUDE_STATUSES.some(s => s.toLowerCase() === taskStatusLower) || isReworkTask;
                     if (!shouldAutoInclude && isJiraAutoStatus && _isCurrentMonthJiraTask(task)) {
                         // Thumbnail Waiting and Rework tasks MUST always be auto-included regardless of future duedates
                         if (isThumbnailTask || isReworkTask || !task.duedate) {
@@ -62868,7 +62868,7 @@ async function openNewGroupModal() {
                         if (newStatus.toLowerCase() === 'thumbnail waiting' && oldStatus.toLowerCase() !== 'thumbnail waiting') {
                             sendThumbnailNotification(task, currentUser?.name || currentUser?.email || 'Unknown');
                             if (typeof checkAndCreateThumbnailSubTask === 'function') {
-                                checkAndCreateThumbnailSubTask(task, task.assigneeEmail || currentUser?.email);
+                                checkAndCreateThumbnailSubTask(task, task.assigneeEmail || currentUser?.email, false, { assignToDailyPlan: true });
                             }
                         }
                         if (isReworkStatus(newStatus) || isQcStatus(newStatus)) {
@@ -62909,7 +62909,7 @@ async function openNewGroupModal() {
                         if (newStatus.toLowerCase() === 'thumbnail waiting' && oldStatus.toLowerCase() !== 'thumbnail waiting') {
                             sendThumbnailNotification(task, currentUser?.name || currentUser?.email || 'Unknown');
                             if (typeof checkAndCreateThumbnailSubTask === 'function') {
-                                checkAndCreateThumbnailSubTask(task, task.assigneeEmail || currentUser?.email);
+                                checkAndCreateThumbnailSubTask(task, task.assigneeEmail || currentUser?.email, false, { assignToDailyPlan: true });
                             }
                         }
                         if (isReworkStatus(newStatus) || isQcStatus(newStatus)) {
@@ -63398,9 +63398,13 @@ async function openNewGroupModal() {
                             }
                             if (!task) return;
 
-                            // Trigger thumbnail subtask auto assign to Karthika if assigned to a video editor
-                            if (userEmail && userEmail !== task.assigneeEmail) {
-                                await checkAndCreateThumbnailSubTask(task, userEmail, true);
+                            // Trigger thumbnail subtask auto assign to Karthika's Daily Plan when assigning a video task to a video editor
+                            if (userEmail) {
+                                await checkAndCreateThumbnailSubTask(task, userEmail, true, {
+                                    assignToDailyPlan: true,
+                                    planDate: date,
+                                    requireVideoEditor: true
+                                });
                             }
 
                             if (isJiraCloudTask(task)) {
@@ -63499,8 +63503,12 @@ async function openNewGroupModal() {
                 }
             }
 
-            async function checkAndCreateThumbnailSubTask(task, newAssigneeEmail, skipRender = false) {
+            async function checkAndCreateThumbnailSubTask(task, newAssigneeEmail, skipRender = false, options = {}) {
                 if (!task) return;
+                const assignToDailyPlan = options?.assignToDailyPlan === true;
+                const planDate = options?.planDate || (typeof todayIso === 'function' ? todayIso() : new Date().toISOString().slice(0, 10));
+                const requireVideoEditor = options?.requireVideoEditor === true;
+
                 const videoEditors = [
                     'barathvilpower@gmail.com',
                     'muthuvilpower@gmail.com',
@@ -63511,11 +63519,13 @@ async function openNewGroupModal() {
                     'alexvilpower@gmail.com',
                 ];
 
+                const deliverableType = typeof getTaskDeliverableType === 'function' ? getTaskDeliverableType(task) : '';
                 const emailToCheck = (newAssigneeEmail || task.assigneeEmail || '').toLowerCase();
-                const isVideoEditor = emailToCheck && videoEditors.includes(emailToCheck);
+                const isVideoEditor = !!(emailToCheck && videoEditors.includes(emailToCheck));
                 const isThumbnailWaiting = (task.status || '').toLowerCase().trim() === 'thumbnail waiting';
-                const isVideoTask = (task.format || '').toLowerCase().includes('video') || (typeof getTaskDeliverableType === 'function' && getTaskDeliverableType(task) === 'video');
+                const isVideoTask = (task.format || '').toLowerCase().includes('video') || deliverableType === 'video';
 
+                if (requireVideoEditor && (!isVideoEditor || deliverableType === 'poster')) return;
                 if (!isVideoEditor && !isThumbnailWaiting && !isVideoTask) return;
 
                 // Never create a thumbnail subtask under another subtask
@@ -63581,16 +63591,22 @@ async function openNewGroupModal() {
                     }
                 }
 
-                if (thumbnailJiraTask) {
+                if (thumbnailJiraTask && assignToDailyPlan) {
                     try {
                         thumbnailJiraTask.assigneeEmail = targetKarthikaEmail;
                         thumbnailJiraTask.assignee = karthikaName;
-                        const dpRef = ref(db, `worksync/daily_plans/${eKey(targetKarthikaEmail)}/${thumbnailJiraTask.id}`);
-                        await set(dpRef, {
-                            date: todayIso(),
+                        const karthikaKey = eKey(targetKarthikaEmail);
+                        const planEntry = {
+                            date: planDate,
                             assignedBy: currentUser?.email || 'System',
                             assignedAt: Date.now()
-                        });
+                        };
+                        if (typeof dailyPlans !== 'undefined' && dailyPlans) {
+                            if (!dailyPlans[karthikaKey]) dailyPlans[karthikaKey] = {};
+                            dailyPlans[karthikaKey][thumbnailJiraTask.id] = planEntry;
+                        }
+                        const dpRef = ref(db, `worksync/daily_plans/${karthikaKey}/${thumbnailJiraTask.id}`);
+                        await set(dpRef, planEntry);
 
                         if (!skipRender) {
                             if (typeof activeView !== 'undefined' && (activeView === 'dailyplan' || (typeof isDailyPlanTabActive === 'function' && isDailyPlanTabActive()))) {

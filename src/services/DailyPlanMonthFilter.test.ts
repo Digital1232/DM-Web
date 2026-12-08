@@ -270,6 +270,15 @@ describe('Daily Plan Month Scoping & December Task Visibility', () => {
                     duedate: '2026-12-05'
                 },
                 {
+                    id: 'DEC-1851',
+                    desc: 'Thumbnail - New Video To Do',
+                    status: 'To Do',
+                    client: 'IVN',
+                    assignee: 'Karthika',
+                    assigneeEmail: 'karthikavilpower@gmail.com',
+                    duedate: '2026-12-05'
+                },
+                {
                     id: 'NOV-400',
                     desc: 'Old Nov Thumbnail',
                     status: 'Thumbnail Waiting',
@@ -301,6 +310,7 @@ describe('Daily Plan Month Scoping & December Task Visibility', () => {
 
             expect(ids).toContain('DEC-1822');
             expect(ids).toContain('DEC-1850');
+            expect(ids).not.toContain('DEC-1851');
             expect(ids).not.toContain('SEP-1188');
             expect(ids).not.toContain('NOV-400');
         });
