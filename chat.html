@@ -2222,11 +2222,18 @@ let AVATAR_MAX_PX = 256;
                 if (!('Notification' in window)) return;
                 if (Notification.permission !== 'granted') return;
 
+                const resolvedIcon = (() => { try { return new URL('img/Fav-Icon.png', location.href).href; } catch (e) { return 'img/Fav-Icon.png'; } })();
                 const defaultOptions = {
-                    icon: 'img/Fav-Icon.png',
-                    badge: 'img/Fav-Icon.png',
+                    icon: resolvedIcon,
+                    badge: resolvedIcon,
                     ...options
                 };
+                if (defaultOptions.icon && !/^https?:|^data:/.test(defaultOptions.icon)) {
+                    try { defaultOptions.icon = new URL(defaultOptions.icon, location.href).href; } catch (e) { }
+                }
+                if (defaultOptions.badge && !/^https?:|^data:/.test(defaultOptions.badge)) {
+                    try { defaultOptions.badge = new URL(defaultOptions.badge, location.href).href; } catch (e) { }
+                }
 
                 let swShown = false;
                 if ('serviceWorker' in navigator) {
@@ -2408,21 +2415,6 @@ let AVATAR_MAX_PX = 256;
                         profilePicture: conv?.profilePicture || ''
                     }
                 }, openAction);
-
-                // If PushManager trigger exists, send push notification
-                if (window.PushManager && typeof window.PushManager.triggerPushNotification === 'function') {
-                    try {
-                        const recipientKey = convId.startsWith('dm_') ? convId.replace('dm_', '').replace(eKey(currentUser.email), '').replace(/^_|_$/g, '') : null;
-                        if (recipientKey) {
-                            window.PushManager.triggerPushNotification({
-                                userKey: recipientKey,
-                                title: title,
-                                body: msg.text || 'New message',
-                                data: { convId, senderEmail: msg.senderEmail, view: 'chat' }
-                            });
-                        }
-                    } catch (e) { }
-                }
             }
             window.notifyIncomingMessage = notifyIncomingMessage;
 
@@ -5613,6 +5605,19 @@ let AVATAR_MAX_PX = 256;
                     }
                     await Promise.all(updates);
 
+                    if (window.PushManager && typeof window.PushManager.notifyChatRecipients === 'function') {
+                        const convObj = (typeof chatConversations !== 'undefined' && chatConversations) ? chatConversations[targetConvId] : null;
+                        window.PushManager.notifyChatRecipients({
+                            convId: targetConvId,
+                            conv: convObj,
+                            senderEmail: currentUser.email,
+                            senderName: currentUser.name || currentUser.email,
+                            text: savedText,
+                            attachmentName: payload.attachmentName,
+                            attachmentsCount: payload.attachments ? payload.attachments.length : 0
+                        });
+                    }
+
                     // Mark conversation as read for sender
                     const senderKey = eKey(currentUser.email);
                     const storedLastSeenKey = 'worksync_last_read_' + senderKey;
@@ -6042,6 +6047,7 @@ let AVATAR_MAX_PX = 256;
         window.toast = toast;
         window.toggleDarkModeTheme = toggleDarkModeTheme;
     </script>
+    <script src="js/push-notifications.js"></script>
     <script defer src="js/december-snow.js"></script>
 </body>
 </html>

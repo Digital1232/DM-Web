@@ -84,22 +84,36 @@
          */
         async saveTokenToFirebase(token) {
             try {
+                if (token) this.currentToken = token;
+                const activeToken = token || this.currentToken;
                 const currentUser = window.currentUser || (window.auth && window.auth.currentUser);
-                if (!currentUser || !token) return;
+                if (!currentUser || !currentUser.email || !activeToken) return false;
 
-                const userKey = currentUser.uid || (currentUser.email ? currentUser.email.replace(/[.@]/g, '_') : 'anonymous');
+                // Match eKey(email) used by all triggerPushNotification callers & api/send-push.js
+                const userKey = currentUser.email.toLowerCase().replace(/[.@]/g, '_');
                 if (window.db && window.rtdb && typeof window.rtdb.ref === 'function' && typeof window.rtdb.set === 'function') {
-                    const tokenPath = `worksync/fcm_tokens/${userKey}/${token.replace(/[.#$[\]]/g, '_')}`;
+                    const tokenPath = `worksync/fcm_tokens/${userKey}/${activeToken.replace(/[.#$[\]]/g, '_')}`;
                     await window.rtdb.set(window.rtdb.ref(window.db, tokenPath), {
-                        token: token,
+                        token: activeToken,
                         updatedAt: Date.now(),
                         platform: 'android',
                         userEmail: currentUser.email || ''
                     });
                     console.log('[PushManager] Device token stored in Firebase for user:', userKey);
+                    return true;
                 }
             } catch (err) {
                 console.warn('[PushManager] Could not save FCM token to DB:', err);
+            }
+            return false;
+        },
+
+        /**
+         * Retry saving any registered FCM token once currentUser and Firebase DB are ready
+         */
+        async syncTokenWithUser() {
+            if (this.currentToken) {
+                await this.saveTokenToFirebase(this.currentToken);
             }
         },
 
@@ -143,7 +157,10 @@
                     headers['Authorization'] = `Bearer ${idToken}`;
                 }
 
-                const response = await fetch('/api/send-push', {
+                const baseApi = (window.PUSH_API_URL || window.API_BASE_URL || '').replace(/\/$/, '');
+                const pushEndpoint = baseApi ? `${baseApi}/api/send-push` : '/api/send-push';
+
+                const response = await fetch(pushEndpoint, {
                     method: 'POST',
                     headers,
                     body: JSON.stringify({
@@ -163,6 +180,39 @@
                 // Silently fallback without noisy console warning
                 return { success: false, error: err?.message };
             }
+        },
+
+        /**
+         * Notify chat recipients (DM or group) via push notification from the sender
+         */
+        notifyChatRecipients({ convId, conv, senderEmail, senderName, text, attachmentName, attachmentsCount }) {
+            try {
+                if (!convId || !senderEmail) return;
+                const myKey = senderEmail.toLowerCase().replace(/[.@]/g, '_');
+                const body = text || (attachmentName ? `📎 ${attachmentName}` : (attachmentsCount ? `📎 ${attachmentsCount} attachment(s)` : 'New message'));
+                const title = (conv && conv.type === 'group' && conv.name) ? `${conv.name} - ${senderName || 'Team Member'}` : (senderName || 'New message');
+                const payloadData = {
+                    convId,
+                    senderEmail,
+                    type: (conv && conv.type) || (convId.startsWith('dm_') ? 'dm' : 'group'),
+                    name: (conv && conv.name) || senderName || 'Chat',
+                    view: 'chat'
+                };
+
+                if (convId.startsWith('dm_')) {
+                    const parts = convId.slice(3).split('_').filter(Boolean);
+                    const recipientKey = parts.find(p => p !== myKey) || convId.replace('dm_', '').replace(myKey, '').replace(/^_|_$/g, '');
+                    if (recipientKey && recipientKey !== myKey) {
+                        this.triggerPushNotification({ userKey: recipientKey, title, body, data: payloadData });
+                    }
+                } else if (conv && conv.members && typeof conv.members === 'object') {
+                    Object.keys(conv.members).forEach((memberKey) => {
+                        if (conv.members[memberKey] && memberKey !== myKey) {
+                            this.triggerPushNotification({ userKey: memberKey, title, body, data: payloadData });
+                        }
+                    });
+                }
+            } catch (e) { }
         }
     };
 

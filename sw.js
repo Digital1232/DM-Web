@@ -3,7 +3,7 @@
  * Provides offline shell support, asset caching, and PWABuilder / TWA compliance.
  */
 
-const CACHE_NAME = 'onedesk-pwa-v1.1.48';
+const CACHE_NAME = 'onedesk-pwa-v1.1.49';
 
 // Core shell assets to pre-cache
 const PRECACHE_ASSETS = [
@@ -65,11 +65,13 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-First with 6s timeout + Cache Fallback
+  // Network-First with timeout (15s for HTML navigation, 8s for assets) + Cache Fallback
   event.respondWith(
     (async () => {
+      const isNavigate = event.request.mode === 'navigate';
+      const timeoutMs = isNavigate ? 15000 : 8000;
       const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timeoutId = controller ? setTimeout(() => controller.abort(), 6000) : null;
+      const timeoutId = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
       try {
         const networkResponse = await fetch(event.request, controller ? { signal: controller.signal } : undefined);
         if (timeoutId) clearTimeout(timeoutId);
@@ -82,13 +84,13 @@ self.addEventListener('fetch', (event) => {
         return networkResponse;
       } catch (err) {
         if (timeoutId) clearTimeout(timeoutId);
-        const cachedResponse = await caches.match(event.request);
+        const cachedResponse = (await caches.match(event.request)) || (await caches.match(event.request, { ignoreSearch: true }));
         if (cachedResponse) {
           return cachedResponse;
         }
-        // Fallback to root index for HTML navigation requests
-        if (event.request.mode === 'navigate') {
-          const navFallback = (await caches.match('/index.html')) || (await caches.match('/'));
+        // Fallback to root index for HTML navigation requests (scope-relative for GitHub Pages & root)
+        if (isNavigate) {
+          const navFallback = (await caches.match('./index.html')) || (await caches.match('./')) || (await caches.match('/index.html')) || (await caches.match('/'));
           if (navFallback) {
             return navFallback;
           }

@@ -3127,7 +3127,7 @@
         setTimeout(function () {
             var root = document.documentElement;
             if (!root.classList.contains('app-ready') && (root.classList.contains('has-user') || root.classList.contains('auth-pending'))) {
-                console.warn('[BootWatchdog] App did not become ready within 15s; releasing loading screen');
+                console.warn('[BootWatchdog] App did not become ready within 22s; releasing loading screen');
                 root.classList.remove('has-user', 'auth-pending');
                 root.classList.add('no-user');
                 var lv = document.getElementById('loading-view');
@@ -3138,7 +3138,7 @@
                 var loginView = document.getElementById('login-view');
                 if (loginView) loginView.classList.remove('hidden');
             }
-        }, 15000);
+        }, 22000);
     </script>
 
     <script>
@@ -21066,7 +21066,20 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     document.documentElement.classList.remove('no-user');
                     document.getElementById('login-view')?.classList.add('hidden');
                     document.getElementById('dashboard-view')?.classList.remove('hidden');
+                    const _lv = document.getElementById('loading-view');
+                    if (_lv) { _lv.classList.add('hidden'); _lv.style.display = 'none'; }
                     hideLoadingScreen();
+                    if (window.PushManager && typeof window.PushManager.syncTokenWithUser === 'function') {
+                        window.PushManager.syncTokenWithUser();
+                    }
+                    if ('Notification' in window && Notification.permission === 'default' && !window._notifGestureBound) {
+                        window._notifGestureBound = true;
+                        document.addEventListener('click', () => {
+                            if (Notification.permission === 'default' && typeof requestChatNotificationPermission === 'function') {
+                                requestChatNotificationPermission(false);
+                            }
+                        }, { once: true });
+                    }
 
                     applyUserUI();
                     loadBoardSettings();
@@ -31550,15 +31563,23 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
 
             async function jiraProxyFetch(proxyUrl, fetchOptions) {
                 let r;
+                const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+                const timeoutId = controller ? setTimeout(() => controller.abort(), 25000) : null;
                 try {
                     const opts = { ...(fetchOptions || {}) };
+                    if (controller && !opts.signal) opts.signal = controller.signal;
                     if (proxyUrl === JIRA.apiUrl && auth && auth.currentUser) {
                         const token = await auth.currentUser.getIdToken();
                         opts.headers = { ...(opts.headers || {}), Authorization: `Bearer ${token}` };
                     }
                     r = await fetch(proxyUrl, opts);
                 } catch (err) {
+                    if (err && err.name === 'AbortError') {
+                        throw new Error(`Jira proxy ${proxyUrl} timed out after 25s`);
+                    }
                     throw new Error(`Cannot reach Jira proxy ${proxyUrl}: ${err.message}`);
+                } finally {
+                    if (timeoutId) clearTimeout(timeoutId);
                 }
 
                 const responseText = await r.text();
@@ -40622,11 +40643,18 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 if (!('Notification' in window)) return;
                 if (Notification.permission !== 'granted') return;
 
+                const resolvedIcon = (() => { try { return new URL('img/Fav-Icon.png', location.href).href; } catch (e) { return 'img/Fav-Icon.png'; } })();
                 const defaultOptions = {
-                    icon: 'img/Fav-Icon.png',
-                    badge: 'img/Fav-Icon.png',
+                    icon: resolvedIcon,
+                    badge: resolvedIcon,
                     ...options
                 };
+                if (defaultOptions.icon && !/^https?:|^data:/.test(defaultOptions.icon)) {
+                    try { defaultOptions.icon = new URL(defaultOptions.icon, location.href).href; } catch (e) { }
+                }
+                if (defaultOptions.badge && !/^https?:|^data:/.test(defaultOptions.badge)) {
+                    try { defaultOptions.badge = new URL(defaultOptions.badge, location.href).href; } catch (e) { }
+                }
 
                 let swShown = false;
                 if ('serviceWorker' in navigator) {
@@ -40817,21 +40845,6 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         profilePicture: conv?.profilePicture || ''
                     }
                 }, openAction);
-
-                // If PushManager trigger exists, send push notification
-                if (window.PushManager && typeof window.PushManager.triggerPushNotification === 'function') {
-                    try {
-                        const recipientKey = convId.startsWith('dm_') ? convId.replace('dm_', '').replace(eKey(currentUser.email), '').replace(/^_|_$/g, '') : null;
-                        if (recipientKey) {
-                            window.PushManager.triggerPushNotification({
-                                userKey: recipientKey,
-                                title: title,
-                                body: msg.text || 'New message',
-                                data: { convId, senderEmail: msg.senderEmail, view: 'chat' }
-                            });
-                        }
-                    } catch (e) { }
-                }
             }
             window.notifyIncomingMessage = notifyIncomingMessage;
 
@@ -40966,18 +40979,6 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         }
                     }
                 });
-
-                // Register service worker for desktop notifications and background handling
-                const regSW = () => {
-                    navigator.serviceWorker.register('./sw.js').catch(err => {
-                        console.warn('[ServiceWorker] Registration failed:', err);
-                    });
-                };
-                if (document.readyState === 'complete' || document.readyState === 'interactive') {
-                    regSW();
-                } else {
-                    window.addEventListener('load', regSW);
-                }
             }
 
             function renderConversationCard(item) {
@@ -44035,6 +44036,20 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     }
                     await Promise.all(updates);
 
+                    // Trigger push notification to DM/group recipients from sender
+                    if (window.PushManager && typeof window.PushManager.notifyChatRecipients === 'function') {
+                        const convObj = (typeof chatConversations !== 'undefined' && chatConversations) ? chatConversations[targetConvId] : null;
+                        window.PushManager.notifyChatRecipients({
+                            convId: targetConvId,
+                            conv: convObj,
+                            senderEmail: currentUser.email,
+                            senderName: currentUser.name || currentUser.email,
+                            text: savedText,
+                            attachmentName: payload.attachmentName,
+                            attachmentsCount: payload.attachments ? payload.attachments.length : 0
+                        });
+                    }
+
                     // Mark conversation as read for sender
                     const senderKey = eKey(currentUser.email);
                     const storedLastSeenKey = 'worksync_last_read_' + senderKey;
@@ -44637,18 +44652,12 @@ async function openNewGroupModal() {
                         unreadAnnouncements += 1;
                         renderAnnouncementBadge();
                     }
-                    if ('Notification' in window && Notification.permission === 'granted') {
-                        const n = new Notification(item.title || 'Team announcement', {
+                    if (typeof showBrowserNotification === 'function') {
+                        showBrowserNotification(item.title || 'Team announcement', {
                             body: item.body || 'Open One Desk to view the announcement',
-                            icon: 'img/Fav-Icon.png'
-                        });
-                        n.onclick = () => {
-                            announceClick();
-                            try { n.close(); } catch (e) { }
-                        };
-                        setTimeout(() => {
-                            try { n.close(); } catch (e) { }
-                        }, 5000);
+                            tag: 'announcement-' + (item.createdAt || Date.now()),
+                            renotify: true
+                        }, announceClick);
                     }
                 });
             }
@@ -61332,6 +61341,15 @@ async function openNewGroupModal() {
                                 console.log(`[Task Notifications] Skipping stale rework alert for task ${notifTaskId} because live status is '${liveTask.status}'`);
                             } else {
                                 openReworkQcModal(notif);
+                                if (typeof showBrowserNotification === 'function') {
+                                    const alertTitle = notif.title || (isReworkNotif ? 'Rework Alert' : 'Task Alert');
+                                    const alertBody = notif.body || `${notif.taskId || ''} ${notif.taskDesc || ''}`.trim() || 'Open One Desk to view details';
+                                    showBrowserNotification(`⚠️ ${alertTitle}`, {
+                                        body: alertBody,
+                                        tag: `task-alert-${notifTaskId || id}`,
+                                        renotify: true
+                                    }, () => { window.focus(); });
+                                }
                             }
                         } else {
                             const openNotif = () => {
@@ -61339,13 +61357,28 @@ async function openNewGroupModal() {
                                 if (notif.image) openImagePreview(notif.image, notif.title || 'Notification');
                             };
 
-                            // Show the notification toast for standard task updates
+                            // Show the notification toast and OS notification for standard task updates
                             if (notif.body) {
                                 const imageHint = notif.image ? ' — tap to view image' : '';
                                 toast(`🔔 ${notif.title || 'Notification'}: ${notif.body}${imageHint}`, 'info', notif.image ? openNotif : null);
+                                if (typeof showBrowserNotification === 'function') {
+                                    showBrowserNotification(`🔔 ${notif.title || 'One Desk Notification'}`, {
+                                        body: notif.body,
+                                        tag: `task-notif-${id}`,
+                                        renotify: true
+                                    }, openNotif);
+                                }
                             } else {
                                 const client = notif.client ? ` (${notif.client})` : '';
-                                toast(`📋 Task status updated: ${notif.taskId}${client} — ${notif.taskDesc}. Moved by ${notif.changedBy}`, 'info');
+                                const statusText = `Task status updated: ${notif.taskId}${client} — ${notif.taskDesc}. Moved by ${notif.changedBy}`;
+                                toast(`📋 ${statusText}`, 'info');
+                                if (typeof showBrowserNotification === 'function') {
+                                    showBrowserNotification('📋 Task Status Updated', {
+                                        body: statusText,
+                                        tag: `task-notif-${id}`,
+                                        renotify: true
+                                    }, () => { window.focus(); });
+                                }
                             }
                         }
                     });
@@ -72987,6 +73020,18 @@ async function openNewGroupModal() {
                     sendUpdates.push(_upd(_ref('worksync/conversations/' + altTargetId), fcpConvData).catch(function () { }));
                 }
                 await Promise.all(sendUpdates);
+                if (window.PushManager && typeof window.PushManager.notifyChatRecipients === 'function' && fcpSender && fcpSender.email) {
+                    var fcpConvObj = (typeof chatConversations !== 'undefined' && chatConversations) ? chatConversations[targetId] : null;
+                    window.PushManager.notifyChatRecipients({
+                        convId: targetId,
+                        conv: fcpConvObj,
+                        senderEmail: fcpSender.email,
+                        senderName: fcpSender.name || fcpSender.email,
+                        text: savedText,
+                        attachmentName: payload.attachmentName,
+                        attachmentsCount: payload.attachments ? payload.attachments.length : 0
+                    });
+                }
             } catch (err) {
                 if (typeof toast === 'function') _toast('Failed to send: ' + err.message, 'error');
                 if (isTextOnly) input.value = savedText;
