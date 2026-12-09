@@ -4320,6 +4320,50 @@
                             class="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Synced at
                             16:13</span>
                     </div>
+
+                    <!-- Live Discussion Toggler -->
+                    <div id="discussion-live-toggler" class="hidden relative">
+                        <button type="button" id="disc-toggler-btn" onclick="toggleDiscussionTogglerMenu(event)"
+                            class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/70 border border-emerald-200 dark:border-emerald-700/60 text-emerald-700 dark:text-emerald-300 transition-all cursor-pointer shadow-xs"
+                            title="Active Discussion — Click to toggle meeting controls">
+                            <span id="disc-toggler-dot" class="flex h-2 w-2 relative shrink-0">
+                                <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                                <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                            </span>
+                            <span id="disc-toggler-label" class="text-[11px] font-bold max-w-[110px] truncate hidden md:inline">Discussion</span>
+                            <span id="disc-toggler-timer" class="text-xs font-black font-mono tracking-tight">00:00:00</span>
+                            <iconify-icon id="disc-toggler-chevron" icon="solar:alt-arrow-down-bold" width="12" class="opacity-70 transition-transform"></iconify-icon>
+                        </button>
+
+                        <!-- Toggler Popover Menu -->
+                        <div id="disc-toggler-menu"
+                            class="hidden absolute right-0 mt-2 w-72 bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700/80 overflow-hidden z-50 p-4 space-y-3">
+                            <div class="flex items-start justify-between gap-2">
+                                <div class="min-w-0">
+                                    <div class="flex items-center gap-1.5">
+                                        <span id="disc-menu-status-badge" class="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300">LIVE</span>
+                                        <span id="disc-menu-client" class="text-[10px] font-bold text-slate-400 truncate"></span>
+                                    </div>
+                                    <p id="disc-menu-title" class="text-xs font-black text-slate-900 dark:text-white mt-1 truncate">Discussion</p>
+                                </div>
+                                <span id="disc-menu-timer" class="text-sm font-black font-mono text-indigo-600 dark:text-indigo-400 shrink-0">00:00:00</span>
+                            </div>
+                            <div class="flex items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                                <button type="button" id="disc-menu-hold-btn" onclick="toggleDiscussionHoldFromToggler()"
+                                    class="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 dark:hover:bg-amber-900/60 text-amber-700 dark:text-amber-300 text-[11px] font-bold transition-all cursor-pointer">
+                                    <iconify-icon icon="solar:pause-bold" width="13"></iconify-icon> Hold
+                                </button>
+                                <button type="button" id="disc-menu-end-btn" onclick="endDiscussionFromToggler()"
+                                    class="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold transition-all cursor-pointer">
+                                    <iconify-icon icon="solar:stop-bold" width="13"></iconify-icon> End Mine
+                                </button>
+                            </div>
+                            <button type="button" onclick="openDiscussionRoomFromToggler()"
+                                class="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold transition-all cursor-pointer">
+                                <iconify-icon icon="solar:chat-round-call-bold" width="14"></iconify-icon> Open Discussion Room
+                            </button>
+                        </div>
+                    </div>
                     <div class="w-px h-6 bg-slate-200 mx-1 block"></div>
 
                     <!-- Notification Bell -->
@@ -37091,6 +37135,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 document.querySelectorAll('.task-live-time').forEach(liveEl => {
                     liveEl.textContent = formatted;
                 });
+                if (typeof updateDiscussionLiveTogglerTimer === 'function') updateDiscussionLiveTogglerTimer();
                 taskTimerRef = setInterval(() => {
                     // Calculate actual elapsed time to avoid setInterval drift
                     if (!taskOnHold && taskStartTime) {
@@ -37107,6 +37152,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     document.querySelectorAll('.task-live-time').forEach(liveEl => {
                         liveEl.textContent = tickFormatted;
                     });
+                    if (typeof updateDiscussionLiveTogglerTimer === 'function') updateDiscussionLiveTogglerTimer();
 
                     // Fast local storage backup every 5 seconds so timer survives any crash/reload
                     if (taskSeconds > 0 && taskSeconds % 5 === 0) {
@@ -37193,6 +37239,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 if (isInternalTabActive()) renderInternalTasks();
                 renderActiveTaskCard();
                 renderDailyPlan();
+                if (typeof updateDiscussionLiveToggler === 'function') updateDiscussionLiveToggler();
                 toast('Task on hold', 'info');
                 return writePromise;
             }
@@ -37266,6 +37313,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 if (isInternalTabActive()) renderInternalTasks();
                 renderActiveTaskCard();
                 renderDailyPlan();
+                if (typeof updateDiscussionLiveToggler === 'function') updateDiscussionLiveToggler();
                 toast('Task resumed', 'success');
             }
 
@@ -37314,14 +37362,14 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         await updateInternalTaskStatus(endingTaskId, 'Completed');
                     }
 
-                    // If this is a discussion task, mark the discussion as completed in Firebase so it ends for all participants!
+                    // If this is a discussion task, end it ONLY for the current user so the discussion remains active for other participants.
                     if (t && (t.discussionId || t.isDiscussionTask || String(t.id || '').startsWith('DISC-'))) {
                         const discId = t.discussionId || (String(t.id || '').startsWith('DISC-') ? t.id : null);
-                        if (discId) {
+                        if (discId && typeof markDiscussionEndedForUser === 'function') {
                             try {
-                                await update(ref(db, `worksync/discussions/${discId}`), { status: 'completed' });
+                                await markDiscussionEndedForUser(discId, currentUser.email);
                             } catch (discErr) {
-                                console.error('Failed to update discussion status on endTask:', discErr);
+                                console.error('Failed to update discussion endedBy on endTask:', discErr);
                             }
                         }
                     }
@@ -37359,6 +37407,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 if (isInternalTabActive()) PerfOptimizer.queueRender(() => renderInternalTasks(), 'high');
                 PerfOptimizer.queueRender(() => renderActiveTaskCard(), 'high');
                 PerfOptimizer.queueRender(() => renderDailyPlan(), 'normal');
+                if (typeof updateDiscussionLiveToggler === 'function') updateDiscussionLiveToggler();
             }
 
             function renderActiveTaskCard() {
@@ -37443,6 +37492,70 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
             }
             window.getDiscussionJoinedBy = getDiscussionJoinedBy;
 
+            function getDiscussionEndedBy(disc) {
+                if (!disc) return [];
+                const ended = disc.endedBy;
+                if (!ended) return [];
+                if (Array.isArray(ended)) return ended.map(e => String(e || '').trim().toLowerCase()).filter(Boolean);
+                if (typeof ended === 'object') return Object.values(ended).map(e => String(e || '').trim().toLowerCase()).filter(Boolean);
+                if (typeof ended === 'string') return ended.split(/[,;]/).map(e => e.trim().toLowerCase()).filter(Boolean);
+                return [];
+            }
+            window.getDiscussionEndedBy = getDiscussionEndedBy;
+
+            function hasUserEndedDiscussion(disc, userEmail) {
+                if (!disc) return false;
+                const email = (userEmail || currentUser?.email || '').trim().toLowerCase();
+                if (!email) return false;
+                return getDiscussionEndedBy(disc).some(e => e === email);
+            }
+            window.hasUserEndedDiscussion = hasUserEndedDiscussion;
+
+            async function markDiscussionEndedForUser(discId, userEmail) {
+                if (!discId) return null;
+                const email = (userEmail || currentUser?.email || '').trim().toLowerCase();
+                if (!email) return null;
+
+                let disc = (typeof discussions !== 'undefined' && Array.isArray(discussions))
+                    ? discussions.find(d => d && d.id === discId)
+                    : null;
+                if (!disc) {
+                    try {
+                        const snap = await get(ref(db, `worksync/discussions/${discId}`));
+                        if (snap.exists()) {
+                            disc = snap.val();
+                            disc.id = disc.id || discId;
+                        }
+                    } catch (e) { }
+                }
+
+                const existingEnded = getDiscussionEndedBy(disc);
+                const updatedEnded = Array.from(new Set([...existingEnded, email]));
+
+                // Only mark the entire discussion as 'completed' when ALL invited participants have ended.
+                // Otherwise keep it in-progress/hold so other participants remain in the discussion.
+                const participants = getDiscussionParticipants(disc).map(p => p.toLowerCase());
+                const allParticipantsEnded = participants.length > 0 && participants.every(p => updatedEnded.includes(p));
+
+                const patch = { endedBy: updatedEnded };
+                if (allParticipantsEnded) {
+                    patch.status = 'completed';
+                    patch.completedAt = Date.now();
+                }
+
+                await update(ref(db, `worksync/discussions/${discId}`), patch);
+
+                if (disc) {
+                    disc.endedBy = updatedEnded;
+                    if (allParticipantsEnded) {
+                        disc.status = 'completed';
+                        disc.completedAt = patch.completedAt;
+                    }
+                }
+                return { allParticipantsEnded, updatedEnded };
+            }
+            window.markDiscussionEndedForUser = markDiscussionEndedForUser;
+
             function isUserInDiscussion(disc, userEmail) {
                 if (!disc) return false;
                 const email = (userEmail || currentUser?.email || '').trim().toLowerCase();
@@ -37481,28 +37594,40 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
             }
             window.updateDiscussionsBadge = updateDiscussionsBadge;
 
-            function openScheduleDiscussionModal() {
-                // Clear input fields
-                document.getElementById('disc-title').value = '';
-                document.getElementById('disc-description').value = '';
-
-                // Populate client select
+            function populateDiscussionModalOptions() {
                 const clientSelect = document.getElementById('disc-client');
-                populateClientSelect(clientSelect, '', 'Select client/department...');
-
-                // Populate participants checkboxes with fallback if allUsersMap is still loading
+                if (clientSelect) {
+                    populateClientSelect(clientSelect, '', 'Select client/department...');
+                }
                 const participantsDiv = document.getElementById('disc-participants');
-                const userList = (allUsersMap && allUsersMap.size > 0)
-                    ? Array.from(allUsersMap.values())
-                    : ((typeof USERS !== 'undefined' && USERS.length) ? USERS : (typeof currentWorkUsers !== 'undefined' ? currentWorkUsers : []));
-                participantsDiv.innerHTML = userList
-                    .filter(u => u && u.email && u.email !== '123')
-                    .map(u => `
+                if (participantsDiv) {
+                    const userList = (allUsersMap && allUsersMap.size > 0)
+                        ? Array.from(allUsersMap.values())
+                        : ((typeof USERS !== 'undefined' && USERS.length) ? USERS : (typeof currentWorkUsers !== 'undefined' ? currentWorkUsers : []));
+                    participantsDiv.innerHTML = userList
+                        .filter(u => u && u.email && u.email !== '123')
+                        .map(u => `
                 <label class="flex items-center gap-2 p-2 hover:bg-slate-50 rounded-lg cursor-pointer">
                     <input type="checkbox" value="${u.email}" class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500">
                     <span class="text-xs text-slate-700"><span class="font-bold">${u.name || u.email}</span><br><span class="text-slate-500">${u.email}</span></span>
                 </label>
             `).join('');
+                }
+            }
+
+            function openScheduleDiscussionModal() {
+                // Clear any leftover edit state from a previously cancelled edit
+                const submitBtn = document.getElementById('disc-submit-btn');
+                if (submitBtn && submitBtn.dataset) {
+                    delete submitBtn.dataset.editingDiscId;
+                }
+
+                // Clear input fields
+                document.getElementById('disc-title').value = '';
+                document.getElementById('disc-description').value = '';
+
+                // Populate client select & participants checkboxes
+                populateDiscussionModalOptions();
 
                 // Set default date to today
                 const today = new Date().toLocalYMD();
@@ -37987,8 +38112,9 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         // Do not show popup if discussion is completed, cancelled, closed, or on hold
                         if (['completed', 'cancelled', 'closed', 'finished', 'hold'].includes(s)) return;
 
-                        // Check if user has already dismissed or joined
+                        // Check if user has already dismissed, joined, or ended
                         if (dismissedDiscussionIds.includes(disc.id)) return;
+                        if (hasUserEndedDiscussion(disc, myEmail)) return;
                         const joined = getDiscussionJoinedBy(disc);
                         const hasJoined = joined.some(e => e.toLowerCase() === myEmail);
                         if (hasJoined) return;
@@ -38073,65 +38199,109 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 }, 1000);
             }
 
-            async function joinDiscussion() {
-                if (!currentDiscussion) return;
+            async function joinDiscussion(discOverride = null) {
+                const targetDisc = discOverride || currentDiscussion;
+                if (!targetDisc) return;
+                currentDiscussion = targetDisc;
 
                 const popup = document.getElementById('discussionJoinPopup');
                 if (popup && popup.open) popup.close();
                 clearInterval(discussionJoinCountdown);
 
-                // Hold current task if one is active
-                if (activeTaskId) {
-                    holdTask();
-                    toast('Current task paused', 'info');
+                // Auto-resume from break if user is currently paused on break
+                if ((typeof breakStartTime !== 'undefined' && breakStartTime) ||
+                    (typeof timerState !== 'undefined' && timerState === 'paused') ||
+                    localStorage.getItem('worksync_timerState') === 'paused') {
+                    try {
+                        if (typeof doResume === 'function') await doResume();
+                    } catch (e) { }
                 }
 
-                // Create a new discussion task
-                const discussionTask = {
-                    id: 'DISC-' + Date.now(),
-                    desc: currentDiscussion.title,
-                    client: currentDiscussion.client,
-                    status: 'Discussion',
-                    priority: 'High',
-                    assignee: currentUser.name,
-                    assigneeEmail: currentUser.email,
-                    manual: true,
-                    taskType: 'internal',
-                    userId: currentUser.email,
-                    createdAt: Date.now(),
-                    discussionId: currentDiscussion.id,
+                // Hold current task cleanly before switching to the discussion task
+                if (activeTaskId) {
+                    const existingActive = findRealTask(activeTaskId) || tasks.find(tk => isSameTaskId(tk.id, activeTaskId));
+                    if (!existingActive || existingActive.discussionId !== targetDisc.id) {
+                        await holdTask();
+                        toast('Current task paused', 'info');
+                    }
+                }
+
+                const myEmail = (currentUser.email || '').trim().toLowerCase();
+
+                // Reuse an existing uncompleted discussion task for this meeting if present, else create a new one
+                let discussionTask = tasks.find(tk =>
+                    tk.discussionId === targetDisc.id &&
+                    (tk.userId || tk.assigneeEmail || '').trim().toLowerCase() === myEmail &&
+                    !isInternalDone(tk.status) && !isDone(tk.status)
+                );
+
+                if (!discussionTask) {
+                    discussionTask = {
+                        id: 'DISC-' + Date.now(),
+                        desc: targetDisc.title,
+                        client: targetDisc.client,
+                        status: 'Discussion',
+                        priority: 'High',
+                        assignee: currentUser.name,
+                        assigneeEmail: currentUser.email,
+                        manual: true,
+                        taskType: 'internal',
+                        userId: currentUser.email,
+                        createdAt: Date.now(),
+                        discussionId: targetDisc.id,
+                        isDiscussionTask: true
+                    };
+                    // Save task
+                    await set(ref(db, `worksync/manual_tasks/${eKey(currentUser.email)}/${discussionTask.id}`), discussionTask);
+                }
+
+                // Reset taskBaseSeconds and session state cleanly before starting timer
+                activeTaskId = discussionTask.id;
+                activeTimerSessionId = null;
+                activeTaskSnapshot = {
+                    id: discussionTask.id,
+                    desc: discussionTask.desc || targetDisc.title || '',
+                    client: discussionTask.client || targetDisc.client || '',
+                    status: discussionTask.status || 'Discussion',
+                    priority: discussionTask.priority || 'High',
+                    discussionId: targetDisc.id,
                     isDiscussionTask: true
                 };
-
-                // Save task
-                await set(ref(db, `worksync/manual_tasks/${eKey(currentUser.email)}/${discussionTask.id}`), discussionTask);
-
-                // Set as active task
-                activeTaskId = discussionTask.id;
-                taskSeconds = 0;
+                taskBaseSeconds = (typeof getTodayTaskSeconds === 'function') ? (getTodayTaskSeconds(discussionTask.id) || 0) : 0;
+                taskSeconds = taskBaseSeconds;
                 taskStartTime = Date.now();
                 taskOnHold = false;
                 startTaskTimer();
+                if (typeof saveCurrentTaskState === 'function') saveCurrentTaskState('working');
 
-                // Update discussion status in Firebase with clean joinedBy array
-                const existingJoined = getDiscussionJoinedBy(currentDiscussion);
-                const updatedJoined = Array.from(new Set([...existingJoined, (currentUser.email || '').trim().toLowerCase()]));
-                await update(ref(db, `worksync/discussions/${currentDiscussion.id}`), {
+                // Update discussion status in Firebase with clean joinedBy & endedBy arrays (removing user from endedBy on rejoin)
+                const existingJoined = getDiscussionJoinedBy(targetDisc);
+                const updatedJoined = Array.from(new Set([...existingJoined, myEmail]));
+                const updatedEnded = getDiscussionEndedBy(targetDisc).filter(e => e !== myEmail);
+                const discUpdate = {
                     status: 'in-progress',
                     joinedBy: updatedJoined,
-                    joinedAt: Date.now()
-                });
+                    endedBy: updatedEnded
+                };
+                if (!targetDisc.joinedAt) {
+                    discUpdate.joinedAt = Date.now();
+                }
+                await update(ref(db, `worksync/discussions/${targetDisc.id}`), discUpdate);
+                targetDisc.status = 'in-progress';
+                targetDisc.joinedBy = updatedJoined;
+                targetDisc.endedBy = updatedEnded;
+                if (discUpdate.joinedAt) targetDisc.joinedAt = discUpdate.joinedAt;
 
                 // Notify other participants that this person has joined / started the discussion
-                const otherParticipants = getDiscussionParticipants(currentDiscussion).filter(e => e.toLowerCase() !== (currentUser.email || '').toLowerCase());
+                const otherParticipants = getDiscussionParticipants(targetDisc).filter(e => e.toLowerCase() !== myEmail);
                 if (otherParticipants.length > 0) {
                     await push(ref(db, 'worksync/task_notifications'), {
                         title: 'Discussion Started',
-                        body: `${currentUser.name || 'Participant'} joined the discussion: "${currentDiscussion.title}". Join now!`,
+                        body: `${currentUser.name || 'Participant'} joined the discussion: "${targetDisc.title}". Join now!`,
                         timestamp: Date.now(),
                         readBy: {},
                         type: 'discussion',
-                        discId: currentDiscussion.id,
+                        discId: targetDisc.id,
                         notifyEmails: otherParticipants
                     });
 
@@ -38141,8 +38311,8 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                                 window.PushManager.triggerPushNotification({
                                     userKey: eKey(email),
                                     title: 'Discussion Started',
-                                    body: `Meeting "${currentDiscussion.title}" is happening now. Please join!`,
-                                    data: { view: 'discussions', discId: currentDiscussion.id }
+                                    body: `Meeting "${targetDisc.title}" is happening now. Please join!`,
+                                    data: { view: 'discussions', discId: targetDisc.id }
                                 });
                             } catch (e) { }
                         });
@@ -38155,8 +38325,10 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 renderActiveTaskCard();
                 updateStats();
                 updateDiscussionsBadge();
+                if (activeView === 'discussions') renderDiscussionsView();
+                if (typeof updateDiscussionLiveToggler === 'function') updateDiscussionLiveToggler();
 
-                toast(`Joined discussion: ${currentDiscussion.title}`, 'success');
+                toast(`Joined discussion: ${targetDisc.title}`, 'success');
                 discussionPopupShown = false;
             }
 
@@ -38172,23 +38344,35 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                             disc = snapshot.val();
                             disc.id = disc.id || discId;
                         } else {
-                            throw new Error('Discussion not found in database');
+                            toast('Discussion not found in database', 'error');
+                            return;
                         }
                     } catch (err) {
                         console.error('Error fetching discussion:', err);
-                        throw new Error('Discussion not found. Please refresh and try again.');
+                        toast('Discussion not found. Please refresh and try again.', 'error');
+                        return;
                     }
                 }
 
-                // Already joined? (case-insensitive)
-                const myEmail = (currentUser.email || '').toLowerCase();
+                const myEmail = (currentUser?.email || '').trim().toLowerCase();
                 const joined = getDiscussionJoinedBy(disc);
-                if (joined.some(e => e.toLowerCase() === myEmail)) {
-                    toast('You have already joined this discussion', 'info');
-                    return;
+                const hasJoined = joined.some(e => e.toLowerCase() === myEmail);
+                const hasEnded = hasUserEndedDiscussion(disc, myEmail);
+
+                // If already joined and hasn't ended, check if they're already on this discussion task
+                if (hasJoined && !hasEnded) {
+                    const currentTaskObj = activeTaskId ? (findRealTask(activeTaskId) || tasks.find(t => isSameTaskId(t.id, activeTaskId))) : null;
+                    if (currentTaskObj && currentTaskObj.discussionId === disc.id) {
+                        if (taskOnHold) {
+                            resumeTaskTimer();
+                        } else {
+                            toast('You are already in this discussion', 'info');
+                        }
+                        return;
+                    }
                 }
-                currentDiscussion = disc;
-                await joinDiscussion();
+
+                await joinDiscussion(disc);
             }
 
             function dismissDiscussionPopup() {
@@ -38220,6 +38404,9 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     return;
                 }
 
+                // Ensure client & participant options are populated even if modal wasn't opened in create mode yet
+                populateDiscussionModalOptions();
+
                 // Populate edit modal with current discussion details
                 document.getElementById('disc-title').value = disc.title || '';
                 document.getElementById('disc-client').value = disc.client || '';
@@ -38250,7 +38437,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
 
                 // Store the discussion ID for update
                 submitBtn.dataset.editingDiscId = discId;
-                submitBtn.innerHTML = '<iconify-icon icon="svg-spinners:ring-resize" width="18"></iconify-icon> Update Discussion';
+                submitBtn.textContent = 'Update Discussion';
 
                 // Open modal
                 modal.showModal();
@@ -38395,7 +38582,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                                     // Auto-trigger popup for other participants when status becomes in-progress
                                     const myEmail = (currentUser?.email || '').toLowerCase().trim();
                                     const isParticipant = isUserInDiscussion(disc, myEmail);
-                                    if (discStatus === 'in-progress' && isParticipant && !isStaleDiscussion(disc)) {
+                                    if (discStatus === 'in-progress' && isParticipant && !isStaleDiscussion(disc) && !hasUserEndedDiscussion(disc, myEmail)) {
                                         const joined = getDiscussionJoinedBy(disc);
                                         const hasJoined = joined.some(e => e.toLowerCase() === myEmail);
                                         if (!hasJoined && !discussionPopupShown && !dismissedDiscussionIds.includes(discId)) {
@@ -38414,20 +38601,21 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
 
                         // Sync active task timer with discussion status
                         if (activeTaskId) {
-                            const activeTask = tasks.find(t => t.id === activeTaskId);
+                            const activeTask = (typeof findRealTask === 'function' ? findRealTask(activeTaskId) : null) || tasks.find(t => t.id === activeTaskId);
                             const discId = activeTask?.discussionId || (activeTask && String(activeTask.id || '').startsWith('DISC-') ? activeTask.id : null);
                             if (discId) {
                                 const disc = discussions.find(d => d.id === discId);
                                 if (disc) {
-                                    if (disc.status === 'hold' && !taskOnHold) {
+                                    const s = String(disc.status || '').toLowerCase().trim();
+                                    if (s === 'hold' && !taskOnHold) {
                                         wasPausedByDiscussionHold = true;
                                         holdTask();
                                         toast(`Discussion "${disc.title}" put on hold. Task paused.`, 'info');
-                                    } else if (disc.status === 'in-progress' && taskOnHold && wasPausedByDiscussionHold) {
+                                    } else if (s === 'in-progress' && taskOnHold && wasPausedByDiscussionHold) {
                                         wasPausedByDiscussionHold = false;
                                         resumeTaskTimer();
                                         toast(`Discussion "${disc.title}" resumed. Task resumed.`, 'success');
-                                    } else if (['completed', 'cancelled', 'closed', 'finished'].includes(disc.status)) {
+                                    } else if (['completed', 'cancelled', 'closed', 'finished'].includes(s)) {
                                         wasPausedByDiscussionHold = false;
                                         endTask();
                                         toast(`Discussion "${disc.title}" was ended. Task completed!`, 'info');
@@ -38437,6 +38625,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         }
 
                         startDiscussionListener();
+                        if (typeof updateDiscussionLiveToggler === 'function') updateDiscussionLiveToggler();
                         if (activeView === 'discussions') {
                             renderDiscussionsView();
                         }
@@ -38457,33 +38646,60 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 if (!liveSection || !upcomingList || !pastList) return;
 
                 const myEmail = (currentUser?.email || '').trim().toLowerCase();
-                // Find active or held discussions for current user
-                const activeDisc = discussions.find(d => {
-                    const s = String(d.status || '').toLowerCase().trim();
-                    return (s === 'in-progress' || s === 'hold') && isUserInDiscussion(d, myEmail);
-                });
+                // Find active or held discussions for current user (prefer non-stale and newest first)
+                const activeCandidates = discussions
+                    .filter(d => {
+                        const s = String(d.status || '').toLowerCase().trim();
+                        return (s === 'in-progress' || s === 'hold') && isUserInDiscussion(d, myEmail);
+                    })
+                    .sort((a, b) => {
+                        const aStale = isStaleDiscussion(a) ? 1 : 0;
+                        const bStale = isStaleDiscussion(b) ? 1 : 0;
+                        if (aStale !== bStale) return aStale - bStale;
+                        return Number(b.joinedAt || b.createdAt || 0) - Number(a.joinedAt || a.createdAt || 0);
+                    });
+                const activeDisc = activeCandidates[0] || null;
+
+                // Preserve unsaved notes if user is actively typing in #live-disc-notes
+                const notesTextarea = document.getElementById('live-disc-notes');
+                const isEditingLiveNotes = document.activeElement && document.activeElement.id === 'live-disc-notes';
+                const unsavedNotesDraft = isEditingLiveNotes && notesTextarea ? notesTextarea.value : null;
 
                 if (activeDisc) {
                     liveSection.classList.remove('hidden');
 
                     const participantsList = getDiscussionParticipants(activeDisc);
                     const joinedList = getDiscussionJoinedBy(activeDisc);
+                    const endedList = getDiscussionEndedBy(activeDisc);
                     const participantsHtml = participantsList.map(p => {
-                        const hasJoined = joinedList.some(j => j.toLowerCase() === p.toLowerCase());
+                        const pLower = p.toLowerCase();
+                        const hasEnded = endedList.some(e => e === pLower);
+                        const hasJoined = joinedList.some(j => j.toLowerCase() === pLower);
                         const userObj = knownUserByEmail(p);
                         const name = userObj?.name || p;
-                        const badgeClass = hasJoined
-                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                            : 'bg-white/5 text-slate-400 border border-white/10';
+                        let badgeClass = 'bg-white/5 text-slate-400 border border-white/10';
+                        let icon = 'solar:clock-circle-bold';
+                        let suffix = '';
+                        if (hasEnded) {
+                            badgeClass = 'bg-slate-200/70 text-slate-600 border border-slate-300 dark:bg-white/10 dark:text-slate-300 dark:border-white/10';
+                            icon = 'solar:logout-2-bold';
+                            suffix = ' (Left)';
+                        } else if (hasJoined) {
+                            badgeClass = 'bg-emerald-500/20 text-emerald-700 border border-emerald-500/30 dark:text-emerald-300';
+                            icon = 'solar:check-circle-bold';
+                        }
                         return `
                         <span class="text-[10px] font-bold px-2.5 py-1 rounded-lg flex items-center gap-1.5 ${badgeClass}">
-                            <iconify-icon icon="${hasJoined ? 'solar:check-circle-bold' : 'solar:clock-circle-bold'}" width="12"></iconify-icon>
-                            ${escapeHtml(name)}
+                            <iconify-icon icon="${icon}" width="12"></iconify-icon>
+                            ${escapeHtml(name)}${suffix}
                         </span>
                     `;
                     }).join('');
 
                     const hasJoinedActive = joinedList.some(j => j.toLowerCase() === myEmail);
+                    const hasEndedActive = endedList.some(e => e === myEmail);
+                    const isCreatorOrAdmin = (activeDisc.createdBy || '').trim().toLowerCase() === myEmail || (typeof isAdmin === 'function' && isAdmin());
+                    const liveTimerFormatted = typeof formatTime === 'function' ? formatTime(getActiveDiscussionElapsedSeconds(activeDisc)) : '00:00:00';
 
                     let liveIndicatorHtml = '';
                     let liveHeaderHtml = '';
@@ -38506,43 +38722,66 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         liveHeaderHtml = `<h4 class="text-base font-black uppercase tracking-wider text-rose-600 dark:text-rose-400">Live Meeting Happening Now</h4>`;
                     }
 
-                    if (!hasJoinedActive) {
+                    if (hasEndedActive) {
                         actionButtonsHtml = `
-                            <button onclick="joinDiscussionById('${activeDisc.id}')" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-4 py-2 rounded-xl transition-all shadow-lg shadow-emerald-900/30 flex items-center gap-2">
+                            <span class="text-[11px] font-bold px-3 py-2 rounded-xl bg-slate-100 text-slate-600 border border-slate-200 dark:bg-white/10 dark:text-slate-300 dark:border-white/10">You ended your session</span>
+                            <button onclick="joinDiscussionById('${activeDisc.id}')" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-4 py-2 rounded-xl transition-all shadow-lg shadow-emerald-900/30 flex items-center gap-2 cursor-pointer">
+                                <iconify-icon icon="solar:users-group-rounded-bold" width="14"></iconify-icon> Rejoin Discussion
+                            </button>
+                        `;
+                        if (isCreatorOrAdmin) {
+                            actionButtonsHtml += `
+                                <button onclick="endDiscussionForAll('${activeDisc.id}')" class="bg-slate-700 hover:bg-slate-800 text-white font-bold text-xs px-3 py-2 rounded-xl transition-all flex items-center gap-1.5 cursor-pointer" title="Close meeting room for all participants">
+                                    <iconify-icon icon="solar:stop-circle-bold" width="14"></iconify-icon> End for All
+                                </button>
+                            `;
+                        }
+                    } else if (!hasJoinedActive) {
+                        actionButtonsHtml = `
+                            <button onclick="joinDiscussionById('${activeDisc.id}')" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-4 py-2 rounded-xl transition-all shadow-lg shadow-emerald-900/30 flex items-center gap-2 cursor-pointer">
                                 <iconify-icon icon="solar:users-group-rounded-bold" width="14"></iconify-icon> Join Discussion
                             </button>
                         `;
                     } else {
                         if (activeDisc.status === 'hold') {
                             actionButtonsHtml = `
-                                <button onclick="resumeCurrentDiscussionLive('${activeDisc.id}')" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-4 py-2 rounded-xl transition-all shadow-lg shadow-emerald-900/30 flex items-center gap-2">
+                                <button onclick="resumeCurrentDiscussionLive('${activeDisc.id}')" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-4 py-2 rounded-xl transition-all shadow-lg shadow-emerald-900/30 flex items-center gap-2 cursor-pointer">
                                     <iconify-icon icon="solar:play-bold" width="14"></iconify-icon> Resume Discussion
                                 </button>
                             `;
                         } else {
                             actionButtonsHtml = `
-                                <button onclick="holdCurrentDiscussionLive('${activeDisc.id}')" class="bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs px-4 py-2 rounded-xl transition-all shadow-lg shadow-amber-900/30 flex items-center gap-2">
+                                <button onclick="holdCurrentDiscussionLive('${activeDisc.id}')" class="bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs px-4 py-2 rounded-xl transition-all shadow-lg shadow-amber-900/30 flex items-center gap-2 cursor-pointer">
                                     <iconify-icon icon="solar:pause-bold" width="14"></iconify-icon> Hold Discussion
                                 </button>
                             `;
                         }
 
                         actionButtonsHtml += `
-                            <button onclick="endCurrentDiscussionLive('${activeDisc.id}')" class="bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs px-4 py-2 rounded-xl transition-all shadow-lg shadow-rose-900/30 flex items-center gap-2">
-                                <iconify-icon icon="solar:stop-bold" width="14"></iconify-icon> Complete & End Discussion
+                            <button onclick="endCurrentDiscussionLive('${activeDisc.id}')" class="bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs px-4 py-2 rounded-xl transition-all shadow-lg shadow-rose-900/30 flex items-center gap-2 cursor-pointer">
+                                <iconify-icon icon="solar:stop-bold" width="14"></iconify-icon> End My Discussion
                             </button>
                         `;
+
+                        if (isCreatorOrAdmin && participantsList.length > 1) {
+                            actionButtonsHtml += `
+                                <button onclick="endDiscussionForAll('${activeDisc.id}')" class="bg-slate-700 hover:bg-slate-800 text-white font-bold text-xs px-3 py-2 rounded-xl transition-all flex items-center gap-1.5 cursor-pointer" title="End this discussion for all participants">
+                                    <iconify-icon icon="solar:stop-circle-bold" width="14"></iconify-icon> End for All
+                                </button>
+                            `;
+                        }
                     }
 
                     liveSection.innerHTML = `
                     <div class="bg-white text-slate-900 rounded-3xl p-6 shadow-xl border border-slate-200 relative overflow-hidden mb-6 dark:bg-gradient-to-br dark:from-indigo-900 dark:to-slate-950 dark:text-white dark:border-transparent">
                         <div class="relative z-10 space-y-6">
                             <div class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4 dark:border-white/10">
-                                <div class="flex items-center gap-3">
+                                <div class="flex items-center gap-3 flex-wrap">
                                     ${liveIndicatorHtml}
                                     ${liveHeaderHtml}
+                                    <span id="live-disc-timer" class="text-sm font-black font-mono px-3 py-1 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-white/10 dark:text-indigo-200 dark:border-white/15">${liveTimerFormatted}</span>
                                 </div>
-                                <div class="flex gap-2">
+                                <div class="flex flex-wrap gap-2">
                                     ${actionButtonsHtml}
                                 </div>
                             </div>
@@ -38569,8 +38808,8 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                                     <div class="flex items-center justify-between">
                                         <h5 class="text-xs font-bold text-indigo-600 uppercase tracking-widest dark:text-indigo-300">Meeting Notes / Minutes</h5>
                                     </div>
-                                    <textarea id="live-disc-notes" placeholder="Write summary, action items, decision logs, or key notes here..." class="flex-1 bg-white border border-slate-200 rounded-2xl p-4 text-xs text-slate-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 resize-none min-h-[180px] leading-relaxed custom-scrollbar dark:bg-slate-950/40 dark:border-white/10 dark:text-slate-100">${escapeHtml(activeDisc.notes || '')}</textarea>
-                                    <button onclick="saveLiveDiscussionNotes('${activeDisc.id}', document.getElementById('live-disc-notes').value)" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs px-4 py-2 rounded-lg transition-all">Save Notes</button>
+                                    <textarea id="live-disc-notes" placeholder="Write summary, action items, decision logs, or key notes here..." class="flex-1 bg-white border border-slate-200 rounded-2xl p-4 text-xs text-slate-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 resize-none min-h-[180px] leading-relaxed custom-scrollbar dark:bg-slate-950/40 dark:border-white/10 dark:text-slate-100">${escapeHtml(unsavedNotesDraft !== null ? unsavedNotesDraft : (activeDisc.notes || ''))}</textarea>
+                                    <button onclick="saveLiveDiscussionNotes('${activeDisc.id}', document.getElementById('live-disc-notes').value)" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs px-4 py-2 rounded-lg transition-all cursor-pointer">Save Notes</button>
                                 </div>
                             </div>
                         </div>
@@ -38578,6 +38817,10 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         <div class="absolute -left-16 -bottom-16 w-64 h-64 bg-rose-500/5 rounded-full blur-3xl dark:bg-rose-500/5"></div>
                     </div>
                 `;
+                    if (isEditingLiveNotes) {
+                        const restoredNotesEl = document.getElementById('live-disc-notes');
+                        if (restoredNotesEl) restoredNotesEl.focus();
+                    }
                 } else {
                     liveSection.classList.add('hidden');
                     liveSection.innerHTML = '';
@@ -38711,27 +38954,254 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 liveNotesSaveTimeout = setTimeout(async () => {
                     try {
                         await update(ref(db, `worksync/discussions/${discussionId}`), { notes });
+                        toast('Meeting notes saved', 'success');
                     } catch (err) {
                         console.error('Failed to auto-save notes:', err);
+                        toast('Failed to save notes: ' + err.message, 'error');
                     }
-                }, 500);
+                }, 300);
             }
 
             async function endCurrentDiscussionLive(discussionId) {
-                if (!confirm('Are you sure you want to complete and end this discussion?')) return;
+                if (!confirm('End this discussion for yourself? Other participants will remain in the discussion.')) return;
                 try {
-                    await update(ref(db, `worksync/discussions/${discussionId}`), { status: 'completed' });
-                    toast('Discussion completed and logged!', 'success');
+                    const res = await markDiscussionEndedForUser(discussionId, currentUser?.email);
                     if (activeTaskId) {
-                        const currentTaskObj = tasks.find(t => t.id === activeTaskId);
+                        const currentTaskObj = (typeof findRealTask === 'function' ? findRealTask(activeTaskId) : null) || tasks.find(t => t.id === activeTaskId);
                         if (currentTaskObj && (currentTaskObj.discussionId === discussionId || currentTaskObj.id === discussionId || String(currentTaskObj.id || '').includes(discussionId))) {
                             await endTask();
                         }
                     }
+                    if (res && res.allParticipantsEnded) {
+                        toast('Discussion completed for all participants!', 'success');
+                    } else {
+                        toast('You left the discussion. It remains active for other participants.', 'info');
+                    }
+                    if (activeView === 'discussions') renderDiscussionsView();
+                    updateDiscussionsBadge();
+                    updateDiscussionLiveToggler();
                 } catch (err) {
                     console.error('Failed to end discussion:', err);
                     toast('Failed to end discussion: ' + err.message, 'error');
                 }
+            }
+
+            async function endDiscussionForAll(discussionId) {
+                if (!confirm('Are you sure you want to end this discussion for ALL participants?')) return;
+                try {
+                    await update(ref(db, `worksync/discussions/${discussionId}`), {
+                        status: 'completed',
+                        completedBy: currentUser?.email || '',
+                        completedAt: Date.now()
+                    });
+                    const disc = discussions.find(d => d.id === discussionId);
+                    if (disc) disc.status = 'completed';
+                    toast('Discussion completed for all participants!', 'success');
+                    if (activeTaskId) {
+                        const currentTaskObj = (typeof findRealTask === 'function' ? findRealTask(activeTaskId) : null) || tasks.find(t => t.id === activeTaskId);
+                        if (currentTaskObj && (currentTaskObj.discussionId === discussionId || currentTaskObj.id === discussionId || String(currentTaskObj.id || '').includes(discussionId))) {
+                            await endTask();
+                        }
+                    }
+                    if (activeView === 'discussions') renderDiscussionsView();
+                    updateDiscussionsBadge();
+                    updateDiscussionLiveToggler();
+                } catch (err) {
+                    console.error('Failed to end discussion for all:', err);
+                    toast('Failed to end discussion: ' + err.message, 'error');
+                }
+            }
+
+            // ── LIVE DISCUSSION TOGGLER WITH MEETING TIMING ──
+            let discussionTogglerInterval = null;
+
+            function getActiveDiscussionForUser() {
+                if (!currentUser || !currentUser.email) return null;
+                const myEmail = (currentUser.email || '').trim().toLowerCase();
+
+                // Check active task first if it's a discussion task
+                if (activeTaskId) {
+                    const activeTask = (typeof findRealTask === 'function' ? findRealTask(activeTaskId) : null) || tasks.find(t => t.id === activeTaskId);
+                    const discId = activeTask?.discussionId || (activeTask && String(activeTask.id || '').startsWith('DISC-') ? activeTask.id : null);
+                    if (discId) {
+                        const d = (discussions || []).find(item => item && item.id === discId);
+                        if (d) {
+                            const s = String(d.status || '').toLowerCase().trim();
+                            if ((s === 'in-progress' || s === 'hold') && !hasUserEndedDiscussion(d, myEmail)) {
+                                return d;
+                            }
+                        } else if (activeTask.isDiscussionTask) {
+                            return {
+                                id: discId,
+                                title: activeTask.desc || 'Discussion',
+                                client: activeTask.client || '',
+                                status: taskOnHold ? 'hold' : 'in-progress',
+                                joinedAt: taskStartTime || Date.now()
+                            };
+                        }
+                    }
+                }
+
+                // Otherwise find any non-stale live/held discussion the user has joined and not ended
+                return (discussions || []).find(d => {
+                    if (!d) return false;
+                    const s = String(d.status || '').toLowerCase().trim();
+                    if (s !== 'in-progress' && s !== 'hold') return false;
+                    if (isStaleDiscussion(d)) return false;
+                    const joined = getDiscussionJoinedBy(d);
+                    return joined.some(j => j.toLowerCase() === myEmail) && !hasUserEndedDiscussion(d, myEmail);
+                }) || null;
+            }
+
+            function getActiveDiscussionElapsedSeconds(disc) {
+                if (!disc) return 0;
+                const activeTask = activeTaskId
+                    ? ((typeof findRealTask === 'function' ? findRealTask(activeTaskId) : null) || tasks.find(t => t.id === activeTaskId))
+                    : null;
+                if (activeTask && (activeTask.discussionId === disc.id || activeTask.id === disc.id)) {
+                    return Math.max(0, Number(taskSeconds || 0));
+                }
+                const myEmail = (currentUser?.email || '').trim().toLowerCase();
+                const discTask = (tasks || []).find(t =>
+                    t.discussionId === disc.id &&
+                    (t.userId || t.assigneeEmail || '').trim().toLowerCase() === myEmail
+                );
+                if (discTask && typeof getTodayTaskSeconds === 'function') {
+                    const sec = getTodayTaskSeconds(discTask.id);
+                    if (sec > 0) return sec;
+                }
+                const startTs = Number(disc.joinedAt || disc.scheduledTime || 0);
+                if (startTs > 0) {
+                    return Math.max(0, Math.floor((Date.now() - startTs) / 1000));
+                }
+                return 0;
+            }
+
+            function updateDiscussionLiveTogglerTimer() {
+                const disc = getActiveDiscussionForUser();
+                if (!disc) return;
+                const formatted = typeof formatTime === 'function' ? formatTime(getActiveDiscussionElapsedSeconds(disc)) : '00:00:00';
+                const togglerTimer = document.getElementById('disc-toggler-timer');
+                const menuTimer = document.getElementById('disc-menu-timer');
+                const liveRoomTimer = document.getElementById('live-disc-timer');
+                if (togglerTimer) togglerTimer.textContent = formatted;
+                if (menuTimer) menuTimer.textContent = formatted;
+                if (liveRoomTimer) liveRoomTimer.textContent = formatted;
+            }
+
+            function updateDiscussionLiveToggler() {
+                const wrapper = document.getElementById('discussion-live-toggler');
+                if (!wrapper) return;
+                const disc = getActiveDiscussionForUser();
+                if (!disc) {
+                    wrapper.classList.add('hidden');
+                    const menu = document.getElementById('disc-toggler-menu');
+                    if (menu) menu.classList.add('hidden');
+                    if (discussionTogglerInterval) {
+                        clearInterval(discussionTogglerInterval);
+                        discussionTogglerInterval = null;
+                    }
+                    return;
+                }
+
+                wrapper.classList.remove('hidden');
+                const isHold = String(disc.status || '').toLowerCase().trim() === 'hold' || !!taskOnHold;
+                const labelEl = document.getElementById('disc-toggler-label');
+                const titleEl = document.getElementById('disc-menu-title');
+                const clientEl = document.getElementById('disc-menu-client');
+                const statusBadgeEl = document.getElementById('disc-menu-status-badge');
+                const dotEl = document.getElementById('disc-toggler-dot');
+                const btnEl = document.getElementById('disc-toggler-btn');
+                const holdBtnEl = document.getElementById('disc-menu-hold-btn');
+
+                if (labelEl) labelEl.textContent = disc.title || 'Discussion';
+                if (titleEl) titleEl.textContent = disc.title || 'Discussion';
+                if (clientEl) clientEl.textContent = disc.client || '';
+
+                if (isHold) {
+                    if (dotEl) dotEl.innerHTML = '<span class="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>';
+                    if (btnEl) {
+                        btnEl.className = 'flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/60 dark:hover:bg-amber-900/70 border border-amber-200 dark:border-amber-700/60 text-amber-700 dark:text-amber-300 transition-all cursor-pointer shadow-xs';
+                    }
+                    if (statusBadgeEl) {
+                        statusBadgeEl.textContent = 'ON HOLD';
+                        statusBadgeEl.className = 'text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300';
+                    }
+                    if (holdBtnEl) {
+                        holdBtnEl.innerHTML = '<iconify-icon icon="solar:play-bold" width="13"></iconify-icon> Resume';
+                        holdBtnEl.className = 'flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold transition-all cursor-pointer';
+                    }
+                } else {
+                    if (dotEl) dotEl.innerHTML = '<span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span><span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>';
+                    if (btnEl) {
+                        btnEl.className = 'flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/70 border border-emerald-200 dark:border-emerald-700/60 text-emerald-700 dark:text-emerald-300 transition-all cursor-pointer shadow-xs';
+                    }
+                    if (statusBadgeEl) {
+                        statusBadgeEl.textContent = 'LIVE';
+                        statusBadgeEl.className = 'text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300';
+                    }
+                    if (holdBtnEl) {
+                        holdBtnEl.innerHTML = '<iconify-icon icon="solar:pause-bold" width="13"></iconify-icon> Hold';
+                        holdBtnEl.className = 'flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 dark:hover:bg-amber-900/60 text-amber-700 dark:text-amber-300 text-[11px] font-bold transition-all cursor-pointer';
+                    }
+                }
+
+                updateDiscussionLiveTogglerTimer();
+
+                if (!discussionTogglerInterval) {
+                    discussionTogglerInterval = setInterval(() => {
+                        updateDiscussionLiveTogglerTimer();
+                    }, 1000);
+                }
+            }
+
+            function toggleDiscussionTogglerMenu(event) {
+                if (event) event.stopPropagation();
+                const menu = document.getElementById('disc-toggler-menu');
+                const chevron = document.getElementById('disc-toggler-chevron');
+                if (!menu) return;
+                const isHidden = menu.classList.contains('hidden');
+                menu.classList.toggle('hidden', !isHidden);
+                if (chevron) chevron.style.transform = isHidden ? 'rotate(180deg)' : '';
+                if (isHidden) {
+                    const closeOnOutside = (e) => {
+                        const wrapper = document.getElementById('discussion-live-toggler');
+                        if (wrapper && !wrapper.contains(e.target)) {
+                            menu.classList.add('hidden');
+                            if (chevron) chevron.style.transform = '';
+                            document.removeEventListener('click', closeOnOutside);
+                        }
+                    };
+                    setTimeout(() => document.addEventListener('click', closeOnOutside), 0);
+                }
+            }
+
+            async function toggleDiscussionHoldFromToggler() {
+                const menu = document.getElementById('disc-toggler-menu');
+                if (menu) menu.classList.add('hidden');
+                const disc = getActiveDiscussionForUser();
+                if (!disc) return;
+                const isHold = String(disc.status || '').toLowerCase().trim() === 'hold';
+                if (isHold) {
+                    await resumeCurrentDiscussionLive(disc.id);
+                } else {
+                    await holdCurrentDiscussionLive(disc.id);
+                }
+                updateDiscussionLiveToggler();
+            }
+
+            async function endDiscussionFromToggler() {
+                const menu = document.getElementById('disc-toggler-menu');
+                if (menu) menu.classList.add('hidden');
+                const disc = getActiveDiscussionForUser();
+                if (!disc) return;
+                await endCurrentDiscussionLive(disc.id);
+            }
+
+            function openDiscussionRoomFromToggler() {
+                const menu = document.getElementById('disc-toggler-menu');
+                if (menu) menu.classList.add('hidden');
+                if (typeof switchView === 'function') switchView('discussions');
             }
 
             function togglePastDiscussionNotes(id) {
@@ -42448,7 +42918,15 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     palette = document.createElement('div');
                     palette.id = 'chat-quick-emoji-palette';
                     palette.className = 'absolute bottom-full right-10 mb-3 bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border border-slate-100 dark:border-slate-700 p-3 z-50 grid grid-cols-6 gap-2 w-64';
-                    const popularEmojis = ['😀', '😂', '😍', '🎉', '👍', '🔥', '❤️', '🙌', '🚀', '✨', '💡', '💯', '👏', '🤝', '😎', '🤔', '⚡', '✅'];
+                    const popularEmojis = [
+                        '😀', '😁', '😂', '🤣', '😊', '😍', '🤩', '🥳',
+                        '😎', '🤔', '😅', '🙏', '👍', '👎', '👏', '🙌',
+                        '🤝', '💪', '👌', '✌️', '❤️', '🧡', '💙', '🔥',
+                        '✨', '🎉', '🎊', '🚀', '💡', '💯', '⚡', '✅',
+                        '❌', '👀', '📌', '📝', '📅', '⏰', '☕', '🎯',
+                        '🏆', '🌟'
+                    ];
+                    palette.className = 'absolute bottom-full right-10 mb-3 bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border border-slate-100 dark:border-slate-700 p-3 z-50 grid grid-cols-7 gap-1.5 w-72 max-h-64 overflow-y-auto custom-scrollbar';
                     palette.innerHTML = popularEmojis.map(em => `
                         <button type="button" onclick="insertEmojiIntoChat('${em}')" class="text-xl p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700 text-center transition-all hover:scale-125">${em}</button>
                     `).join('');
@@ -43264,9 +43742,11 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     return;
                 }
 
+                const reactionEmojis = ['👍', '❤️', '😂', '🎉', '🔥', '🙌', '👀', '✅'];
                 const existingReactions = [];
                 if (!msg.unsent) {
-                    ['👍', '❤️', '😂', '🎉', '👀'].forEach(emoji => {
+                    const allReactionKeys = Array.from(new Set([...reactionEmojis, ...Object.keys(reactions || {})]));
+                    allReactionKeys.forEach(emoji => {
                         const users = reactions[emoji] || {};
                         const count = Object.keys(users).length;
                         const active = !!users[eKey(currentUser.email)];
@@ -43282,7 +43762,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         <iconify-icon icon="solar:smile-circle-linear" width="14"></iconify-icon>
                     </button>
                     <div class="chat-dropdown absolute bottom-full mb-1 ${isMe ? 'right-0' : 'left-0'} hidden flex w-max bg-white dark:bg-slate-800 shadow-xl border border-slate-100 dark:border-slate-700 rounded-2xl p-1 gap-1 z-20 flex-row">
-                        ${['👍', '❤️', '😂', '🎉', '👀'].map(emoji => `
+                        ${reactionEmojis.map(emoji => `
                             <button onclick="toggleReaction('${id}','${emoji}'); this.parentElement.classList.add('hidden');" class="w-8 h-8 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center justify-center text-base transition-colors">${emoji}</button>
                         `).join('')}
                     </div>
@@ -64011,7 +64491,7 @@ async function openNewGroupModal() {
                 const isThumbnailWaiting = (task.status || '').toLowerCase().trim() === 'thumbnail waiting';
                 const isVideoTask = (task.format || '').toLowerCase().includes('video') || deliverableType === 'video';
 
-                if (requireVideoEditor && (!isVideoEditor || deliverableType === 'poster')) return;
+                if (requireVideoEditor && ((!isVideoEditor && !isVideoTask) || deliverableType === 'poster')) return;
                 if (!isVideoEditor && !isThumbnailWaiting && !isVideoTask) return;
 
                 // Never create a thumbnail subtask under another subtask
@@ -64078,7 +64558,25 @@ async function openNewGroupModal() {
                 }
 
                 if (thumbnailJiraTask && assignToDailyPlan) {
+                    const thumbStatusLower = String(thumbnailJiraTask.status || '').toLowerCase().trim();
+                    const isThumbAlreadyDone =
+                        (typeof isCompletedTask === 'function' && isCompletedTask(thumbnailJiraTask.status)) ||
+                        (typeof isDone === 'function' && isDone(thumbnailJiraTask.status)) ||
+                        ['done', 'completed', 'design completed', 'client approved', 'posted', 'analytics', 'closed', 'finished'].includes(thumbStatusLower);
+                    if (isThumbAlreadyDone) {
+                        console.log(`Thumbnail task ${thumbnailJiraTask.id} is already done (${thumbnailJiraTask.status}); leaving it unassigned.`);
+                        return;
+                    }
                     try {
+                        if (typeof isJiraCloudTask === 'function' && isJiraCloudTask(thumbnailJiraTask) &&
+                            (thumbnailJiraTask.assigneeEmail || '').toLowerCase().trim() !== targetKarthikaEmail &&
+                            typeof assignJiraIssueToUser === 'function') {
+                            try {
+                                await assignJiraIssueToUser(thumbnailJiraTask.id, targetKarthikaEmail);
+                            } catch (jiraAssignErr) {
+                                console.warn('Could not assign existing Jira thumbnail subtask to Karthika:', jiraAssignErr);
+                            }
+                        }
                         thumbnailJiraTask.assigneeEmail = targetKarthikaEmail;
                         thumbnailJiraTask.assignee = karthikaName;
                         const karthikaKey = eKey(targetKarthikaEmail);
@@ -66060,7 +66558,7 @@ async function openNewGroupModal() {
             window.sendReportEmail = sendReportEmail; window.toggleEmailReportSetting = toggleEmailReportSetting;
             window.holdTask = holdTask; window.resumeTaskTimer = resumeTaskTimer; window.endTask = endTask;
             window.openAddTaskModal = openAddTaskModal; window.submitManualTask = submitManualTask; window.openEditTaskModal = openEditTaskModal; window.submitTaskUpdate = submitTaskUpdate; window.endLearningTask = endLearningTask; window.deleteManualTask = deleteManualTask; window.deleteInternalTask = deleteInternalTask; window.syncEditShootAssignedPills = syncEditShootAssignedPills; window.removeShootAssigneeFromEdit = removeShootAssigneeFromEdit;
-            window.openScheduleDiscussionModal = openScheduleDiscussionModal; window.submitScheduleDiscussion = submitScheduleDiscussion; window.submitStartLiveDiscussion = submitStartLiveDiscussion; window.submitLogPastDiscussion = submitLogPastDiscussion; window.setDiscussionMode = setDiscussionMode; window.joinDiscussion = joinDiscussion; window.joinDiscussionById = joinDiscussionById; window.dismissDiscussionPopup = dismissDiscussionPopup; window.editScheduledDiscussion = editScheduledDiscussion; window.startScheduledDiscussion = startScheduledDiscussion; window.cancelScheduledDiscussion = cancelScheduledDiscussion; window.holdCurrentDiscussionLive = holdCurrentDiscussionLive; window.resumeCurrentDiscussionLive = resumeCurrentDiscussionLive; window.endCurrentDiscussionLive = endCurrentDiscussionLive;
+            window.openScheduleDiscussionModal = openScheduleDiscussionModal; window.submitScheduleDiscussion = submitScheduleDiscussion; window.submitStartLiveDiscussion = submitStartLiveDiscussion; window.submitLogPastDiscussion = submitLogPastDiscussion; window.setDiscussionMode = setDiscussionMode; window.joinDiscussion = joinDiscussion; window.joinDiscussionById = joinDiscussionById; window.dismissDiscussionPopup = dismissDiscussionPopup; window.editScheduledDiscussion = editScheduledDiscussion; window.startScheduledDiscussion = startScheduledDiscussion; window.cancelScheduledDiscussion = cancelScheduledDiscussion; window.holdCurrentDiscussionLive = holdCurrentDiscussionLive; window.resumeCurrentDiscussionLive = resumeCurrentDiscussionLive; window.endCurrentDiscussionLive = endCurrentDiscussionLive; window.endDiscussionForAll = endDiscussionForAll; window.toggleDiscussionTogglerMenu = toggleDiscussionTogglerMenu; window.toggleDiscussionHoldFromToggler = toggleDiscussionHoldFromToggler; window.endDiscussionFromToggler = endDiscussionFromToggler; window.openDiscussionRoomFromToggler = openDiscussionRoomFromToggler; window.updateDiscussionLiveToggler = updateDiscussionLiveToggler; window.updateDiscussionLiveTogglerTimer = updateDiscussionLiveTogglerTimer;
             window.loadUsersList = loadUsersList; window.openAdminUserModal = openAdminUserModal; window.saveAdminUser = saveAdminUser; window.auUploadPhoto = auUploadPhoto; window.deleteAdminUser = deleteAdminUser;
             window.switchUserMgmtTab = switchUserMgmtTab; window.filterUserPermissionsTable = filterUserPermissionsTable; window.renderUserPermissionsTable = renderUserPermissionsTable; window.toggleUserFeaturePermission = toggleUserFeaturePermission; window.resetUserFeaturePermissions = resetUserFeaturePermissions; window.openUserPermissionsModal = openUserPermissionsModal; window.renderUserPermissionsModalContent = renderUserPermissionsModalContent;
             window.openClientMapModal = openClientMapModal; window.saveClientMapEntry = saveClientMapEntry; window.deleteClientMapEntry = deleteClientMapEntry;
@@ -68487,6 +68985,12 @@ async function openNewGroupModal() {
             safeExpose('renderDiscussionsView', () => renderDiscussionsView);
             safeExpose('saveLiveDiscussionNotes', () => saveLiveDiscussionNotes);
             safeExpose('endCurrentDiscussionLive', () => endCurrentDiscussionLive);
+            safeExpose('endDiscussionForAll', () => endDiscussionForAll);
+            safeExpose('toggleDiscussionTogglerMenu', () => toggleDiscussionTogglerMenu);
+            safeExpose('toggleDiscussionHoldFromToggler', () => toggleDiscussionHoldFromToggler);
+            safeExpose('endDiscussionFromToggler', () => endDiscussionFromToggler);
+            safeExpose('openDiscussionRoomFromToggler', () => openDiscussionRoomFromToggler);
+            safeExpose('updateDiscussionLiveToggler', () => updateDiscussionLiveToggler);
             safeExpose('holdCurrentDiscussionLive', () => holdCurrentDiscussionLive);
             safeExpose('resumeCurrentDiscussionLive', () => resumeCurrentDiscussionLive);
             safeExpose('togglePastDiscussionNotes', () => togglePastDiscussionNotes);
