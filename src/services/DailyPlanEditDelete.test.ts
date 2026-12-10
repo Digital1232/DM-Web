@@ -326,6 +326,37 @@ describe('Daily Plan Edit & Delete for All Users', () => {
         expect(dbStore['worksync/daily_plans/barathvilpower_gmail_com/DEC-101'].date).toBe('2026-12-02');
     });
 
+    it('matches the configured Jira display name when the account email is hidden', async () => {
+        const email = 'barathvilpower@gmail.com';
+        expect(html).toContain("email: 'barathvilpower@gmail.com', name: 'Barath Magesh M', jiraDisplayName: 'Barath'");
+        const jiraRequest = vi.fn(async () => ({
+            success: true,
+            data: [
+                { accountId: 'other-account', displayName: 'Barath Other', active: true },
+                { accountId: 'verified-account', displayName: 'Barath', active: true }
+            ]
+        }));
+        const ctx = vm.createContext({
+            JIRA: { domain: 'example.atlassian.net' },
+            URLSearchParams,
+            knownUserByEmail: (value: string) => value === email
+                ? { email, name: 'Barath Magesh M', jiraDisplayName: 'Barath' }
+                : null,
+            jiraRequest
+        });
+        for (const signature of ['function jiraIdentityTerms(', 'function normalizeAssigneeValue(', 'async function findVerifiedJiraAccountId(']) {
+            vm.runInContext(extractFunctionSource(html, signature), ctx);
+        }
+
+        await expect(ctx.findVerifiedJiraAccountId({ email, name: 'Barath Magesh' }, 'DEC-2004')).resolves.toBe('verified-account');
+        expect(jiraRequest).toHaveBeenCalledWith(expect.stringContaining('query=Barath&maxResults=50&issueKey=DEC-2004'));
+        jiraRequest.mockResolvedValueOnce({
+            success: true,
+            data: [{ accountId: 'duplicate-account', displayName: 'Barath', active: true }]
+        });
+        await expect(ctx.findVerifiedJiraAccountId({ email, name: 'Barath Magesh' }, 'DEC-2004')).resolves.toBe('');
+    });
+
     it('restores previously reassigned Jira issues when a later batch transfer fails', async () => {
         const { ctx, dbStore, domInputs, jiraAssignees, toast } = createDailyPlanHarness();
         ctx.tasks.push({ ...ctx.tasks[0], id: 'DEC-102' });
