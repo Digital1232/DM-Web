@@ -51,7 +51,9 @@
         .chat-preview-button:focus-visible { outline: 2px solid #818cf8; outline-offset: 2px; }
         .chat-preview-button:disabled { opacity: .4; cursor: default; }
         .chat-preview-stage { position: relative; display: flex; height: min(68dvh, 760px); overflow: auto; overscroll-behavior: contain; background: #0f172a; }
-        .chat-preview-stage img { display: block; max-width: none; flex: none; margin: auto; }
+        .chat-preview-stage img { display: block; max-width: none; flex: none; margin: auto; user-select: none; }
+        .chat-preview-stage.is-pannable img { cursor: grab; }
+        .chat-preview-stage.is-panning, .chat-preview-stage.is-panning img { cursor: grabbing; }
         .chat-preview-stage video { display: block; width: 100%; height: 100%; object-fit: contain; }
         .chat-preview-stage [hidden], .chat-preview-bar [hidden], .chat-preview-bar[hidden] { display: none; }
         .chat-preview-status { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; text-align: center; color: #e2e8f0; pointer-events: none; font-size: .875rem; }
@@ -752,7 +754,7 @@
             </button>
         </header>
         <div id="chat-gallery-stage" class="chat-preview-stage">
-            <img id="chat-gallery-image" alt="" hidden>
+            <img id="chat-gallery-image" alt="" draggable="false" hidden>
             <video id="chat-gallery-video" controls playsinline preload="metadata" hidden></video>
             <p id="chat-gallery-status" class="chat-preview-status" role="status" hidden></p>
         </div>
@@ -4114,6 +4116,7 @@ let AVATAR_MAX_PX = 256;
             const chatPreviewImage = document.getElementById('chat-gallery-image');
             const chatPreviewVideo = document.getElementById('chat-gallery-video');
             let chatImageZoomLevel = 1;
+            let chatImageDrag = null;
 
             function setChatPreviewStatus(message) {
                 const status = document.getElementById('chat-gallery-status');
@@ -4122,6 +4125,8 @@ let AVATAR_MAX_PX = 256;
             }
 
             function clearChatPreviewMedia() {
+                stopChatImageDrag();
+                chatPreviewStage.classList.remove('is-pannable');
                 chatPreviewImage.hidden = true;
                 chatPreviewImage.removeAttribute('src');
                 chatPreviewVideo.hidden = true;
@@ -4244,12 +4249,23 @@ let AVATAR_MAX_PX = 256;
                 if (fit <= 0) return;
                 chatPreviewImage.style.width = Math.round(naturalWidth * fit * chatImageZoomLevel) + 'px';
                 chatPreviewImage.style.height = Math.round(naturalHeight * fit * chatImageZoomLevel) + 'px';
+                chatPreviewStage.classList.toggle('is-pannable',
+                    chatPreviewStage.scrollWidth > chatPreviewStage.clientWidth ||
+                    chatPreviewStage.scrollHeight > chatPreviewStage.clientHeight);
             }
 
-            function zoomChatImage(factor) {
+            function zoomChatImage(factor, pointer) {
+                const before = pointer && chatPreviewImage.getBoundingClientRect();
                 chatImageZoomLevel = Math.max(0.5, Math.min(4, chatImageZoomLevel * factor));
                 document.getElementById('chat-zoom-level').textContent = Math.round(chatImageZoomLevel * 100) + '%';
                 sizeChatPreviewImage();
+                if (before?.width && before.height) {
+                    const after = chatPreviewImage.getBoundingClientRect();
+                    const x = (pointer.clientX - before.left) / before.width;
+                    const y = (pointer.clientY - before.top) / before.height;
+                    chatPreviewStage.scrollLeft += after.left + x * after.width - pointer.clientX;
+                    chatPreviewStage.scrollTop += after.top + y * after.height - pointer.clientY;
+                }
             }
 
             function resetChatImageZoom() {
@@ -4258,6 +4274,47 @@ let AVATAR_MAX_PX = 256;
                 chatPreviewStage.scrollTop = 0;
                 chatPreviewStage.scrollLeft = 0;
             }
+
+            chatPreviewStage.addEventListener('wheel', event => {
+                if (chatPreviewImage.hidden || !chatPreviewImage.naturalWidth || !event.deltaY || event.ctrlKey || event.metaKey) return;
+                event.preventDefault();
+                const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? chatPreviewStage.clientHeight : 1;
+                const step = Math.max(-0.35, Math.min(0.35, -event.deltaY * unit * 0.002));
+                zoomChatImage(Math.exp(step), event);
+            }, { passive: false });
+
+            function stopChatImageDrag() {
+                if (!chatImageDrag) return;
+                const { pointerId } = chatImageDrag;
+                chatImageDrag = null;
+                chatPreviewStage.classList.remove('is-panning');
+                if (chatPreviewStage.hasPointerCapture(pointerId)) chatPreviewStage.releasePointerCapture(pointerId);
+            }
+
+            chatPreviewImage.addEventListener('pointerdown', event => {
+                if (event.button !== 0 || event.pointerType === 'touch' || !event.isPrimary ||
+                    !chatPreviewStage.classList.contains('is-pannable')) return;
+                event.preventDefault();
+                chatImageDrag = {
+                    pointerId: event.pointerId,
+                    x: event.clientX,
+                    y: event.clientY,
+                    left: chatPreviewStage.scrollLeft,
+                    top: chatPreviewStage.scrollTop
+                };
+                chatPreviewStage.setPointerCapture(event.pointerId);
+                chatPreviewStage.classList.add('is-panning');
+            });
+            chatPreviewStage.addEventListener('pointermove', event => {
+                if (chatImageDrag?.pointerId !== event.pointerId) return;
+                chatPreviewStage.scrollLeft = chatImageDrag.left + chatImageDrag.x - event.clientX;
+                chatPreviewStage.scrollTop = chatImageDrag.top + chatImageDrag.y - event.clientY;
+            });
+            ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(type => {
+                chatPreviewStage.addEventListener(type, event => {
+                    if (chatImageDrag?.pointerId === event.pointerId) stopChatImageDrag();
+                });
+            });
 
             new ResizeObserver(sizeChatPreviewImage).observe(chatPreviewStage);
             chatPreviewModal.addEventListener('keydown', event => {
