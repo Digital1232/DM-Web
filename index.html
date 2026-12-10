@@ -32036,7 +32036,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
 
             async function saveDailyPlanTransfers(updates, transfers = []) {
                 const jiraMoves = new Map();
-                for (const { task, taskId, oldEmail, newEmail } of transfers) {
+                for (const { task, taskId, oldEmail, newEmail, jiraAccountId } of transfers) {
                     const targetEmail = String(newEmail || '').trim().toLowerCase();
                     if (!targetEmail || targetEmail === String(oldEmail || '').trim().toLowerCase()) continue;
                     if (task && isInternalTask(task) && !task.isStrategyEvent) continue;
@@ -32047,7 +32047,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
 
                     const existing = jiraMoves.get(issueKey);
                     if (existing && existing.email !== targetEmail) throw new Error(`${issueKey} has more than one target assignee`);
-                    jiraMoves.set(issueKey, { issueKey, email: targetEmail });
+                    jiraMoves.set(issueKey, { issueKey, email: targetEmail, jiraAccountId });
                 }
                 const moves = [...jiraMoves.values()];
                 if (moves.some(move => dailyPlanJiraMovesInProgress.has(move.issueKey))) {
@@ -32063,8 +32063,10 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         try {
                             if (!verifiedAccounts.has(move.email)) {
                                 const user = allUsersMap.get(move.email) || knownUserByEmail(move.email) || { email: move.email };
-                                const accountId = await findJiraAccountId(user, true, move.issueKey);
-                                if (!accountId) throw new Error(`Could not verify a Jira account for ${user.name || move.email}. Confirm this person can be assigned to the issue in Jira.`);
+                                const accountId = move.jiraAccountId || await findJiraAccountId(user, true, move.issueKey);
+                                if (!accountId) throw Object.assign(new Error(`Could not verify a Jira account for ${user.name || move.email}.`), {
+                                    needsJiraAccount: true, issueKey: move.issueKey
+                                });
                                 verifiedAccounts.set(move.email, accountId);
                             }
                             move.accountId = verifiedAccounts.get(move.email);
@@ -32073,7 +32075,9 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                             attemptedMoves.push(move);
                             await assignJiraIssueToUser(move.issueKey, move.email, move.accountId);
                         } catch (error) {
-                            throw new Error(`Jira ${move.issueKey}: ${error.message}`);
+                            throw Object.assign(new Error(`Jira ${move.issueKey}: ${error.message}`), {
+                                needsJiraAccount: error.needsJiraAccount, issueKey: error.issueKey
+                            });
                         }
                     }
                     await update(ref(db), updates);
@@ -66347,6 +66351,55 @@ async function openNewGroupModal() {
             // ── Daily Plan Edit Modal ─────────────────────────────────────────────
             let _dpEditCtx = {};   // holds { taskId, oldUserEmail, planData } while modal is open
 
+            async function searchDpJiraAssignee() {
+                const ctx = _dpEditCtx;
+                const picker = ctx.jiraPicker;
+                if (!picker) return;
+                const query = document.getElementById('dp-edit-jira-query').value.trim();
+                const status = document.getElementById('dp-edit-jira-status');
+                const select = document.getElementById('dp-edit-jira-account');
+                const request = {};
+                picker.request = request;
+                picker.accounts = new Set();
+                select.replaceChildren(new Option('Select the matching Jira account', ''));
+                select.disabled = true;
+                if (!query) {
+                    status.textContent = 'Enter a Jira name or email.';
+                    return;
+                }
+                status.textContent = 'Searching Jira…';
+                const accounts = new Map();
+                let searchWorked = false;
+                let errorMessage = '';
+                for (const endpoint of ['user/assignable/search', 'user/search']) {
+                    const params = new URLSearchParams({ query, maxResults: '50' });
+                    if (endpoint === 'user/assignable/search') params.set('issueKey', picker.issueKey);
+                    try {
+                        const result = await jiraRequest(`https://${JIRA.domain}/rest/api/3/${endpoint}?${params}`);
+                        if (!result?.success || !Array.isArray(result.data)) throw new Error(jiraErrorMessage(result));
+                        searchWorked = true;
+                        for (const account of result.data) {
+                            if (!account.accountId || !account.displayName || account.active === false ||
+                                (account.accountType && account.accountType !== 'atlassian')) continue;
+                            accounts.set(account.accountId, account);
+                        }
+                    } catch (error) {
+                        errorMessage = error.message;
+                    }
+                    if (_dpEditCtx !== ctx || ctx.jiraPicker !== picker || picker.request !== request) return;
+                    if (accounts.size) break;
+                }
+                picker.accounts = new Set(accounts.keys());
+                select.append(...[...accounts.values()].map(account =>
+                    new Option(account.emailAddress ? `${account.displayName} · ${account.emailAddress}` : account.displayName, account.accountId)
+                ));
+                select.disabled = !accounts.size;
+                status.textContent = accounts.size ? 'Select the Jira account for this person, then save.'
+                    : searchWorked ? 'No users found. Try the name shown in Jira or their Jira email.'
+                        : `Jira user search failed. ${errorMessage}`;
+            }
+            window.searchDpJiraAssignee = searchDpJiraAssignee;
+
             function openDpEditModal(taskId, currentUserEmail, planDate) {
                 if (!currentUser?.email) return toast('Please sign in to edit plan entries', 'error');
                 const task = tasks.find(t => t.id === taskId);
@@ -66373,6 +66426,12 @@ async function openNewGroupModal() {
                 }
 
                 const sel = document.getElementById('dp-edit-assignee');
+                const jiraPicker = document.getElementById('dp-edit-jira-picker');
+                if (jiraPicker) jiraPicker.hidden = true;
+                sel.onchange = () => {
+                    delete _dpEditCtx.jiraPicker;
+                    if (jiraPicker) jiraPicker.hidden = true;
+                };
                 sel.innerHTML = Array.from(mergedMap.values())
                     .sort((a, b) => (a.name || a.email || '').localeCompare(b.name || b.email || ''))
                     .map(u => `<option value="${u.email}" ${u.email.toLowerCase() === resolvedUserEmail.toLowerCase() ? 'selected' : ''}>${escapeHtml(u.name || u.email)}</option>`)
@@ -66386,11 +66445,15 @@ async function openNewGroupModal() {
 
             async function saveDpEdit() {
                 if (!currentUser?.email) return toast('Please sign in to edit plan entries', 'error');
-                const { taskId, oldUserEmail } = _dpEditCtx;
+                const ctx = _dpEditCtx;
+                const { taskId, oldUserEmail } = ctx;
                 const newUserEmail = document.getElementById('dp-edit-assignee').value;
                 const newDate = document.getElementById('dp-edit-date').value;
 
                 if (!newUserEmail || !newDate) return toast('Select assignee and date', 'error');
+                const picker = ctx.jiraPicker;
+                const accountId = picker && document.getElementById('dp-edit-jira-account').value;
+                if (picker && !picker.accounts.has(accountId)) return toast('Select the Jira account before saving', 'warning');
 
                 const btn = document.querySelector('#dpEditModal button[onclick="saveDpEdit()"]');
                 if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
@@ -66431,7 +66494,9 @@ async function openNewGroupModal() {
                         updates[`worksync/manual_tasks/${oldKey}/${taskId}`] = null;
                     }
 
-                    const jiraCount = await saveDailyPlanTransfers(updates, [{ task, taskId, oldEmail: oldUserEmail, newEmail: newUserEmail }]);
+                    const jiraCount = await saveDailyPlanTransfers(updates, [{
+                        task, taskId, oldEmail: oldUserEmail, newEmail: newUserEmail, jiraAccountId: accountId
+                    }]);
                     if (updatedTask) Object.assign(task, updatedTask);
 
                     if (!dailyPlans[newKey]) dailyPlans[newKey] = {};
@@ -66456,6 +66521,17 @@ async function openNewGroupModal() {
                     const jiraNote = jiraCount ? ' and synced to Jira' : '';
                     toast(`Plan updated — assigned to ${newUser?.name || newUserEmail}${jiraNote}`, 'success');
                 } catch (err) {
+                    if (err.needsJiraAccount && _dpEditCtx === ctx &&
+                        document.getElementById('dp-edit-assignee').value === newUserEmail) {
+                        ctx.jiraPicker = { issueKey: err.issueKey, accounts: new Set() };
+                        const user = allUsersMap.get(newUserEmail.toLowerCase()) || knownUserByEmail(newUserEmail);
+                        document.getElementById('dp-edit-jira-picker').hidden = false;
+                        const query = document.getElementById('dp-edit-jira-query');
+                        query.value = user?.name?.trim().split(/\s+/)[0] || newUserEmail;
+                        query.focus();
+                        searchDpJiraAssignee();
+                        return;
+                    }
                     toast('Failed to save: ' + err.message, 'error');
                 } finally {
                     if (btn) { btn.disabled = false; btn.textContent = 'Save Changes'; }
@@ -73502,6 +73578,18 @@ async function openNewGroupModal() {
                     class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm font-semibold outline-none focus:ring-4 focus:ring-indigo-500/10 transition-all">
                 </select>
             </div>
+            <section id="dp-edit-jira-picker" hidden class="rounded-xl border border-indigo-200 bg-indigo-50 p-3 space-y-2">
+                <label for="dp-edit-jira-query" class="block text-xs font-bold text-slate-700">Find the matching Jira account</label>
+                <div class="flex gap-2">
+                    <input id="dp-edit-jira-query" type="search" placeholder="Jira name or email"
+                        onkeydown="if (event.key === 'Enter') { event.preventDefault(); searchDpJiraAssignee(); }"
+                        class="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
+                    <button type="button" onclick="searchDpJiraAssignee()" class="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-bold text-white">Search</button>
+                </div>
+                <select id="dp-edit-jira-account" aria-label="Matching Jira account" disabled
+                    class="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"></select>
+                <p id="dp-edit-jira-status" role="status" class="text-xs text-slate-600"></p>
+            </section>
             <div>
                 <label class="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2">Plan
                     Date</label>

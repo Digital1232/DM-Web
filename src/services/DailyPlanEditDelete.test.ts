@@ -39,6 +39,10 @@ describe('Daily Plan Edit & Delete for All Users', () => {
             'dp-edit-task-id': { textContent: '' },
             'dp-edit-task-desc': { textContent: '' },
             'dp-edit-assignee': { innerHTML: '', value: userEmail },
+            'dp-edit-jira-picker': { hidden: true },
+            'dp-edit-jira-query': { value: '', focus: vi.fn() },
+            'dp-edit-jira-account': { value: '', disabled: true, replaceChildren: vi.fn(), append: vi.fn() },
+            'dp-edit-jira-status': { textContent: '' },
             'dp-edit-date': { value: '2026-12-02' },
             'dp-batch-edit-summary': { textContent: '' },
             'dp-batch-assignee': { innerHTML: '', value: '' },
@@ -54,6 +58,7 @@ describe('Daily Plan Edit & Delete for All Users', () => {
         const removeDpSrc = extractFunctionSource(html, 'async function removeFromDailyPlan(');
         const openDpEditSrc = extractFunctionSource(html, 'function openDpEditModal(');
         const saveDpEditSrc = extractFunctionSource(html, 'async function saveDpEdit(');
+        const searchDpJiraSrc = extractFunctionSource(html, 'async function searchDpJiraAssignee(');
         const openBatchSrc = extractFunctionSource(html, 'function openDpBatchEditModal(');
         const saveBatchSrc = extractFunctionSource(html, 'async function saveDpBatchEdit(');
         const batchDelSrc = extractFunctionSource(html, 'async function batchDeleteFromDailyPlan(');
@@ -125,6 +130,10 @@ describe('Daily Plan Edit & Delete for All Users', () => {
             isSameTaskId: (a: any, b: any) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase(),
             isInternalTask: (t: any) => !!(t?.manual || t?.taskType === 'internal'),
             isJiraCloudTask: (t: any) => /^DEC-\d+$/.test(t.id),
+            JIRA: { domain: 'example.atlassian.net' },
+            URLSearchParams,
+            Option: function (this: any, label: string, value: string) { this.label = label; this.value = value; },
+            jiraRequest: vi.fn(async () => ({ success: true, data: [{ accountId: 'selected-jira-account', displayName: 'Jira name' }] })),
             findJiraAccountId: vi.fn(async (user: any) => user.email.startsWith('barath') ? 'new-jira-account' : 'old-jira-account'),
             getJiraIssueAssignee: vi.fn(async (id: string) => jiraAssignees.get(id) ?? null),
             setJiraIssueAssignee: vi.fn(async (id: string, accountId: string | null) => { jiraAssignees.set(id, accountId); }),
@@ -175,7 +184,7 @@ describe('Daily Plan Edit & Delete for All Users', () => {
         vm.createContext(ctx);
         vm.runInContext(
             `${collectTodaySrc}\n${collectDpSrc}\n${taskMapSrc}\n${removeDpSrc}\n${openDpEditSrc}\n${saveDpEditSrc}\n${openBatchSrc}\n${saveBatchSrc}\n${batchDelSrc}\n` +
-            `${transfersSrc}\n${calendarMoveSrc}\n${calendarUndoSrc}\n` +
+            `${transfersSrc}\n${searchDpJiraSrc}\n${calendarMoveSrc}\n${calendarUndoSrc}\n` +
             `this.collectAllTodayTasksForUser = collectAllTodayTasksForUser;` +
             `this.collectDailyPlanTasksForUser = collectDailyPlanTasksForUser;` +
             `this.removeFromDailyPlan = removeFromDailyPlan;` +
@@ -293,6 +302,28 @@ describe('Daily Plan Edit & Delete for All Users', () => {
         expect(dbStore['worksync/daily_plans/barathvilpower_gmail_com/DEC-101'].date).toBe('2026-12-02');
         expect(dbStore['worksync/daily_plans/karthikavilpower_gmail_com/DEC-101'].removed).toBe(true);
         expect(ctx.tasks[0].assigneeEmail).toBe('barathvilpower@gmail.com');
+    });
+
+    it('lets the editor choose the Jira account when automatic matching fails', async () => {
+        const { ctx, dbStore, domInputs, jiraAssignees } = createDailyPlanHarness();
+        ctx.openDpEditModal('DEC-101', 'karthikavilpower@gmail.com', '2026-12-02');
+        domInputs['dp-edit-assignee'].value = 'barathvilpower@gmail.com';
+        ctx.findJiraAccountId.mockResolvedValue('');
+
+        await ctx.saveDpEdit();
+        await ctx.searchDpJiraAssignee();
+        expect(domInputs['dp-edit-jira-picker'].hidden).toBe(false);
+        expect(dbStore).toEqual({});
+        expect(ctx.jiraRequest).toHaveBeenCalledWith(expect.stringContaining('issueKey=DEC-101'));
+
+        domInputs['dp-edit-jira-account'].value = 'unlisted-account';
+        await ctx.saveDpEdit();
+        expect(jiraAssignees.get('DEC-101')).toBe('old-jira-account');
+
+        domInputs['dp-edit-jira-account'].value = 'selected-jira-account';
+        await ctx.saveDpEdit();
+        expect(jiraAssignees.get('DEC-101')).toBe('selected-jira-account');
+        expect(dbStore['worksync/daily_plans/barathvilpower_gmail_com/DEC-101'].date).toBe('2026-12-02');
     });
 
     it('restores previously reassigned Jira issues when a later batch transfer fails', async () => {
