@@ -17,10 +17,16 @@ function metaDb() {
 // CONFIGURATION
 // ════════════════════════════════════════════════════════════════════
 
+const ONEDESK_ORIGIN = 'https://onedesk.vilpower.com';
+const metaFrontendOrigin = new URL(process.env.FRONTEND_URL || ONEDESK_ORIGIN).origin;
+const metaCallbackOrigin = process.env.VERCEL_ENV === 'production'
+    ? ONEDESK_ORIGIN
+    : new URL(process.env.APP_URL || metaFrontendOrigin).origin;
+
 const META_CONFIG = {
     APP_ID: process.env.FACEBOOK_APP_ID,
     APP_SECRET: process.env.FACEBOOK_APP_SECRET,
-    REDIRECT_URI: `${process.env.APP_URL || 'https://dm-fcr6shc1p-digital1232s-projects.vercel.app'}/api/meta/callback`,
+    REDIRECT_URI: process.env.META_REDIRECT_URI || `${metaCallbackOrigin}/api/meta/callback`,
     GRAPH_API_VERSION: 'v19.0',
     ANALYTICS_GRAPH_API_VERSION: process.env.META_GRAPH_API_VERSION || 'v25.0',
     ENCRYPTION_KEY: process.env.MARKETING_HUB_ENCRYPTION_KEY || '',
@@ -117,6 +123,7 @@ async function handleConnect(req, res, decodedToken) {
             userId: decodedToken.uid,
             state,
             analytics,
+            redirectUri: META_CONFIG.REDIRECT_URI,
             createdAt: admin.firestore.FieldValue.serverTimestamp(),
             expiresAt: admin.firestore.Timestamp.fromDate(new Date(Date.now() + 10 * 60 * 1000)), // 10 min expiry
         });
@@ -212,7 +219,7 @@ async function handleCallback(req, res) {
                 body: new URLSearchParams({
                     client_id: META_CONFIG.APP_ID,
                     client_secret: META_CONFIG.APP_SECRET,
-                    redirect_uri: META_CONFIG.REDIRECT_URI,
+                    redirect_uri: stateData.redirectUri || META_CONFIG.REDIRECT_URI,
                     code,
                 }).toString(),
             }
@@ -241,8 +248,7 @@ async function handleCallback(req, res) {
                 analyticsAccessToken: encrypt(longLived.access_token)
             }, { merge: true });
             await logAudit(userId, 'analytics_oauth_completed', {});
-            const frontend = (process.env.FRONTEND_URL || 'https://onedesk.vilpower.com').replace(/\/+$/, '');
-            return res.redirect(302, `${frontend}/#social-analytics`);
+            return res.redirect(302, `${metaFrontendOrigin}/#social-analytics`);
         }
 
         // Get user info from Facebook
@@ -283,12 +289,10 @@ async function handleCallback(req, res) {
         });
 
         // Redirect to success page
-        const frontendUrl = process.env.FRONTEND_URL || 'https://dm-fcr6shc1p-digital1232s-projects.vercel.app';
-        return res.redirect(302, `${frontendUrl}?meta=connected&userId=${userId}`);
+        return res.redirect(302, `${metaFrontendOrigin}/?meta=connected&userId=${encodeURIComponent(userId)}`);
     } catch (error) {
         console.error('Callback error:', error);
-        const frontendUrl = process.env.FRONTEND_URL || 'https://dm-fcr6shc1p-digital1232s-projects.vercel.app';
-        return res.redirect(302, `${frontendUrl}?meta=error&message=${encodeURIComponent(error.message)}`);
+        return res.redirect(302, `${metaFrontendOrigin}/?meta=error&message=${encodeURIComponent(error.message)}`);
     }
 }
 
