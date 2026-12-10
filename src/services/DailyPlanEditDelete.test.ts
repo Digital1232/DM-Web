@@ -288,7 +288,7 @@ describe('Daily Plan Edit & Delete for All Users', () => {
 
         await ctx.saveDpEdit();
 
-        expect(ctx.findJiraAccountId).toHaveBeenCalledWith(expect.objectContaining({ email: 'barathvilpower@gmail.com' }), true);
+        expect(ctx.findJiraAccountId).toHaveBeenCalledWith(expect.objectContaining({ email: 'barathvilpower@gmail.com' }), true, 'DEC-101');
         expect(jiraAssignees.get('DEC-101')).toBe('new-jira-account');
         expect(dbStore['worksync/daily_plans/barathvilpower_gmail_com/DEC-101'].date).toBe('2026-12-02');
         expect(dbStore['worksync/daily_plans/karthikavilpower_gmail_com/DEC-101'].removed).toBe(true);

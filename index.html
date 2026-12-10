@@ -31912,30 +31912,61 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
             const jiraAccountIdCache = (typeof window !== 'undefined' && window.jiraAccountIdCache) || new Map();
             if (typeof window !== 'undefined') window.jiraAccountIdCache = jiraAccountIdCache;
 
-            async function findJiraAccountId(user, requireExactMatch = false) {
+            async function findVerifiedJiraAccountId(user, issueKey) {
+                const email = String(user?.email || '').trim().toLowerCase();
+                const displayName = normalizeAssigneeValue(user?.name);
+                const terms = jiraIdentityTerms(user);
+                const aliases = new Set(terms.filter(term => !term.includes('@')).map(normalizeAssigneeValue).filter(Boolean));
+                const endpoints = issueKey ? ['user/assignable/search', 'user/search'] : ['user/search'];
+                let lastError;
+                let searchable = false;
+                for (const endpoint of endpoints) {
+                    const exactNames = new Set();
+                    const aliasNames = new Set();
+                    for (const term of terms) {
+                        const params = new URLSearchParams({ query: term, maxResults: '50' });
+                        if (endpoint === 'user/assignable/search') params.set('issueKey', issueKey);
+                        try {
+                            const result = await jiraRequest(`https://${JIRA.domain}/rest/api/3/${endpoint}?${params}`);
+                            if (!result?.success || !Array.isArray(result.data)) throw new Error(jiraErrorMessage(result));
+                            searchable = true;
+                            for (const candidate of result.data) {
+                                if (!candidate.accountId || candidate.active === false ||
+                                    (candidate.accountType && candidate.accountType !== 'atlassian')) continue;
+                                const jiraEmail = String(candidate.emailAddress || '').trim().toLowerCase();
+                                if (email && jiraEmail === email) return candidate.accountId;
+                                const jiraName = normalizeAssigneeValue(candidate.displayName);
+                                if (jiraName && jiraName === displayName) exactNames.add(candidate.accountId);
+                                else if (!jiraEmail && aliases.has(jiraName)) aliasNames.add(candidate.accountId);
+                            }
+                        } catch (error) {
+                            lastError = error;
+                        }
+                    }
+                    if (exactNames.size === 1) return exactNames.values().next().value;
+                    if (!exactNames.size && aliasNames.size === 1) return aliasNames.values().next().value;
+                    if (exactNames.size > 1 || aliasNames.size > 1) return '';
+                }
+                if (!searchable && lastError) throw new Error(`Could not check Jira users: ${lastError.message}`);
+                return '';
+            }
+
+            async function findJiraAccountId(user, requireExactMatch = false, issueKey = '') {
+                if (requireExactMatch) return findVerifiedJiraAccountId(user, issueKey);
                 const emailKey = (user?.email || '').toLowerCase().trim();
-                if (!requireExactMatch && emailKey && jiraAccountIdCache.has(emailKey)) {
+                if (emailKey && jiraAccountIdCache.has(emailKey)) {
                     return jiraAccountIdCache.get(emailKey);
                 }
                 const nameKey = (user?.name || '').toLowerCase().trim();
-                if (!requireExactMatch && nameKey && jiraAccountIdCache.has(nameKey)) {
+                if (nameKey && jiraAccountIdCache.has(nameKey)) {
                     return jiraAccountIdCache.get(nameKey);
                 }
                 const terms = jiraIdentityTerms(user);
-                const exactMatches = new Set();
                 for (const term of terms) {
                     try {
                         const url = `https://${JIRA.domain}/rest/api/3/user/search?query=${encodeURIComponent(term)}&maxResults=10`;
                         const res = await jiraRequest(url);
                         if (!res.success || !Array.isArray(res.data)) continue;
-                        if (requireExactMatch) {
-                            const matches = res.data.filter(u => u.active !== false && u.accountId);
-                            const emailMatch = matches.find(u => emailKey && (u.emailAddress || '').toLowerCase().trim() === emailKey);
-                            if (emailMatch) return emailMatch.accountId;
-                            matches.filter(u => nameKey && (u.displayName || '').toLowerCase().trim() === nameKey)
-                                .forEach(u => exactMatches.add(u.accountId));
-                            continue;
-                        }
                         const normalizedTerm = normalizeAssigneeValue(term);
                         const match = res.data.find(u => {
                             const emailMatch = (u.emailAddress || '').toLowerCase() === (user.email || '').toLowerCase();
@@ -31952,7 +31983,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         console.warn('Jira account lookup failed for', term, e);
                     }
                 }
-                return exactMatches.size === 1 ? exactMatches.values().next().value : '';
+                return '';
             }
 
             function isJiraCloudTask(task) {
@@ -32032,8 +32063,8 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         try {
                             if (!verifiedAccounts.has(move.email)) {
                                 const user = allUsersMap.get(move.email) || knownUserByEmail(move.email) || { email: move.email };
-                                const accountId = await findJiraAccountId(user, true);
-                                if (!accountId) throw new Error(`No matching Jira account found for ${move.email}`);
+                                const accountId = await findJiraAccountId(user, true, move.issueKey);
+                                if (!accountId) throw new Error(`Could not verify a Jira account for ${user.name || move.email}. Confirm this person can be assigned to the issue in Jira.`);
                                 verifiedAccounts.set(move.email, accountId);
                             }
                             move.accountId = verifiedAccounts.get(move.email);
