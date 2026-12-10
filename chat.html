@@ -581,7 +581,7 @@
                                 <!-- File Attachment (Paperclip) -->
                                 <button type="button" onclick="document.getElementById('chat-file-upload').click()"
                                     class="p-2 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors rounded-xl hover:bg-white dark:hover:bg-slate-700 shrink-0"
-                                    title="Attach File / Photos">
+                                    title="Attach files or photos (up to 50 MB each)">
                                     <iconify-icon icon="solar:paperclip-linear" width="20"></iconify-icon>
                                 </button>
 
@@ -780,7 +780,7 @@
         import { initializeApp } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-app.js';
         import { getAuth, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-auth.js';
         import { getDatabase, ref, onValue, onChildAdded, onChildChanged, off, set, push, update, remove, runTransaction, query, limitToLast, get, onDisconnect, orderByChild, orderByKey, endBefore, startAt } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-database.js';
-        import { getStorage, ref as sRef, uploadBytes, getDownloadURL } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-storage.js';
+        import { getStorage, ref as sRef, uploadBytesResumable, getDownloadURL } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-storage.js';
 
         // Firebase Initialization
         const app = initializeApp(FB_CONFIG);
@@ -1436,9 +1436,7 @@ function isCloudinarySupported(file) {
             }
 
 async function uploadTaskFile(file) {
-                if (file.size > MAX_UPLOAD_SIZE) {
-                    throw new Error(`File too large. Max: 100 MB, Got: ${(file.size / 1024 / 1024).toFixed(1)} MB`);
-                }
+                if (file.size > MAX_CHAT_UPLOAD_BYTES) throw new Error(`File exceeds the ${MAX_CHAT_UPLOAD_MB} MB chat limit`);
 
                 const formData = new FormData();
                 formData.append('file', file);
@@ -1556,7 +1554,8 @@ let DAILY_PLAN_COMPLETED_STATUS_SET = new Set([
                 'post done'
             ]);
 
-let MAX_UPLOAD_SIZE = 100 * 1024 * 1024;
+const MAX_CHAT_UPLOAD_MB = 50;
+const MAX_CHAT_UPLOAD_BYTES = MAX_CHAT_UPLOAD_MB * 1024 * 1024;
 
 let HOSTINGER_UPLOAD_URL = 'https://onedesk.vilpower.com/api/upload-task-file.php';
 
@@ -5350,6 +5349,7 @@ let AVATAR_MAX_PX = 256;
                 if (!file) return null;
                 if (file.isLink) return file;
                 if (file.isGoogleDriveFile) return file;
+                if (file.size > MAX_CHAT_UPLOAD_BYTES) throw new Error(`File exceeds the ${MAX_CHAT_UPLOAD_MB} MB chat limit`);
                 if (file._uploadedData) return file._uploadedData;
 
                 // 1. Compress image client-side for blazing-fast network transfer
@@ -5367,7 +5367,7 @@ let AVATAR_MAX_PX = 256;
                     }
                     throw new Error('Upload returned no URL');
                 } catch (err) {
-                    console.warn('Upload failed, attempting direct base64 fallback:', err);
+                    console.warn('Attachment host upload failed:', err);
                     // Universal base64 fallback for documents/files up to 8MB
                     if (toUpload.size <= 8 * 1024 * 1024) {
                         const b64 = await fileToBase64(toUpload);
@@ -5382,7 +5382,21 @@ let AVATAR_MAX_PX = 256;
                         file._uploadedData = fallbackData;
                         return fallbackData;
                     }
-                    throw err;
+
+                    const uid = auth.currentUser?.uid;
+                    if (!uid) throw err;
+                    const type = toUpload.type || 'application/octet-stream';
+                    const name = toUpload.name || 'attachment';
+                    const attachmentRef = sRef(storage, `chat-attachments/${uid}/${crypto.randomUUID()}`);
+                    const snapshot = await uploadBytesResumable(attachmentRef, toUpload, { contentType: type });
+                    const uploaded = {
+                        url: await getDownloadURL(snapshot.ref),
+                        type,
+                        name,
+                        size: toUpload.size
+                    };
+                    file._uploadedData = uploaded;
+                    return uploaded;
                 }
             }
 
@@ -5396,8 +5410,8 @@ let AVATAR_MAX_PX = 256;
             }
 
             async function processChatAttachment(file, deferPreview = false) {
-                if (file.size > 100 * 1024 * 1024) {
-                    toast(`${file.name} skipped — must be less than 100MB`, 'error');
+                if (file.size > MAX_CHAT_UPLOAD_BYTES) {
+                    toast(`${file.name} exceeds the ${MAX_CHAT_UPLOAD_MB} MB limit per attachment`, 'error');
                     return;
                 }
                 // Pre-upload in background immediately while user is still typing!
@@ -5444,17 +5458,12 @@ let AVATAR_MAX_PX = 256;
                         ? `${(item.size / 1024 / 1024).toFixed(1)} MB`
                         : `${(item.size / 1024).toFixed(0)} KB`);
 
-                    const docWarning = item.size > 100 * 1024 * 1024
-                        ? `<p class="text-[8px] text-rose-500 font-bold">Too large (max 100MB)</p>`
-                        : '';
-
                     return `
                     <div class="relative flex items-center gap-2 bg-white border border-slate-200 rounded-xl p-1.5 pr-7">
                         ${preview}
                         <div class="min-w-0 max-w-[120px]">
                             <p class="text-[10px] font-bold text-slate-700 truncate">${escapeHtml(item.name)}</p>
                             <p class="text-[9px] text-slate-400">${sizeLabel}</p>
-                            ${docWarning}
                         </div>
                         <button type="button" onclick="removeStagedAttachment(${i})" class="absolute -top-1.5 -right-1.5 p-0.5 text-slate-400 hover:text-rose-500 bg-white rounded-full shadow">
                             <iconify-icon icon="solar:close-circle-bold" width="14"></iconify-icon>
