@@ -1345,7 +1345,9 @@ async function uploadToCloudinary(file) {
                     body: formData
                 });
 
-                if (!res.ok) {
+                const data = res.ok ? await res.json() : null;
+                const pngWasConverted = isChatPng(file) && data?.format && data.format.toLowerCase() !== 'png';
+                if (!res.ok || pngWasConverted) {
                     try {
                         const hostingerRes = await uploadTaskFile(file);
                         return {
@@ -1356,12 +1358,12 @@ async function uploadToCloudinary(file) {
                             hostinger: true
                         };
                     } catch (hErr) {
+                        if (pngWasConverted) throw new Error('Image host converted the PNG and the original upload failed');
                         const err = await res.json().catch(() => ({}));
                         throw new Error(err.error?.message || `Cloudinary upload failed (${res.status})`);
                     }
                 }
 
-                const data = await res.json();
                 return {
                     url: data.secure_url,
                     type: file.type || 'application/octet-stream',
@@ -5306,9 +5308,14 @@ let AVATAR_MAX_PX = 256;
                 }
             }
 
+            function isChatPng(file) {
+                return file.type?.toLowerCase() === 'image/png' || /\.png$/i.test(file.name || '');
+            }
+
             // ── Ultra-fast client-side image compressor ──────────────────────────
             async function compressImageForChat(file, maxWidth = 1920, maxHeight = 1920, quality = 0.82) {
                 if (!file || !file.type || !file.type.startsWith('image/')) return file;
+                if (isChatPng(file)) return file;
                 if (file.type === 'image/gif' || file.type === 'image/svg+xml') return file;
                 if (file.size < 120 * 1024) return file; // Skip if already small (<120KB)
 
