@@ -4,10 +4,12 @@
  * Deployed to Vercel as a single serverless function
  */
 
-const admin = require('firebase-admin');
-const crypto = require('crypto');
-const { applyCors, ensureFirebaseAdmin, verifyFirebaseBearer } = require('./_auth');
-const { discoverAnalyticsPages, fetchVideoPage, isVideoSource } = require('../lib/meta-video-analytics.cjs');
+import admin from 'firebase-admin';
+import crypto from 'node:crypto';
+import auth from '../lib/firebase-api-auth.cjs';
+const { applyCors, ensureFirebaseAdmin, verifyFirebaseBearer } = auth;
+import analytics from '../lib/meta-video-analytics.cjs';
+const { discoverAnalyticsPages, fetchVideoPage, isVideoSource } = analytics;
 
 function metaDb() {
     return ensureFirebaseAdmin().firestore();
@@ -548,7 +550,7 @@ async function handleDisconnect(req, res, decodedToken) {
 // VERCEL SERVERLESS HANDLER
 // ════════════════════════════════════════════════════════════════════
 
-module.exports = async (req, res) => {
+export default async function handler(req, res) {
     console.log('[META] Request:', { method: req.method, path: req.url.split('?')[0] });
     
     // Enable CORS (allowlist only, never reflect arbitrary origins with credentials)
@@ -619,4 +621,4 @@ module.exports = async (req, res) => {
             message: error.message,
         });
     }
-};
+}
