@@ -2209,7 +2209,8 @@
         #sa-meta-dialog p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--sa-muted); }
         #sa-meta-dialog .sa-meta-body { padding: 20px 24px; display: grid; gap: 18px; }
         #sa-meta-dialog .sa-meta-connection { display: grid; gap: 12px; justify-items: start; padding: 16px; border: 1px solid var(--sa-line); border-radius: 14px; background: var(--sa-soft); }
-        #sa-meta-dialog[data-view="ready"] .sa-meta-connection { display: flex; justify-content: space-between; align-items: center; }
+        #sa-meta-dialog[data-view="ready"] .sa-meta-connection { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; }
+        #sa-meta-dialog .sa-meta-connection-actions { display: flex; flex-wrap: wrap; gap: 8px; }
         #sa-meta-dialog .sa-meta-connection p { margin-top: 3px; }
         #sa-meta-dialog .sa-meta-fields { display: grid; gap: 14px; }
         #sa-meta-dialog .sa-meta-dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
@@ -16730,7 +16731,10 @@
                     <h3 id="sa-meta-connection-title">Connect your Meta account</h3>
                     <p id="sa-meta-connection-detail">Grant access to the Facebook Pages and linked Instagram accounts you manage.</p>
                 </div>
-                <button id="sa-meta-authorize" type="button" class="sa-meta-action">Authorize Meta Insights</button>
+                <div class="sa-meta-connection-actions">
+                    <button id="sa-meta-authorize" type="button" class="sa-meta-action">Authorize Meta Insights</button>
+                    <button id="sa-meta-portfolio" type="button" class="sa-meta-action" hidden>Find portfolio Pages</button>
+                </div>
             </section>
             <div id="sa-meta-fields" class="sa-meta-fields" hidden>
                 <label>Client
@@ -69280,8 +69284,15 @@ async function openNewGroupModal() {
             const saMetaRun = document.getElementById('sa-meta-run');
             const saMetaAll = document.getElementById('sa-meta-all');
             const saMetaAuthorize = document.getElementById('sa-meta-authorize');
+            const saMetaPortfolioButton = document.getElementById('sa-meta-portfolio');
             let saMetaMappings = [];
             let saMetaBusy = false;
+            let saMetaPortfolio = 'not-authorized';
+            let saMetaPageCount = 0;
+
+            function saMetaConnectionSummary() {
+                return `${saMetaPageCount} available Page${saMetaPageCount === 1 ? '' : 's'} · ${saMetaMappings.length} linked client${saMetaMappings.length === 1 ? '' : 's'}`;
+            }
 
             async function saMetaRequest(endpoint, body) {
                 const session = auth.currentUser;
@@ -69313,6 +69324,7 @@ async function openNewGroupModal() {
                 if (title) document.getElementById('sa-meta-connection-title').textContent = title;
                 if (detail) document.getElementById('sa-meta-connection-detail').textContent = detail;
                 saMetaAuthorize.textContent = view === 'ready' ? 'Reconnect Meta' : 'Authorize Meta Insights';
+                saMetaPortfolioButton.hidden = view === 'loading' || saMetaPortfolio === 'checked';
             }
 
             function updateSaMetaButtons() {
@@ -69324,6 +69336,7 @@ async function openNewGroupModal() {
                 saMetaRun.disabled = saMetaBusy || !saMetaClient.value || !saMetaPage.value;
                 saMetaAll.disabled = saMetaBusy || !saMetaMappings.length;
                 saMetaAuthorize.disabled = saMetaBusy;
+                saMetaPortfolioButton.disabled = saMetaBusy;
                 saMetaRun.textContent = linked ? 'Sync selected client' : 'Link and sync client';
             }
 
@@ -69344,6 +69357,7 @@ async function openNewGroupModal() {
                 if (clientFilter !== 'all') saMetaClient.value = clientFilter;
                 saMetaPage.replaceChildren(new Option('Select a Page', ''));
                 saMetaMappings = [];
+                saMetaPortfolio = 'not-authorized';
                 const today = new Date();
                 const start = new Date(today);
                 start.setDate(start.getDate() - 29);
@@ -69356,19 +69370,23 @@ async function openNewGroupModal() {
                 updateSaMetaButtons();
                 if (!saMetaDialog.open) saMetaDialog.showModal();
                 try {
-                    const { pages, mappings } = await saMetaRequest('analytics-accounts');
+                    const { pages, mappings, portfolio = 'not-authorized' } = await saMetaRequest('analytics-accounts');
                     saMetaMappings = mappings;
-                    saMetaPage.append(...pages.map(page => new Option(
+                    saMetaPortfolio = portfolio;
+                    saMetaPageCount = pages.length;
+                    saMetaPage.append(...pages.sort((a, b) => (a.name || '').localeCompare(b.name || '')).map(page => new Option(
                         page.instagram ? `${page.name} · @${page.instagram}` : `${page.name} · Facebook only`, page.id
                     )));
                     if (pages.length) {
-                        setSaMetaView('ready', 'Meta connected', `${mappings.length} linked client${mappings.length === 1 ? '' : 's'}`);
+                        setSaMetaView('ready', 'Meta connected', saMetaConnectionSummary());
                         selectSaMetaLinkedPage();
                     } else {
                         setSaMetaView('connect', 'Grant access to a Facebook Page',
                             'Reconnect Meta and select the Pages you want to sync.');
                     }
-                    setSaMetaStatus('');
+                    setSaMetaStatus(portfolio === 'limited'
+                        ? 'Meta limited access to some portfolio Pages. Check that your Facebook profile is assigned to the missing Pages.'
+                        : '');
                 } catch (error) {
                     const needsConnection = error.status === 409 || error.status === 401;
                     setSaMetaView('connect', needsConnection ? 'Connect your Meta account' : 'Couldn’t load Meta accounts',
@@ -69473,8 +69491,7 @@ async function openNewGroupModal() {
                         }
                     }
                     setSaMetaStatus(results.join('\n'));
-                    document.getElementById('sa-meta-connection-detail').textContent =
-                        `${saMetaMappings.length} linked client${saMetaMappings.length === 1 ? '' : 's'}`;
+                    document.getElementById('sa-meta-connection-detail').textContent = saMetaConnectionSummary();
                 } catch (error) {
                     setSaMetaStatus(error.message, 'error');
                 } finally {
@@ -69484,12 +69501,12 @@ async function openNewGroupModal() {
             }
             saMetaRun.addEventListener('click', () => runSaMetaSync(false));
             saMetaAll.addEventListener('click', () => runSaMetaSync(true));
-            saMetaAuthorize.addEventListener('click', async () => {
+            async function authorizeSaMeta(portfolio) {
                 saMetaBusy = true;
                 setSaMetaStatus('Opening Meta authorization…');
                 updateSaMetaButtons();
                 try {
-                    const { oauthUrl } = await saMetaRequest('connect', { analytics: true });
+                    const { oauthUrl } = await saMetaRequest('connect', { analytics: true, portfolio });
                     if (new URL(oauthUrl).origin !== 'https://www.facebook.com') throw new Error('Invalid Meta authorization URL.');
                     window.location.assign(oauthUrl);
                 } catch (error) {
@@ -69497,7 +69514,9 @@ async function openNewGroupModal() {
                     saMetaBusy = false;
                     updateSaMetaButtons();
                 }
-            });
+            }
+            saMetaAuthorize.addEventListener('click', () => authorizeSaMeta(saMetaPortfolio !== 'not-authorized'));
+            saMetaPortfolioButton.addEventListener('click', () => authorizeSaMeta(true));
 
             // ══════════════════════════════════════════════════════════════════
             // FILES MANAGER

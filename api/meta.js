@@ -7,7 +7,7 @@
 const admin = require('firebase-admin');
 const crypto = require('crypto');
 const { applyCors, ensureFirebaseAdmin, verifyFirebaseBearer } = require('./_auth');
-const { fetchVideoPage, isVideoSource } = require('../lib/meta-video-analytics.cjs');
+const { discoverAnalyticsPages, fetchVideoPage, isVideoSource } = require('../lib/meta-video-analytics.cjs');
 
 function metaDb() {
     return ensureFirebaseAdmin().firestore();
@@ -117,12 +117,14 @@ async function handleConnect(req, res, decodedToken) {
             return res.status(503).json({ message: 'Meta OAuth is not configured on the server. The app ID, secret, and token encryption key are required.' });
         }
         const analytics = req.body?.analytics === true;
+        const analyticsPortfolio = analytics && req.body?.portfolio === true;
         // Generate and store CSRF state
         const state = generateState();
         await metaDb().collection('meta_oauth_state').add({
             userId: decodedToken.uid,
             state,
             analytics,
+            analyticsPortfolio,
             redirectUri: META_CONFIG.REDIRECT_URI,
             createdAt: admin.firestore.FieldValue.serverTimestamp(),
             expiresAt: admin.firestore.Timestamp.fromDate(new Date(Date.now() + 10 * 60 * 1000)), // 10 min expiry
@@ -144,6 +146,7 @@ async function handleConnect(req, res, decodedToken) {
             'ads_management',
             'leads_retrieval',
         ];
+        if (analyticsPortfolio) scope.push('business_management');
 
         const version = analytics ? META_CONFIG.ANALYTICS_GRAPH_API_VERSION : META_CONFIG.GRAPH_API_VERSION;
         const oauthUrl = `https://www.facebook.com/${version}/dialog/oauth?` +
@@ -245,7 +248,8 @@ async function handleCallback(req, res) {
             const longLived = await exchange.json();
             if (!longLived.access_token) throw new Error('Meta could not extend the Insights authorization. Try connecting again.');
             await metaDb().collection('meta_connections').doc(userId).set({
-                analyticsAccessToken: encrypt(longLived.access_token)
+                analyticsAccessToken: encrypt(longLived.access_token),
+                analyticsPortfolioAccess: stateData.analyticsPortfolio === true
             }, { merge: true });
             await logAudit(userId, 'analytics_oauth_completed', {});
             return res.redirect(302, `${metaFrontendOrigin}/#social-analytics`);
@@ -456,24 +460,8 @@ async function handleAnalytics(req, res, decodedToken, endpoint) {
         const token = decrypt(data.analyticsAccessToken || data.accessToken);
         const mappings = data.analyticsClients || [];
         if (endpoint === 'analytics-accounts') {
-            const pages = [];
-            let after;
-            do {
-                const list = await analyticsGraph('me/accounts', token, {
-                    fields: ANALYTICS_PAGE_FIELDS, limit: 100, ...(after ? { after } : {})
-                });
-                for (const page of list.data || []) {
-                    if (page.access_token) pages.push({
-                        id: page.id,
-                        name: page.name,
-                        instagram: page.instagram_business_account?.username || ''
-                    });
-                }
-                const next = list.paging?.next && list.paging.cursors?.after;
-                if (!next || after === next) break;
-                after = next;
-            } while (true);
-            return res.status(200).json({ pages, mappings });
+            const result = await discoverAnalyticsPages(analyticsGraph, token, ANALYTICS_PAGE_FIELDS, data.analyticsPortfolioAccess);
+            return res.status(200).json({ ...result, mappings });
         }
 
         const { client, pageId, source, startDate, endDate, after } = req.body || {};
