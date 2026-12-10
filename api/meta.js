@@ -8,6 +8,7 @@ const admin = require('firebase-admin');
 const fetch = require('node-fetch');
 const crypto = require('crypto');
 const { applyCors } = require('./_auth');
+const { fetchVideoPage, isVideoSource } = require('../lib/meta-video-analytics.cjs');
 
 // ════════════════════════════════════════════════════════════════════
 // INITIALIZATION
@@ -43,6 +44,7 @@ const META_CONFIG = {
     APP_SECRET: process.env.FACEBOOK_APP_SECRET,
     REDIRECT_URI: `${process.env.APP_URL || 'https://dm-fcr6shc1p-digital1232s-projects.vercel.app'}/api/meta/callback`,
     GRAPH_API_VERSION: 'v19.0',
+    ANALYTICS_GRAPH_API_VERSION: process.env.META_GRAPH_API_VERSION || 'v25.0',
     ENCRYPTION_KEY: process.env.MARKETING_HUB_ENCRYPTION_KEY || '',
 };
 
@@ -145,16 +147,25 @@ async function logAudit(userId, action, details) {
  */
 async function handleConnect(req, res, decodedToken) {
     try {
+        const analytics = req.body?.analytics === true;
         // Generate and store CSRF state
         const state = generateState();
         await db.collection('meta_oauth_state').add({
             userId: decodedToken.uid,
             state,
+            analytics,
             createdAt: admin.firestore.FieldValue.serverTimestamp(),
             expiresAt: admin.firestore.Timestamp.fromDate(new Date(Date.now() + 10 * 60 * 1000)), // 10 min expiry
         });
 
-        const scope = [
+        const scope = analytics ? [
+            'pages_show_list',
+            'pages_read_engagement',
+            'pages_manage_engagement',
+            'read_insights',
+            'instagram_basic',
+            'instagram_manage_insights',
+        ] : [
             'pages_read_user_content',
             'pages_read_engagement',
             'instagram_basic',
@@ -164,12 +175,13 @@ async function handleConnect(req, res, decodedToken) {
             'leads_retrieval',
         ];
 
-        const oauthUrl = `https://www.facebook.com/${META_CONFIG.GRAPH_API_VERSION}/dialog/oauth?` +
+        const version = analytics ? META_CONFIG.ANALYTICS_GRAPH_API_VERSION : META_CONFIG.GRAPH_API_VERSION;
+        const oauthUrl = `https://www.facebook.com/${version}/dialog/oauth?` +
             `client_id=${META_CONFIG.APP_ID}` +
             `&redirect_uri=${encodeURIComponent(META_CONFIG.REDIRECT_URI)}` +
             `&scope=${scope.join(',')}` +
             `&state=${state}` +
-            `&response_type=code`;
+            `&response_type=code${analytics ? '&auth_type=rerequest' : ''}`;
 
         await logAudit(decodedToken.uid, 'oauth_initiated', { redirectUrl: oauthUrl });
 
@@ -220,7 +232,7 @@ async function handleCallback(req, res) {
         // Clean up used state token
         await stateDoc.docs[0].ref.delete();
 
-        if (stateData.expiresAt && Date.now() > Number(stateData.expiresAt)) {
+        if (!stateData.expiresAt || Date.now() >= stateData.expiresAt.toMillis()) {
             return res.status(400).json({
                 success: false,
                 message: 'Expired state token',
@@ -228,8 +240,9 @@ async function handleCallback(req, res) {
         }
 
         // Exchange code for access token
+        const tokenUrl = `https://graph.facebook.com/${stateData.analytics ? META_CONFIG.ANALYTICS_GRAPH_API_VERSION : META_CONFIG.GRAPH_API_VERSION}/oauth/access_token`;
         const tokenResponse = await fetch(
-            `https://graph.facebook.com/${META_CONFIG.GRAPH_API_VERSION}/oauth/access_token`,
+            tokenUrl,
             {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -246,6 +259,27 @@ async function handleCallback(req, res) {
 
         if (!tokenData.access_token) {
             throw new Error(tokenData.error?.message || 'Failed to get access token');
+        }
+
+        if (stateData.analytics) {
+            const exchange = await fetch(tokenUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: new URLSearchParams({
+                    grant_type: 'fb_exchange_token',
+                    client_id: META_CONFIG.APP_ID,
+                    client_secret: META_CONFIG.APP_SECRET,
+                    fb_exchange_token: tokenData.access_token,
+                }).toString(),
+            });
+            const longLived = await exchange.json();
+            if (!longLived.access_token) throw new Error('Meta could not extend the Insights authorization. Try connecting again.');
+            await db.collection('meta_connections').doc(userId).set({
+                analyticsAccessToken: encrypt(longLived.access_token)
+            }, { merge: true });
+            await logAudit(userId, 'analytics_oauth_completed', {});
+            const frontend = (process.env.FRONTEND_URL || 'https://onedesk.vilpower.com').replace(/\/+$/, '');
+            return res.redirect(302, `${frontend}/#social-analytics`);
         }
 
         // Get user info from Facebook
@@ -420,12 +454,113 @@ async function handleSync(req, res, decodedToken) {
 }
 
 // ════════════════════════════════════════════════════════════════════
-// ACCOUNT MANAGEMENT
+// SOCIAL VIDEO ANALYTICS
 // ════════════════════════════════════════════════════════════════════
 
-/**
- * Disconnect Meta account
- */
+async function analyticsGraph(path, token, params) {
+    const url = new URL(`https://graph.facebook.com/${META_CONFIG.ANALYTICS_GRAPH_API_VERSION}/${path}`);
+    url.search = new URLSearchParams(params);
+    const response = await fetch(url, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(8000)
+    });
+    const payload = await response.json();
+    if (!response.ok || payload.error) {
+        const code = payload.error?.code;
+        const error = new Error(code === 190
+            ? 'Your Meta connection has expired. Use Authorize Meta Insights to reconnect.'
+            : `Meta could not read this data (code ${code || response.status}). Check Page access and Insights permissions.`);
+        error.code = code;
+        error.status = code === 190 ? 401 : 502;
+        throw error;
+    }
+    return payload;
+}
+
+const ANALYTICS_PAGE_FIELDS = 'id,name,access_token,instagram_business_account{id,username}';
+
+async function handleAnalytics(req, res, decodedToken, endpoint) {
+    try {
+        const connection = db.collection('meta_connections').doc(decodedToken.uid);
+        const data = (await connection.get()).data();
+        if (!data?.analyticsAccessToken && !data?.accessToken) {
+            return res.status(409).json({ message: 'Use Authorize Meta Insights to connect before syncing.' });
+        }
+        const token = decrypt(data.analyticsAccessToken || data.accessToken);
+        const mappings = data.analyticsClients || [];
+        if (endpoint === 'analytics-accounts') {
+            const pages = [];
+            let after;
+            do {
+                const list = await analyticsGraph('me/accounts', token, {
+                    fields: ANALYTICS_PAGE_FIELDS, limit: 100, ...(after ? { after } : {})
+                });
+                for (const page of list.data || []) {
+                    if (page.access_token) pages.push({
+                        id: page.id,
+                        name: page.name,
+                        instagram: page.instagram_business_account?.username || ''
+                    });
+                }
+                const next = list.paging?.next && list.paging.cursors?.after;
+                if (!next || after === next) break;
+                after = next;
+            } while (true);
+            return res.status(200).json({ pages, mappings });
+        }
+
+        const { client, pageId, source, startDate, endDate, after } = req.body || {};
+        if (typeof client !== 'string' || !client.trim() || client !== client.trim() || client.length > 150 ||
+            typeof pageId !== 'string' || !/^\d{1,30}$/.test(pageId)) {
+            return res.status(400).json({ message: 'Select a client and an authorized Facebook Page.' });
+        }
+        const clientKey = client.toLowerCase();
+        if (endpoint === 'analytics-link') {
+            const account = await analyticsGraph(pageId, token, { fields: ANALYTICS_PAGE_FIELDS });
+            if (account.id !== pageId || !account.access_token) {
+                return res.status(403).json({ message: 'The connected Meta account does not manage this Page.' });
+            }
+            await db.runTransaction(async transaction => {
+                const latest = (await transaction.get(connection)).data();
+                if (!latest?.analyticsAccessToken && !latest?.accessToken) throw Object.assign(new Error('Authorize Meta Insights to continue.'), { status: 409 });
+                const current = latest.analyticsClients || [];
+                if (current.some(item => item.pageId === pageId && item.client.toLowerCase() !== clientKey)) {
+                    throw Object.assign(new Error('This Facebook Page is already linked to another client.'), { status: 409 });
+                }
+                transaction.update(connection, {
+                    analyticsClients: [...current.filter(item => item.client.toLowerCase() !== clientKey), { client, pageId }]
+                });
+            });
+            return res.status(200).json({ client, pageId });
+        }
+
+        const parseDay = value => {
+            if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return NaN;
+            const timestamp = Date.parse(value + 'T00:00:00Z');
+            return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value ? timestamp / 1000 : NaN;
+        };
+        const start = parseDay(startDate);
+        const end = parseDay(endDate) + 86400;
+        if (!isVideoSource(source) || !Number.isFinite(start) || !Number.isFinite(end) ||
+            end <= start || end - start > 90 * 86400 ||
+            (after != null && (typeof after !== 'string' || after.length > 2048))) {
+            return res.status(400).json({ message: 'Select a valid date range of up to 90 days.' });
+        }
+        if (!mappings.some(item => item.client.toLowerCase() === clientKey && item.pageId === pageId)) {
+            return res.status(403).json({ message: 'Link this client to the selected Page before syncing.' });
+        }
+        const account = await analyticsGraph(pageId, token, { fields: ANALYTICS_PAGE_FIELDS });
+        if (account.id !== pageId || !account.access_token) {
+            return res.status(403).json({ message: 'The connected Meta account no longer manages this Page.' });
+        }
+        return res.status(200).json(await fetchVideoPage(analyticsGraph, account, source, start, end, after, token));
+    } catch (error) {
+        if (!error.status) console.error('[META] Analytics request failed:', error.name);
+        return res.status(error.status || 502).json({ message: error.status ? error.message : 'Meta analytics could not be loaded. Try again.' });
+    }
+}
+
+/** Disconnect Meta account. */
 async function handleDisconnect(req, res, decodedToken) {
     try {
         const doc = await db.collection('meta_connections').doc(decodedToken.uid).get();
@@ -459,7 +594,7 @@ async function handleDisconnect(req, res, decodedToken) {
 // ════════════════════════════════════════════════════════════════════
 
 module.exports = async (req, res) => {
-    console.log('[META] Request:', { method: req.method, url: req.url });
+    console.log('[META] Request:', { method: req.method, path: req.url.split('?')[0] });
     
     // Enable CORS (allowlist only, never reflect arbitrary origins with credentials)
     applyCors(req, res, {
@@ -494,6 +629,11 @@ module.exports = async (req, res) => {
 
         const endpoint = pathParts[pathParts.length - 1]; // Get the last part of the path
         console.log('[META] Routing to endpoint:', endpoint);
+
+        if ((req.method === 'GET' && endpoint === 'analytics-accounts') ||
+            (req.method === 'POST' && ['analytics-link', 'analytics-videos'].includes(endpoint))) {
+            return handleAnalytics(req, res, decodedToken, endpoint);
+        }
 
         if (req.method === 'POST' && endpoint === 'connect') {
             console.log('[META] Routing to connect');

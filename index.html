@@ -12145,6 +12145,10 @@
                                 <option value="90">Last 90 Days</option>
                                 <option value="all">All Time</option>
                             </select>
+                            <button id="sa-meta-sync-btn" type="button" onclick="openSaMetaSync()" hidden
+                                class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">
+                                Sync from Meta
+                            </button>
                             <!-- Import Button -->
                             <button id="sa-import-btn"
                                 onclick="document.getElementById('saImportModal').style.display='flex'"
@@ -12444,6 +12448,7 @@
                                                     width="14"></iconify-icon>
                                             </button>
                                         </th>
+                                        <th class="pb-3 pr-2 sm:pr-4 text-right">Shares</th>
                                         <th class="pb-3 text-center">Actions</th>
                                     </tr>
                                 </thead>
@@ -16651,6 +16656,41 @@
                 </button>
             </div>
         </form>
+    </dialog>
+
+    <dialog id="sa-meta-dialog" aria-labelledby="sa-meta-heading" class="m-auto w-[min(36rem,calc(100%-2rem))] max-w-lg rounded-2xl bg-white shadow-2xl p-5 backdrop:bg-slate-900/60">
+        <div class="flex items-center justify-between gap-3 mb-4">
+            <h2 id="sa-meta-heading" class="text-lg font-bold text-slate-900">Sync from Meta</h2>
+            <form method="dialog"><button class="text-sm font-semibold text-slate-600">Close</button></form>
+        </div>
+        <div class="grid gap-3">
+            <label class="grid gap-1 text-xs font-semibold text-slate-700">Client
+                <select id="sa-meta-client" class="w-full border border-slate-300 rounded-lg p-2"></select>
+            </label>
+            <label class="grid gap-1 text-xs font-semibold text-slate-700">Authorized Facebook Page and linked Instagram account
+                <select id="sa-meta-page" class="w-full border border-slate-300 rounded-lg p-2"></select>
+            </label>
+            <div class="grid grid-cols-2 gap-3">
+                <label class="grid gap-1 text-xs font-semibold text-slate-700">From
+                    <input id="sa-meta-start" type="date" class="w-full min-w-0 border border-slate-300 rounded-lg p-2">
+                </label>
+                <label class="grid gap-1 text-xs font-semibold text-slate-700">Through
+                    <input id="sa-meta-end" type="date" class="w-full min-w-0 border border-slate-300 rounded-lg p-2">
+                </label>
+            </div>
+            <p id="sa-meta-status" class="text-xs leading-relaxed text-slate-600 whitespace-pre-line max-h-48 overflow-y-auto" role="status"></p>
+            <div class="flex flex-wrap gap-2">
+                <button id="sa-meta-authorize" type="button" class="px-3 py-2 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 disabled:opacity-50">
+                    Authorize Meta Insights
+                </button>
+                <button id="sa-meta-run" type="button" disabled class="px-3 py-2 rounded-lg text-xs font-bold bg-indigo-600 text-white disabled:opacity-50">
+                    Link and sync client
+                </button>
+                <button id="sa-meta-all" type="button" disabled class="px-3 py-2 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 disabled:opacity-50">
+                    Sync all linked clients
+                </button>
+            </div>
+        </div>
     </dialog>
 
     <script type="module">
@@ -69153,6 +69193,213 @@ async function openNewGroupModal() {
                 return Array.isArray(teams) && teams.length > 0;
             }
 
+            function saMetric(row, key, format = false) {
+                if (row.source === 'meta' && row[key] == null) return 'Unavailable';
+                const value = parseInt(row[key]) || 0;
+                return format ? value.toLocaleString() : value;
+            }
+
+            function saReportCsvCell(value) {
+                const text = String(value ?? '');
+                const safeText = /^\s*[=+@-]|^[\t\r\n]/.test(text) ? "'" + text : text;
+                return '"' + safeText.replace(/"/g, '""') + '"';
+            }
+
+            function saPostLink(value) {
+                return /^https?:\/\//i.test(value || '') ? escapeHtml(value) : '';
+            }
+
+            const saMetaDialog = document.getElementById('sa-meta-dialog');
+            const saMetaClient = document.getElementById('sa-meta-client');
+            const saMetaPage = document.getElementById('sa-meta-page');
+            const saMetaStatus = document.getElementById('sa-meta-status');
+            const saMetaRun = document.getElementById('sa-meta-run');
+            const saMetaAll = document.getElementById('sa-meta-all');
+            const saMetaAuthorize = document.getElementById('sa-meta-authorize');
+            let saMetaMappings = [];
+            let saMetaBusy = false;
+
+            async function saMetaRequest(endpoint, body) {
+                const session = auth.currentUser;
+                if (!session || !canEditSocialAnalytics()) throw new Error('Sign in with analytics editing access.');
+                const response = await fetch(`/api/meta/${endpoint}`, {
+                    method: body ? 'POST' : 'GET',
+                    headers: { Authorization: `Bearer ${await session.getIdToken()}`, 'Content-Type': 'application/json' },
+                    ...(body ? { body: JSON.stringify(body) } : {})
+                });
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.message || 'Meta sync failed.');
+                return result;
+            }
+
+            function updateSaMetaButtons() {
+                saMetaClient.disabled = saMetaBusy;
+                saMetaPage.disabled = saMetaBusy;
+                saMetaRun.disabled = saMetaBusy || !saMetaClient.value || !saMetaPage.value;
+                saMetaAll.disabled = saMetaBusy || !saMetaMappings.length;
+                saMetaAuthorize.disabled = saMetaBusy;
+            }
+
+            function selectSaMetaLinkedPage() {
+                const binding = saMetaMappings.find(item => item.client === saMetaClient.value);
+                saMetaPage.value = binding?.pageId || '';
+                updateSaMetaButtons();
+            }
+
+            async function openSaMetaSync() {
+                if (!canEditSocialAnalytics()) return;
+                if (saMetaBusy) {
+                    if (!saMetaDialog.open) saMetaDialog.showModal();
+                    return;
+                }
+                const clientFilter = document.getElementById('sa-client-filter').value;
+                saMetaClient.replaceChildren(...[...new Set(CLIENTS)].sort().map(client => new Option(client, client)));
+                if (clientFilter !== 'all') saMetaClient.value = clientFilter;
+                saMetaPage.replaceChildren(new Option('Select a Page', ''));
+                saMetaMappings = [];
+                const today = new Date();
+                const start = new Date(today);
+                start.setDate(start.getDate() - 29);
+                const localDay = date => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+                document.getElementById('sa-meta-start').value = localDay(start);
+                document.getElementById('sa-meta-end').value = localDay(today);
+                saMetaStatus.textContent = 'Loading authorized Meta accounts…';
+                saMetaBusy = true;
+                updateSaMetaButtons();
+                saMetaDialog.showModal();
+                try {
+                    const { pages, mappings } = await saMetaRequest('analytics-accounts');
+                    saMetaMappings = mappings;
+                    saMetaPage.append(...pages.map(page => new Option(
+                        page.instagram ? `${page.name} · @${page.instagram}` : `${page.name} · Facebook only`, page.id
+                    )));
+                    selectSaMetaLinkedPage();
+                    saMetaStatus.textContent = pages.length
+                        ? `${mappings.length} linked clients. Select a client and Page to sync up to 90 days of videos.`
+                        : 'No authorized Facebook Pages found. Use Authorize Meta Insights and grant Page access.';
+                } catch (error) {
+                    saMetaStatus.textContent = error.message;
+                } finally {
+                    saMetaBusy = false;
+                    updateSaMetaButtons();
+                }
+            }
+            window.openSaMetaSync = openSaMetaSync;
+            saMetaClient.addEventListener('change', selectSaMetaLinkedPage);
+            saMetaPage.addEventListener('change', updateSaMetaButtons);
+
+            async function syncSaMetaClient(mapping, dates) {
+                const userId = auth.currentUser?.uid;
+                const userKey = saUserKey();
+                const rows = new Map();
+                const warnings = [];
+                for (const [source, label] of [['facebook', 'Facebook'], ['instagram', 'Instagram']]) {
+                    const cursors = new Set();
+                    let after = null;
+                    try {
+                        do {
+                            if (after && cursors.has(after)) throw new Error('Meta returned a repeated page. Some videos may be missing.');
+                            if (after) cursors.add(after);
+                            const result = await saMetaRequest('analytics-videos', { ...mapping, ...dates, source, after });
+                            if (result.skipped) {
+                                warnings.push(`${label}: no professional account linked to this Facebook Page.`);
+                                break;
+                            }
+                            for (const { id, ...row } of result.rows) {
+                                if (!/^\d+$/.test(id)) continue;
+                                const key = `${row.platform.toLowerCase()}_${id}`;
+                                const previous = rows.get(key);
+                                if (previous) {
+                                    for (const metric of ['views', 'likes', 'shares', 'comments']) {
+                                        row[metric] ??= previous[metric];
+                                    }
+                                    if (row.title === 'Untitled video') row.title = previous.title;
+                                    row.link ||= previous.link;
+                                }
+                                rows.set(key, row);
+                            }
+                            after = result.next;
+                        } while (after);
+                    } catch (error) {
+                        warnings.push(`${label}: ${error.message}`);
+                    }
+                }
+
+                const syncedAt = new Date().toISOString();
+                const updates = {};
+                let incomplete = 0;
+                for (const [key, row] of rows) {
+                    if (['views', 'likes', 'shares'].some(metric => row[metric] == null)) incomplete++;
+                    updates[`worksync/social_analytics/${userKey}/meta_${key}`] = {
+                        ...row, client: mapping.client, reportDate: dates.endDate, source: 'meta', metaKey: key, syncedAt,
+                        createdBy: currentUser.email
+                    };
+                }
+                if (rows.size) {
+                    if (!userId || auth.currentUser?.uid !== userId || !canEditSocialAnalytics()) {
+                        throw new Error('The signed-in account changed during the sync. Sign in and try again.');
+                    }
+                    await update(ref(db), updates);
+                }
+                if (incomplete) warnings.push(`${incomplete} videos have metrics Meta did not return.`);
+                return { count: rows.size, warnings };
+            }
+
+            async function runSaMetaSync(all) {
+                if (saMetaBusy || !canEditSocialAnalytics()) return;
+                const dates = {
+                    startDate: document.getElementById('sa-meta-start').value,
+                    endDate: document.getElementById('sa-meta-end').value
+                };
+                const days = (Date.parse(dates.endDate) - Date.parse(dates.startDate)) / 86400000 + 1;
+                if (!(days >= 1 && days <= 90)) {
+                    saMetaStatus.textContent = 'Choose a date range of up to 90 days.';
+                    return;
+                }
+                saMetaBusy = true;
+                updateSaMetaButtons();
+                try {
+                    let mappings = saMetaMappings;
+                    if (!all) {
+                        saMetaStatus.textContent = 'Linking the client to the selected Page…';
+                        const saved = await saMetaRequest('analytics-link', { client: saMetaClient.value, pageId: saMetaPage.value });
+                        saMetaMappings = [...saMetaMappings.filter(item => item.client !== saved.client), saved];
+                        mappings = [saved];
+                    }
+                    const results = [];
+                    for (const mapping of mappings) {
+                        saMetaStatus.textContent = [...results, `Syncing ${mapping.client}…`].join('\n');
+                        try {
+                            const { count, warnings } = await syncSaMetaClient(mapping, dates);
+                            results.push(`${mapping.client}: ${count} videos synced.`, ...warnings);
+                        } catch (error) {
+                            results.push(`${mapping.client}: ${error.message}`);
+                        }
+                    }
+                    saMetaStatus.textContent = results.join('\n');
+                } catch (error) {
+                    saMetaStatus.textContent = error.message;
+                } finally {
+                    saMetaBusy = false;
+                    updateSaMetaButtons();
+                }
+            }
+            saMetaRun.addEventListener('click', () => runSaMetaSync(false));
+            saMetaAll.addEventListener('click', () => runSaMetaSync(true));
+            saMetaAuthorize.addEventListener('click', async () => {
+                saMetaBusy = true;
+                updateSaMetaButtons();
+                try {
+                    const { oauthUrl } = await saMetaRequest('connect', { analytics: true });
+                    if (new URL(oauthUrl).origin !== 'https://www.facebook.com') throw new Error('Invalid Meta authorization URL.');
+                    window.location.assign(oauthUrl);
+                } catch (error) {
+                    saMetaStatus.textContent = error.message;
+                    saMetaBusy = false;
+                    updateSaMetaButtons();
+                }
+            });
+
             // ══════════════════════════════════════════════════════════════════
             // FILES MANAGER
             // ══════════════════════════════════════════════════════════════════
@@ -69178,6 +69425,8 @@ async function openNewGroupModal() {
                         addBtn.style.setProperty('display', 'none', 'important');
                     }
                 }
+
+                document.getElementById('sa-meta-sync-btn').hidden = !canEditSocialAnalytics();
 
                 // Immediately render empty dashboard while loading
                 renderSaDashboard();
@@ -69210,6 +69459,15 @@ async function openNewGroupModal() {
                         });
                     }
                     // Sort by posting date descending
+                    const latestMeta = new Map();
+                    for (const entry of saAllEntries) {
+                        if (entry.source !== 'meta' || !entry.metaKey) continue;
+                        const previous = latestMeta.get(entry.metaKey);
+                        if (!previous || entry.syncedAt > previous.syncedAt) latestMeta.set(entry.metaKey, entry);
+                    }
+                    saAllEntries = saAllEntries.filter(entry =>
+                        entry.source !== 'meta' || !entry.metaKey || latestMeta.get(entry.metaKey) === entry
+                    );
                     saAllEntries.sort((a, b) => (b.postingDate || '').localeCompare(a.postingDate || ''));
 
                     // Populate Client Filter dropdown dynamically
@@ -69397,10 +69655,10 @@ async function openNewGroupModal() {
                                         ${top.postType || 'Post'}
                                     </span>
                                 </div>
-                                <h4 class="text-lg font-black text-slate-900 mb-2">${top.title || 'Untitled Post'}</h4>
+                                <h4 class="text-lg font-black text-slate-900 mb-2">${escapeHtml(top.title || 'Untitled Post')}</h4>
                                 <p class="text-xs text-slate-400 mb-4">
                                     Posted on ${formatSaDate(top.postingDate)}
-                                    ${top.link ? ` · <a href="${top.link}" target="_blank" class="text-indigo-500 hover:underline">View Post ↗</a>` : ''}
+                                    ${saPostLink(top.link) ? ` · <a href="${saPostLink(top.link)}" target="_blank" rel="noopener noreferrer" class="text-indigo-500 hover:underline">View Post ↗</a>` : ''}
                                 </p>
                                 <div class="flex flex-wrap gap-3">
                                     <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 text-blue-700">
@@ -69665,7 +69923,7 @@ async function openNewGroupModal() {
                 const tbody = document.getElementById('sa-entries-tbody');
                 if (!tbody) return;
                 if (!entries.length) {
-                    tbody.innerHTML = '<tr><td colspan="7" class="py-8 text-center text-slate-400 text-sm">No entries match your filters.</td></tr>';
+                    tbody.innerHTML = '<tr><td colspan="8" class="py-8 text-center text-slate-400 text-sm">No entries match your filters.</td></tr>';
                     return;
                 }
 
@@ -69673,6 +69931,8 @@ async function openNewGroupModal() {
                 tbody.innerHTML = entries.map((e, idx) => {
                     const platformColor = SA_PLATFORM_COLORS[e.platform] || '#94a3b8';
                     const canEdit = allowedToEdit;
+                    const title = escapeHtml(e.title || 'Untitled');
+                    const postLink = saPostLink(e.link);
                     return `
                         <tr class="hover:bg-slate-50 transition-colors sa-fade-up sa-entry-row" data-entry-id="${e.id}" data-user-key="${e.userKey}" style="animation-delay:${idx * 30}ms">
                             <td class="py-3 px-2 sm:px-4 w-8">
@@ -69681,16 +69941,17 @@ async function openNewGroupModal() {
                             </td>
                             <td class="py-3 px-4 sm:pr-4 text-xs font-semibold text-slate-600 whitespace-nowrap">${formatSaDate(e.postingDate)}</td>
                             <td class="py-3 px-2 sm:pr-4">
-                                <div class="text-xs sm:text-sm font-bold text-slate-900 max-w-[120px] sm:max-w-[200px] truncate" title="${(e.title || '').replace(/"/g, '&quot;')}">${e.title || 'Untitled'}</div>
-                                ${e.link ? `<a href="${e.link}" target="_blank" class="text-[9px] sm:text-[10px] text-indigo-500 hover:underline hidden sm:block">View ↗</a>` : ''}
+                                <div class="text-xs sm:text-sm font-bold text-slate-900 max-w-[120px] sm:max-w-[200px] truncate" title="${title}">${title}</div>
+                                ${postLink ? `<a href="${postLink}" target="_blank" rel="noopener noreferrer" class="text-[9px] sm:text-[10px] text-indigo-500 hover:underline hidden sm:block">View ↗</a>` : ''}
                             </td>
                             <td class="py-3 px-2 sm:pr-4 table-cell">
                                 <span class="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[9px] sm:text-[10px] font-bold text-white" style="background:${platformColor}">
                                     ${e.platform || '—'}
                                 </span>
                             </td>
-                            <td class="py-3 px-2 sm:pr-4 text-right text-xs sm:text-sm font-black text-slate-900">${(parseInt(e.views) || 0).toLocaleString()}</td>
-                            <td class="py-3 px-2 sm:pr-4 text-right text-xs sm:text-sm font-bold text-pink-600">${(parseInt(e.likes) || 0).toLocaleString()}</td>
+                            <td class="py-3 px-2 sm:pr-4 text-right text-xs sm:text-sm font-black text-slate-900">${saMetric(e, 'views', true)}</td>
+                            <td class="py-3 px-2 sm:pr-4 text-right text-xs sm:text-sm font-bold text-pink-600">${saMetric(e, 'likes', true)}</td>
+                            <td class="py-3 px-2 sm:pr-4 text-right text-xs sm:text-sm font-bold text-slate-700">${saMetric(e, 'shares', true)}</td>
                             <td class="py-3 px-2 sm:px-4 text-center">
                                 ${canEdit ? `
                                 <div class="flex items-center justify-center gap-0.5 sm:gap-1">
@@ -70258,7 +70519,7 @@ async function openNewGroupModal() {
                         <div class="bg-slate-50 border border-slate-200 rounded-2xl p-5 hover:shadow-md transition-all">
                             <div class="flex items-start justify-between mb-3">
                                 <div class="flex-1">
-                                    <h4 class="font-bold text-slate-900 mb-1">#${idx + 1} - "${(post.title || post.post || 'Untitled').substring(0, 60)}${(post.title || post.post || '').length > 60 ? '...' : ''}"</h4>
+                                    <h4 class="font-bold text-slate-900 mb-1">#${idx + 1} - "${escapeHtml((post.title || post.post || 'Untitled').substring(0, 60))}${(post.title || post.post || '').length > 60 ? '...' : ''}"</h4>
                                     <div class="flex gap-2 items-center flex-wrap">
                                         <span class="text-xs bg-blue-100 text-blue-700 px-3 py-1 rounded-full font-bold">${post.type || post.postType || 'Post'}</span>
                                         <span class="text-xs bg-purple-100 text-purple-700 px-3 py-1 rounded-full font-bold">${post.platform || post.client || 'Unknown'}</span>
@@ -70272,19 +70533,19 @@ async function openNewGroupModal() {
                             </div>
                             <div class="grid grid-cols-4 gap-2 pt-3 border-t border-slate-200">
                                 <div class="text-center">
-                                    <div class="font-bold text-slate-900">${(parseInt(post.views) || 0).toLocaleString()}</div>
+                                    <div class="font-bold text-slate-900">${saMetric(post, 'views', true)}</div>
                                     <div class="text-xs text-slate-600">Views</div>
                                 </div>
                                 <div class="text-center">
-                                    <div class="font-bold text-slate-900">${(parseInt(post.likes) || 0).toLocaleString()}</div>
+                                    <div class="font-bold text-slate-900">${saMetric(post, 'likes', true)}</div>
                                     <div class="text-xs text-slate-600">Likes</div>
                                 </div>
                                 <div class="text-center">
-                                    <div class="font-bold text-slate-900">${(parseInt(post.comments) || 0).toLocaleString()}</div>
+                                    <div class="font-bold text-slate-900">${saMetric(post, 'comments', true)}</div>
                                     <div class="text-xs text-slate-600">Comments</div>
                                 </div>
                                 <div class="text-center">
-                                    <div class="font-bold text-slate-900">${(parseInt(post.shares) || 0).toLocaleString()}</div>
+                                    <div class="font-bold text-slate-900">${saMetric(post, 'shares', true)}</div>
                                     <div class="text-xs text-slate-600">Shares</div>
                                 </div>
                             </div>
@@ -70331,7 +70592,11 @@ async function openNewGroupModal() {
                 csv += `Rank,Post Title,Platform,Type,Views,Likes,Comments,Shares,Total Engagements\n`;
 
                 rangePosts.forEach((post, idx) => {
-                    csv += `${idx + 1},"${(post.title || post.post || '').replace(/"/g, '""')}","${post.platform || post.client || ''}","${post.type || post.postType || ''}",${parseInt(post.views) || 0},${parseInt(post.likes) || 0},${parseInt(post.comments) || 0},${parseInt(post.shares) || 0},${post.engagements}\n`;
+                    csv += [
+                        idx + 1, saReportCsvCell(post.title || post.post), saReportCsvCell(post.platform || post.client),
+                        saReportCsvCell(post.type || post.postType), saMetric(post, 'views'), saMetric(post, 'likes'),
+                        saMetric(post, 'comments'), saMetric(post, 'shares'), post.engagements
+                    ].join(',') + '\n';
                 });
 
                 const blob = new Blob([csv], { type: 'text/csv' });
@@ -70521,11 +70786,13 @@ async function openNewGroupModal() {
                 metrics.averageEngagementRate = metrics.totalViews > 0
                     ? ((metrics.totalEngagements / metrics.totalViews) * 100).toFixed(2)
                     : '0.00';
+                const hasUnavailableMetrics = clientEntries.some(row => row.source === 'meta' &&
+                    ['views', 'likes', 'comments', 'shares'].some(key => row[key] == null));
 
                 if (format === 'csv') {
                     // Generate CSV
                     let csv = `Social Analytics Monthly Report\n`;
-                    csv += `Client: ${clientName}\n`;
+                    csv += `Client,${saReportCsvCell(clientName)}\n`;
                     csv += `Period: ${monthName} ${year}\n`;
                     csv += `Generated: ${new Date().toLocaleString()}\n\n`;
 
@@ -70537,6 +70804,7 @@ async function openNewGroupModal() {
                     csv += `Total Shares,${metrics.totalShares}\n`;
                     csv += `Total Engagements,${metrics.totalEngagements}\n`;
                     csv += `Engagement Rate,${metrics.averageEngagementRate}%\n\n`;
+                    if (hasUnavailableMetrics) csv += 'Totals include available metrics only.\n\n';
 
                     csv += `Posts by Type\n`;
                     Object.entries(metrics.byType).forEach(([type, count]) => {
@@ -70545,9 +70813,14 @@ async function openNewGroupModal() {
                     csv += `\n`;
 
                     csv += `Detailed Posts\n`;
-                    csv += `Date,Title,Type,Views,Likes,Comments,Shares\n`;
+                    csv += `Date,Title,Platform,Type,Views,Likes,Comments,Shares,Post Link\n`;
                     clientEntries.forEach(e => {
-                        csv += `"${e.postingDate || e.reportDate}","${(e.title || e.post || '').replace(/"/g, '""')}","${e.type || e.postType || ''}",${parseInt(e.views) || 0},${parseInt(e.likes) || 0},${parseInt(e.comments) || 0},${parseInt(e.shares) || 0}\n`;
+                        csv += [
+                            saReportCsvCell(e.postingDate || e.reportDate), saReportCsvCell(e.title || e.post),
+                            saReportCsvCell(e.platform), saReportCsvCell(e.type || e.postType),
+                            saMetric(e, 'views'), saMetric(e, 'likes'), saMetric(e, 'comments'), saMetric(e, 'shares'),
+                            saReportCsvCell(e.link)
+                        ].join(',') + '\n';
                     });
 
                     const blob = new Blob([csv], { type: 'text/csv' });
@@ -70563,7 +70836,8 @@ async function openNewGroupModal() {
                     // Generate HTML
                     const html = `
                         <div class="monthly-report">
-                            <h2>${clientName} - ${monthName} ${year}</h2>
+                            <h2>${escapeHtml(clientName)} - ${monthName} ${year}</h2>
+                            ${hasUnavailableMetrics ? '<p>Totals include available metrics only.</p>' : ''}
                             
                             <div class="report-metrics">
                                 <div class="metric-card">
@@ -70609,6 +70883,7 @@ async function openNewGroupModal() {
                                         <tr>
                                             <th>Date</th>
                                             <th>Title</th>
+                                            <th>Platform</th>
                                             <th>Type</th>
                                             <th>Views</th>
                                             <th>Likes</th>
@@ -70620,12 +70895,14 @@ async function openNewGroupModal() {
                                         ${clientEntries.map(e => `
                                             <tr>
                                                 <td>${e.postingDate || e.reportDate}</td>
-                                                <td>${(e.title || e.post || '').substring(0, 50)}</td>
+                                                <td>${escapeHtml(e.title || e.post || '')}
+                                                    ${saPostLink(e.link) ? ` <a href="${saPostLink(e.link)}" target="_blank" rel="noopener noreferrer">View post</a>` : ''}</td>
+                                                <td>${escapeHtml(e.platform || '')}</td>
                                                 <td>${e.type || e.postType || ''}</td>
-                                                <td>${parseInt(e.views) || 0}</td>
-                                                <td>${parseInt(e.likes) || 0}</td>
-                                                <td>${parseInt(e.comments) || 0}</td>
-                                                <td>${parseInt(e.shares) || 0}</td>
+                                                <td>${saMetric(e, 'views')}</td>
+                                                <td>${saMetric(e, 'likes')}</td>
+                                                <td>${saMetric(e, 'comments')}</td>
+                                                <td>${saMetric(e, 'shares')}</td>
                                             </tr>
                                         `).join('')}
                                     </tbody>
@@ -70648,7 +70925,7 @@ async function openNewGroupModal() {
                             <!DOCTYPE html>
                             ${openHtml}
                             ${openHead}
-                                <title>${clientName} - ${monthName} ${year}</title>
+                                <title>${escapeHtml(clientName)} - ${monthName} ${year}</title>
                                 <style>
                                     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 20px; background: #f5f5f5; }
                                     .monthly-report { background: white; padding: 30px; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
