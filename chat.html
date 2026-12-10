@@ -39,6 +39,26 @@
         #messages-area { flex: 1 1 0%; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
         html.dark body { background-color: #0b0f19; color: #f1f5f9; }
 
+        #chatImageGalleryModal { width: min(1080px, calc(100% - 24px)); max-height: calc(100dvh - 24px); margin: auto; padding: 0; overflow: auto; background: #fff; color: #172033; border: 1px solid #e2e8f0; border-radius: 18px; box-shadow: 0 24px 80px #0f172a66; }
+        #chatImageGalleryModal::backdrop { background: #0f172ac9; }
+        .dark #chatImageGalleryModal { background: #172033; color: #f1f5f9; border-color: #334155; }
+        .chat-preview-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 14px; }
+        .chat-preview-title { flex: 1 1 145px; min-width: 0; }
+        .chat-preview-title h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .9rem; font-weight: 750; }
+        .chat-preview-title p { font-size: .75rem; opacity: .75; }
+        .chat-preview-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 40px; min-height: 40px; padding: 0 9px; border-radius: 9px; background: #64748b18; font-size: .8rem; font-weight: 650; }
+        .chat-preview-button:hover { background: #64748b30; }
+        .chat-preview-button:focus-visible { outline: 2px solid #818cf8; outline-offset: 2px; }
+        .chat-preview-button:disabled { opacity: .4; cursor: default; }
+        .chat-preview-stage { position: relative; display: flex; height: min(68dvh, 760px); overflow: auto; overscroll-behavior: contain; background: #0f172a; }
+        .chat-preview-stage img { display: block; max-width: none; flex: none; margin: auto; }
+        .chat-preview-stage video { display: block; width: 100%; height: 100%; object-fit: contain; }
+        .chat-preview-stage [hidden], .chat-preview-bar [hidden], .chat-preview-bar[hidden] { display: none; }
+        .chat-preview-status { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; text-align: center; color: #e2e8f0; pointer-events: none; font-size: .875rem; }
+        .chat-preview-group { display: flex; align-items: center; gap: 5px; }
+        .chat-preview-group + .chat-preview-group { margin-left: auto; }
+        #chat-zoom-level { min-width: 48px; text-align: center; font-size: .8rem; font-variant-numeric: tabular-nums; }
+
         /* Dark mode overrides matching index.html */
         html.dark #view-chat-panel .chat-sidebar-view>div {
             background: #1a2236 !important;
@@ -716,62 +736,40 @@
                 Group</button>
         </div>
     </dialog>
-    <dialog id="chatImageGalleryModal"
-        class="rounded-3xl shadow-2xl p-0 w-full max-w-4xl border border-white/10 overflow-hidden bg-slate-900 text-white backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
-        <div class="relative flex flex-col items-center p-4 sm:p-6 min-h-[50vh] bg-slate-900 text-white">
-            <div class="absolute top-4 right-4 z-20 flex items-center gap-2">
-                <button type="button" onclick="zoomChatImage(1.2)"
-                    class="p-2.5 rounded-full bg-slate-800/80 hover:bg-slate-700/90 active:bg-slate-600 text-white border border-slate-700/80 transition-all shadow-md flex items-center justify-center cursor-pointer"
-                    aria-label="Zoom in" title="Zoom In (+)">
-                    <iconify-icon icon="solar:magnifer-zoom-in-bold" width="20"></iconify-icon>
-                </button>
-                <button type="button" onclick="zoomChatImage(0.833)"
-                    class="p-2.5 rounded-full bg-slate-800/80 hover:bg-slate-700/90 active:bg-slate-600 text-white border border-slate-700/80 transition-all shadow-md flex items-center justify-center cursor-pointer"
-                    aria-label="Zoom out" title="Zoom Out (-)">
-                    <iconify-icon icon="solar:magnifer-zoom-out-bold" width="20"></iconify-icon>
-                </button>
-                <button type="button" onclick="resetChatImageZoom()"
-                    class="p-2.5 rounded-full bg-slate-800/80 hover:bg-slate-700/90 active:bg-slate-600 text-white border border-slate-700/80 transition-all shadow-md flex items-center justify-center cursor-pointer"
-                    aria-label="Reset zoom" title="Reset Zoom (0)">
-                    <iconify-icon icon="solar:refresh-bold" width="20"></iconify-icon>
-                </button>
-                <div class="px-3 py-1.5 rounded-full bg-slate-800/80 border border-slate-700/80 text-white text-xs font-bold min-w-[56px] text-center shadow-md select-none"
-                    id="chat-zoom-level">100%</div>
-                <button type="button" onclick="downloadChatGalleryImage()"
-                    class="p-2.5 rounded-full bg-slate-800/80 hover:bg-slate-700/90 active:bg-slate-600 text-white border border-slate-700/80 transition-all shadow-md flex items-center gap-1.5 cursor-pointer"
-                    aria-label="Download image" title="Download Image">
-                    <iconify-icon icon="solar:download-bold" width="20"></iconify-icon>
-                    <span class="text-xs font-bold pr-1 hidden sm:inline">Download</span>
-                </button>
-                <button type="button" onclick="closeChatImageGallery()"
-                    class="p-2.5 rounded-full bg-slate-800/80 hover:bg-rose-600 active:bg-rose-700 text-white border border-slate-700/80 hover:border-rose-500/50 transition-all shadow-md flex items-center justify-center cursor-pointer ml-1"
-                    aria-label="Close gallery" title="Close (Esc)">
-                    <iconify-icon icon="solar:close-circle-bold" width="22"></iconify-icon>
-                </button>
+    <dialog id="chatImageGalleryModal" aria-labelledby="chat-gallery-caption">
+        <header class="chat-preview-bar">
+            <div class="chat-preview-title">
+                <h2 id="chat-gallery-caption"></h2>
+                <p id="chat-gallery-counter" aria-live="polite"></p>
             </div>
-            <p id="chat-gallery-counter"
-                class="text-xs font-bold text-white uppercase tracking-widest mb-3 hidden bg-slate-800/80 border border-slate-700/80 px-3.5 py-1 rounded-full shadow-md select-none"></p>
-            <div class="relative w-full flex items-center justify-center flex-1 gap-3 overflow-hidden py-2"
-                id="chat-gallery-container" style="max-height: 75vh;">
-                <button type="button" id="chat-gallery-prev" onclick="stepChatImageGallery(-1)"
-                    class="shrink-0 p-3 rounded-full bg-slate-800/90 hover:bg-slate-700 active:bg-slate-600 text-white border border-slate-700/80 disabled:opacity-20 disabled:pointer-events-none transition-all shadow-lg flex items-center justify-center cursor-pointer z-10"
-                    aria-label="Previous image" title="Previous Image (Left Arrow)">
-                    <iconify-icon icon="solar:alt-arrow-left-bold" width="22"></iconify-icon>
-                </button>
-                <div class="flex-1 flex items-center justify-center max-h-[75vh] overflow-hidden">
-                    <img id="chat-gallery-image"
-                        src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'%3E%3C/svg%3E"
-                        alt="" class="max-w-full object-contain rounded-xl transition-transform duration-200 shadow-2xl select-none"
-                        style="max-height: 75vh; transform: scale(1);">
-                </div>
-                <button type="button" id="chat-gallery-next" onclick="stepChatImageGallery(1)"
-                    class="shrink-0 p-3 rounded-full bg-slate-800/90 hover:bg-slate-700 active:bg-slate-600 text-white border border-slate-700/80 disabled:opacity-20 disabled:pointer-events-none transition-all shadow-lg flex items-center justify-center cursor-pointer z-10"
-                    aria-label="Next image" title="Next Image (Right Arrow)">
-                    <iconify-icon icon="solar:alt-arrow-right-bold" width="22"></iconify-icon>
-                </button>
-            </div>
-            <p id="chat-gallery-caption" class="text-xs font-medium text-slate-200 mt-3 text-center max-w-lg truncate bg-slate-800/80 border border-slate-700/80 px-4 py-1.5 rounded-full shadow-md select-none"></p>
+            <button type="button" class="chat-preview-button" onclick="downloadChatGalleryImage()">
+                <iconify-icon icon="solar:download-bold" width="17" aria-hidden="true"></iconify-icon>
+                Download
+            </button>
+            <button type="button" class="chat-preview-button" autofocus onclick="closeChatImageGallery()">
+                <iconify-icon icon="solar:close-circle-linear" width="17" aria-hidden="true"></iconify-icon>
+                Close
+            </button>
+        </header>
+        <div id="chat-gallery-stage" class="chat-preview-stage">
+            <img id="chat-gallery-image" alt="" hidden>
+            <video id="chat-gallery-video" controls playsinline preload="metadata" hidden></video>
+            <p id="chat-gallery-status" class="chat-preview-status" role="status" hidden></p>
         </div>
+        <footer id="chat-gallery-toolbar" class="chat-preview-bar">
+            <div id="chat-gallery-zoom" class="chat-preview-group">
+                <button type="button" class="chat-preview-button" onclick="zoomChatImage(1 / 1.25)"
+                    aria-label="Zoom out" title="Zoom out (−)">−</button>
+                <output id="chat-zoom-level" aria-label="Zoom level">100%</output>
+                <button type="button" class="chat-preview-button" onclick="zoomChatImage(1.25)"
+                    aria-label="Zoom in" title="Zoom in (+)">+</button>
+                <button type="button" class="chat-preview-button" onclick="resetChatImageZoom()" title="Fit to window (0)">Fit to window</button>
+            </div>
+            <div id="chat-gallery-navigation" class="chat-preview-group" hidden>
+                <button type="button" id="chat-gallery-prev" class="chat-preview-button" onclick="stepChatImageGallery(-1)" aria-label="Previous attachment" title="Previous attachment (←)">←</button>
+                <button type="button" id="chat-gallery-next" class="chat-preview-button" onclick="stepChatImageGallery(1)" aria-label="Next attachment" title="Next attachment (→)">→</button>
+            </div>
+        </footer>
     </dialog>
 
     <!-- Standalone Chat Engine -->
@@ -3753,10 +3751,11 @@ let AVATAR_MAX_PX = 256;
                 Object.entries(currentConvMessages || {}).forEach(([id, msg]) => {
                     if (msg.unsent) return;
                     const atts = normalizeMessageAttachments(msg);
-                    atts.forEach(a => {
+                    atts.forEach((a, attachmentIndex) => {
                         allFiles.push({
                             ...a,
                             msgId: id,
+                            attachmentIndex,
                             senderName: msg.senderName,
                             timestamp: msg.timestamp
                         });
@@ -3773,16 +3772,16 @@ let AVATAR_MAX_PX = 256;
                 allFiles.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
 
                 grid.innerHTML = allFiles.map(file => {
-                    const isImg = (file.type || '').startsWith('image/');
+                    const preview = renderChatMediaButton(file, file.msgId, file.attachmentIndex);
                     const meta = docFileIcon(file.type, file.name);
                     const safeUrl = getSafePdfUrl(file.url, file.name);
                     const safeName = escapeHtml(file.name || 'Document');
                     const time = formatChatTime(file.timestamp);
 
-                    if (isImg) {
+                    if (preview) {
                         return `
                         <div class="group relative bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700 overflow-hidden shadow-2xs hover:shadow-md transition-all">
-                            <img src="${file.url}" class="w-full h-32 object-cover cursor-pointer hover:scale-105 transition-transform" onclick="window.open('${file.url}', '_blank')">
+                            ${preview}
                             <div class="p-2.5">
                                 <p class="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">${safeName}</p>
                                 <p class="text-[10px] text-slate-400 mt-0.5">${escapeHtml(file.senderName || '')} · ${time}</p>
@@ -4017,7 +4016,7 @@ let AVATAR_MAX_PX = 256;
                 if (list.length > 0) {
                     const mapped = list.filter(a => a && (a.url || a.link || a.fileUrl || a.data)).map(a => ({
                         url: a.url || a.link || a.fileUrl || a.data || '',
-                        type: a.type || a.mimeType || a.fileType || (a.url && a.url.match(/\.(jpeg|jpg|gif|png|webp|svg)$/i) ? 'image/jpeg' : (a.url && a.url.match(/\.pdf$/i) ? 'application/pdf' : 'application/octet-stream')),
+                        type: chatAttachmentType(a.type || a.mimeType || a.fileType, a.name || a.fileName || a.title, a.url || a.link || a.fileUrl || a.data),
                         name: a.name || a.fileName || a.title || 'Document',
                         size: a.size || a.fileSize || 0,
                         isLink: !!a.isLink,
@@ -4029,7 +4028,7 @@ let AVATAR_MAX_PX = 256;
                 if (msg.attachmentUrl || msg.fileUrl || msg.url) {
                     return [{
                         url: msg.attachmentUrl || msg.fileUrl || msg.url,
-                        type: msg.attachmentType || msg.fileType || (msg.attachmentUrl && msg.attachmentUrl.match(/\.(jpeg|jpg|gif|png|webp|svg)$/i) ? 'image/jpeg' : (msg.attachmentUrl && msg.attachmentUrl.match(/\.pdf$/i) ? 'application/pdf' : 'application/octet-stream')),
+                        type: chatAttachmentType(msg.attachmentType || msg.fileType, msg.attachmentName || msg.fileName, msg.attachmentUrl || msg.fileUrl || msg.url),
                         name: msg.attachmentName || msg.fileName || 'Document',
                         size: msg.attachmentSize || msg.fileSize || 0,
                         isGoogleDriveFile: !!(msg.attachmentUrl && (msg.attachmentUrl.includes('drive.google.com') || msg.attachmentUrl.includes('docs.google.com')))
@@ -4052,135 +4051,236 @@ let AVATAR_MAX_PX = 256;
 
                 return [];
             }
-            function getMessageImageAttachments(msg) {
-                return normalizeMessageAttachments(msg).filter(a => a.url && (a.type || '').startsWith('image/'));
+            function chatAttachmentType(type, name, url) {
+                const mime = String(type || '').toLowerCase();
+                if (mime && mime !== 'application/octet-stream') return mime;
+                const dataType = String(url || '').match(/^data:([^;,]+)/i)?.[1];
+                if (dataType && dataType.toLowerCase() !== 'application/octet-stream') return dataType.toLowerCase();
+                const types = {
+                    jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif',
+                    webp: 'image/webp', svg: 'image/svg+xml', avif: 'image/avif', pdf: 'application/pdf',
+                    mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm',
+                    ogv: 'video/ogg', mkv: 'video/x-matroska', avi: 'video/x-msvideo', '3gp': 'video/3gpp'
+                };
+                for (const value of [name, String(url || '').split(/[?#]/)[0]]) {
+                    const extension = /\.([a-z0-9]+)$/i.exec(value || '')?.[1].toLowerCase();
+                    if (extension && Object.hasOwn(types, extension)) return types[extension];
+                }
+                return 'application/octet-stream';
+            }
+
+            function chatPreviewUrl(attachment) {
+                if (attachment.isLink || attachment.isGoogleDriveFile) return '';
+                const url = String(attachment.url || '').trim();
+                const isWebUrl = !url.toLowerCase().startsWith('data:') && isSafeWebOrMediaUrl(url);
+                if (attachment.type?.startsWith('image/')) {
+                    return isWebUrl || (url.startsWith('data:image/') && isSafeAttachmentDataUrl(url)) ? url : '';
+                }
+                if (attachment.type?.startsWith('video/')) {
+                    return isWebUrl || (url.startsWith('data:video/') && isSafeAttachmentDataUrl(url)) ? url : '';
+                }
+                return '';
+            }
+
+            function cloudinaryVideoFallback(src) {
+                const match = /^(https:\/\/res\.cloudinary\.com\/[^/]+\/video\/upload\/)(.+)$/i.exec(src);
+                return match ? match[1] + 'f_mp4,vc_h264,ac_aac/' + match[2] : '';
+            }
+
+            function renderChatMediaButton(attachment, messageId, index) {
+                const url = chatPreviewUrl(attachment);
+                if (!url) return '';
+                const name = escapeHtml(attachment.name || 'Attachment');
+                const isVideo = attachment.type.startsWith('video/');
+                const attrs = `type="button" data-chat-preview="${escapeHtml(messageId)}" data-attachment-index="${index}"`;
+                if (isVideo) {
+                    return `<button ${attrs} aria-label="Play video: ${name}" class="w-full min-w-0 flex items-center gap-3 rounded-xl bg-slate-900 text-white px-3 py-3 text-left hover:bg-slate-800 focus-visible:ring-2 focus-visible:ring-indigo-500">
+                        <span class="w-9 h-9 rounded-full bg-indigo-600 flex items-center justify-center shrink-0">
+                            <iconify-icon icon="solar:play-bold" width="17" aria-hidden="true"></iconify-icon>
+                        </span>
+                        <span class="min-w-0">
+                            <span class="block text-xs font-bold">Play video</span>
+                            <span class="block text-xs text-slate-300 truncate" title="${name}">${name}</span>
+                        </span>
+                    </button>`;
+                }
+                return `<button ${attrs} aria-label="Preview image: ${name}" class="block w-full overflow-hidden rounded-xl hover:opacity-90 focus-visible:ring-2 focus-visible:ring-indigo-500">
+                    <img src="${escapeHtml(url)}" alt="${name}" loading="lazy" class="block w-full max-h-60 object-cover">
+                </button>`;
+            }
+
+            const chatPreviewModal = document.getElementById('chatImageGalleryModal');
+            const chatPreviewStage = document.getElementById('chat-gallery-stage');
+            const chatPreviewImage = document.getElementById('chat-gallery-image');
+            const chatPreviewVideo = document.getElementById('chat-gallery-video');
+            let chatImageZoomLevel = 1;
+
+            function setChatPreviewStatus(message) {
+                const status = document.getElementById('chat-gallery-status');
+                status.textContent = message;
+                status.hidden = !message;
+            }
+
+            function clearChatPreviewMedia() {
+                chatPreviewImage.hidden = true;
+                chatPreviewImage.removeAttribute('src');
+                chatPreviewVideo.hidden = true;
+                if (chatPreviewVideo.hasAttribute('src')) {
+                    chatPreviewVideo.pause();
+                    chatPreviewVideo.removeAttribute('src');
+                    chatPreviewVideo.load();
+                }
+                delete chatPreviewVideo.dataset.fallback;
+                delete chatPreviewVideo.dataset.playRequested;
             }
 
             function renderChatGallerySlide() {
-                const img = document.getElementById('chat-gallery-image');
-                const counter = document.getElementById('chat-gallery-counter');
-                const caption = document.getElementById('chat-gallery-caption');
-                const prev = document.getElementById('chat-gallery-prev');
-                const next = document.getElementById('chat-gallery-next');
-                if (!img || !chatGalleryImages.length) return;
                 const item = chatGalleryImages[chatGalleryIndex];
-                img.src = item.url;
-                img.alt = item.caption;
-                resetChatImageZoom();
-                const multi = chatGalleryImages.length > 1;
-                if (counter) {
-                    counter.textContent = `${chatGalleryIndex + 1} / ${chatGalleryImages.length}`;
-                    counter.classList.toggle('hidden', !multi);
-                }
-                if (caption) caption.textContent = item.caption;
-                if (prev) {
-                    prev.classList.toggle('hidden', !multi);
-                    prev.disabled = chatGalleryIndex <= 0;
-                }
-                if (next) {
-                    next.classList.toggle('hidden', !multi);
-                    next.disabled = chatGalleryIndex >= chatGalleryImages.length - 1;
+                if (!item) return;
+                clearChatPreviewMedia();
+                setChatPreviewStatus(item.isVideo ? 'Loading video…' : 'Loading image…');
+                const caption = document.getElementById('chat-gallery-caption');
+                caption.textContent = item.fileName;
+                caption.title = item.fileName;
+                const multiple = chatGalleryImages.length > 1;
+                const counter = document.getElementById('chat-gallery-counter');
+                counter.hidden = !multiple;
+                counter.textContent = multiple ? (chatGalleryIndex + 1) + ' of ' + chatGalleryImages.length : '';
+                document.getElementById('chat-gallery-toolbar').hidden = item.isVideo && !multiple;
+                document.getElementById('chat-gallery-zoom').hidden = item.isVideo;
+                document.getElementById('chat-gallery-navigation').hidden = !multiple;
+                document.getElementById('chat-gallery-prev').disabled = chatGalleryIndex <= 0;
+                document.getElementById('chat-gallery-next').disabled = chatGalleryIndex >= chatGalleryImages.length - 1;
+                if (item.isVideo) {
+                    chatPreviewVideo.setAttribute('aria-label', item.fileName);
+                    chatPreviewVideo.hidden = false;
+                    chatPreviewVideo.src = item.url;
+                } else {
+                    chatPreviewImage.alt = item.fileName;
+                    resetChatImageZoom();
+                    chatPreviewImage.src = item.url;
                 }
             }
 
-            function openChatImageGallery(messageId, imageIndex = 0) {
-                const msg = currentConvMessages[messageId];
-                if (!msg) return;
-                const images = getMessageImageAttachments(msg).map((a, i) => ({
-                    url: a.url,
-                    caption: a.name || msg.senderName || 'Image',
-                    fileName: a.name || `chat-image-${i + 1}.png`
-                }));
-                if (!images.length) return;
-                chatGalleryImages = images;
-                chatGalleryIndex = Math.max(0, Math.min(imageIndex, images.length - 1));
+            function openChatMediaPreview(messageId, attachmentIndex) {
+                const attachments = normalizeMessageAttachments(currentConvMessages[messageId]);
+                const media = attachments.flatMap((attachment, index) => {
+                    const url = chatPreviewUrl(attachment);
+                    if (!url) return [];
+                    const isVideo = attachment.type.startsWith('video/');
+                    return [{ index, url, isVideo, fileName: attachment.name || (isVideo ? 'Video' : 'Image') }];
+                });
+                const index = media.findIndex(item => item.index === attachmentIndex);
+                if (index < 0) return;
+                chatGalleryImages = media;
+                chatGalleryIndex = index;
+                if (!chatPreviewModal.open) chatPreviewModal.showModal();
                 renderChatGallerySlide();
-                const modal = document.getElementById('chatImageGalleryModal');
-                if (modal) {
-                    modal.showModal();
-                    modal.addEventListener('keydown', handleChatGalleryKeydown);
+                if (media[index].isVideo) {
+                    chatPreviewVideo.dataset.playRequested = 'true';
+                    chatPreviewVideo.play().catch(() => {});
                 }
             }
+
+            document.addEventListener('click', event => {
+                const button = event.target.closest('[data-chat-preview]');
+                if (button) openChatMediaPreview(button.dataset.chatPreview, Number(button.dataset.attachmentIndex));
+            });
 
             function closeChatImageGallery() {
-                document.getElementById('chatImageGalleryModal')?.close();
+                chatPreviewModal.close();
             }
+
+            chatPreviewModal.addEventListener('close', () => {
+                clearChatPreviewMedia();
+                chatGalleryImages = [];
+                setChatPreviewStatus('');
+            });
+            chatPreviewModal.addEventListener('click', event => {
+                if (event.target !== chatPreviewModal) return;
+                const bounds = chatPreviewModal.getBoundingClientRect();
+                if (event.clientX < bounds.left || event.clientX > bounds.right ||
+                    event.clientY < bounds.top || event.clientY > bounds.bottom) closeChatImageGallery();
+            });
+            chatPreviewImage.addEventListener('load', () => {
+                if (!chatPreviewModal.open || chatGalleryImages[chatGalleryIndex]?.isVideo) return;
+                chatPreviewImage.hidden = false;
+                setChatPreviewStatus('');
+                sizeChatPreviewImage();
+            });
+            chatPreviewImage.addEventListener('error', () => {
+                if (chatPreviewModal.open && chatPreviewImage.hasAttribute('src')) {
+                    setChatPreviewStatus('Image preview unavailable. Use Download to open the file.');
+                }
+            });
+            chatPreviewVideo.addEventListener('loadedmetadata', () => {
+                if (!chatPreviewVideo.hidden) setChatPreviewStatus('');
+            });
+            chatPreviewVideo.addEventListener('error', () => {
+                const item = chatGalleryImages[chatGalleryIndex];
+                if (!item?.isVideo || chatPreviewVideo.hidden) return;
+                const fallback = cloudinaryVideoFallback(item.url);
+                if (fallback && !chatPreviewVideo.dataset.fallback) {
+                    chatPreviewVideo.dataset.fallback = 'true';
+                    chatPreviewVideo.src = fallback;
+                    if (chatPreviewVideo.dataset.playRequested) chatPreviewVideo.play().catch(() => {});
+                    return;
+                }
+                setChatPreviewStatus('This video could not play in your browser. Download it to open it locally.');
+            });
 
             function stepChatImageGallery(delta) {
-                if (chatGalleryImages.length <= 1) return;
-                chatGalleryIndex = Math.max(0, Math.min(chatGalleryImages.length - 1, chatGalleryIndex + delta));
+                const next = chatGalleryIndex + delta;
+                if (next < 0 || next >= chatGalleryImages.length) return;
+                chatGalleryIndex = next;
                 renderChatGallerySlide();
-                resetChatImageZoom();
             }
 
-            let chatImageZoomLevel = 1;
+            function sizeChatPreviewImage() {
+                const { naturalWidth, naturalHeight } = chatPreviewImage;
+                if (chatPreviewImage.hidden || !naturalWidth || !naturalHeight) return;
+                const fit = Math.min(1, (chatPreviewStage.clientWidth - 24) / naturalWidth,
+                    (chatPreviewStage.clientHeight - 24) / naturalHeight);
+                if (fit <= 0) return;
+                chatPreviewImage.style.width = Math.round(naturalWidth * fit * chatImageZoomLevel) + 'px';
+                chatPreviewImage.style.height = Math.round(naturalHeight * fit * chatImageZoomLevel) + 'px';
+            }
 
             function zoomChatImage(factor) {
-                const img = document.getElementById('chat-gallery-image');
-                if (!img) return;
-                chatImageZoomLevel = Math.max(0.5, Math.min(3, chatImageZoomLevel * factor));
-                img.style.transform = `scale(${chatImageZoomLevel})`;
-                updateZoomDisplay();
+                chatImageZoomLevel = Math.max(0.5, Math.min(4, chatImageZoomLevel * factor));
+                document.getElementById('chat-zoom-level').textContent = Math.round(chatImageZoomLevel * 100) + '%';
+                sizeChatPreviewImage();
             }
 
             function resetChatImageZoom() {
-                const img = document.getElementById('chat-gallery-image');
-                if (!img) return;
                 chatImageZoomLevel = 1;
-                img.style.transform = 'scale(1)';
-                updateZoomDisplay();
+                zoomChatImage(1);
+                chatPreviewStage.scrollTop = 0;
+                chatPreviewStage.scrollLeft = 0;
             }
 
-            function updateZoomDisplay() {
-                const zoomLevel = document.getElementById('chat-zoom-level');
-                if (zoomLevel) {
-                    zoomLevel.textContent = `${Math.round(chatImageZoomLevel * 100)}%`;
-                }
-            }
-
-            function handleChatGalleryKeydown(e) {
-                if (e.key === '+' || e.key === '=') {
-                    e.preventDefault();
-                    zoomChatImage(1.2);
-                } else if (e.key === '-' || e.key === '_') {
-                    e.preventDefault();
-                    zoomChatImage(0.833);
-                } else if (e.key === '0') {
-                    e.preventDefault();
-                    resetChatImageZoom();
-                } else if (e.key === 'ArrowLeft') {
-                    e.preventDefault();
-                    stepChatImageGallery(-1);
-                } else if (e.key === 'ArrowRight') {
-                    e.preventDefault();
-                    stepChatImageGallery(1);
-                }
-            }
-
-            async function downloadChatGalleryImage() {
+            new ResizeObserver(sizeChatPreviewImage).observe(chatPreviewStage);
+            chatPreviewModal.addEventListener('keydown', event => {
+                if (event.target === chatPreviewVideo) return;
                 const item = chatGalleryImages[chatGalleryIndex];
-                if (!item?.url) return;
-                try {
-                    toast('Fetching image...', 'info');
-                    const response = await fetch(item.url);
-                    if (!response.ok) throw new Error('Network response was not ok');
-                    const blob = await response.blob();
-                    const blobUrl = URL.createObjectURL(blob);
-
-                    const link = document.createElement('a');
-                    link.href = blobUrl;
-                    link.download = item.fileName || 'chat-image.png';
-                    document.body.appendChild(link);
-                    link.click();
-                    link.remove();
-
-                    setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
-                    toast('Download complete', 'success');
-                } catch (e) {
-                    console.error('Download error:', e);
-                    window.open(item.url, '_blank');
-                    toast('Opened in new tab. Right-click to save.', 'warning');
+                if (!item) return;
+                const actions = {
+                    ArrowLeft: () => stepChatImageGallery(-1),
+                    ArrowRight: () => stepChatImageGallery(1)
+                };
+                if (!item.isVideo) Object.assign(actions, {
+                    '+': () => zoomChatImage(1.25), '=': () => zoomChatImage(1.25),
+                    '-': () => zoomChatImage(1 / 1.25), '0': resetChatImageZoom
+                });
+                if (Object.hasOwn(actions, event.key)) {
+                    event.preventDefault();
+                    actions[event.key]();
                 }
+            });
+
+            function downloadChatGalleryImage() {
+                const item = chatGalleryImages[chatGalleryIndex];
+                if (item) return downloadFile(item.url, item.fileName);
             }
 
             function updateUnreadJumpButton() {
@@ -4584,19 +4684,12 @@ let AVATAR_MAX_PX = 256;
                 let attachmentHtml = '';
                 if (!msg.unsent) {
                     const allAttachments = normalizeMessageAttachments(msg);
-                    const imageAttachments = getMessageImageAttachments(msg);
-                    const fileAttachments = allAttachments.filter(a => !(a.type || '').startsWith('image/'));
+                    const media = allAttachments.map((attachment, index) => renderChatMediaButton(attachment, id, index));
+                    const previews = media.filter(Boolean);
+                    const fileAttachments = allAttachments.filter((_attachment, index) => !media[index]);
 
-                    if (imageAttachments.length) {
-                        const gridClass = imageAttachments.length > 1
-                            ? 'grid grid-cols-2 gap-1.5 max-w-[280px]'
-                            : 'max-w-[240px]';
-                        attachmentHtml += `<div class="${text ? 'mb-2' : ''} ${gridClass}">` +
-                            imageAttachments.map((a, i) => `
-                            <img src="${a.url}" onclick="openChatImageGallery('${id}', ${i})"
-                                class="w-full rounded-2xl cursor-pointer hover:opacity-90 transition-opacity object-cover shadow-2xs ${imageAttachments.length > 1 ? 'max-h-32' : 'max-h-60'}"
-                                alt="${escapeHtml(a.name || 'Attached image')}" role="button" tabindex="0">`
-                            ).join('') + `</div>`;
+                    if (previews.length) {
+                        attachmentHtml += `<div class="${text ? 'mb-2' : ''} max-w-[280px] space-y-1.5">${previews.join('')}</div>`;
                     }
 
                     fileAttachments.forEach(a => {
@@ -5856,7 +5949,7 @@ let AVATAR_MAX_PX = 256;
                 'cancelReply', 'clearStagedAttachment', 'closeChatImageGallery', 'createGroup', 'deleteGroup',
                 'deleteMessage', 'downloadChatGalleryImage', 'downloadFile', 'editMessage', 'handleChatDragEnter',
                 'handleChatDragLeave', 'handleChatDragOver', 'handleChatDrop', 'handleMsgInput',
-                'handleMsgKeyDown', 'handleMsgPaste', 'loadMoreChatMessages', 'openChatImageGallery',
+                'handleMsgKeyDown', 'handleMsgPaste', 'loadMoreChatMessages',
                 'openEditGroupModal', 'openGoogleDriveLinkModal', 'openNewGroupModal', 'openPdfUrl', 'processGroupPhoto',
                 'removeGroupMember', 'removeStagedAttachment', 'replyToMessage', 'resetChatImageZoom', 'selectMention',
                 'sendMessage', 'stepChatImageGallery', 'toggleReaction', 'unsendMessage', 'updateGroup',
