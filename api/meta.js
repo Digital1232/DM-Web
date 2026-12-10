@@ -5,35 +5,13 @@
  */
 
 const admin = require('firebase-admin');
-const fetch = require('node-fetch');
 const crypto = require('crypto');
-const { applyCors } = require('./_auth');
+const { applyCors, ensureFirebaseAdmin, verifyFirebaseBearer } = require('./_auth');
 const { fetchVideoPage, isVideoSource } = require('../lib/meta-video-analytics.cjs');
 
-// ════════════════════════════════════════════════════════════════════
-// INITIALIZATION
-// ════════════════════════════════════════════════════════════════════
-
-// Initialize Firebase Admin SDK
-if (!admin.apps.length) {
-    const serviceAccount = {
-        type: process.env.FIREBASE_TYPE || 'service_account',
-        project_id: process.env.FIREBASE_PROJECT_ID,
-        private_key_id: process.env.FIREBASE_PRIVATE_KEY_ID,
-        private_key: (process.env.FIREBASE_PRIVATE_KEY || '').replace(/\\n/g, '\n'),
-        client_email: process.env.FIREBASE_CLIENT_EMAIL,
-        client_id: process.env.FIREBASE_CLIENT_ID,
-        auth_uri: process.env.FIREBASE_AUTH_URI || 'https://accounts.google.com/o/oauth2/auth',
-        token_uri: process.env.FIREBASE_TOKEN_URI || 'https://oauth2.googleapis.com/token',
-        auth_provider_x509_cert_url: process.env.FIREBASE_AUTH_PROVIDER_X509_CERT_URL || 'https://www.googleapis.com/oauth2/v1/certs',
-    };
-
-    admin.initializeApp({
-        credential: admin.credential.cert(serviceAccount),
-    });
+function metaDb() {
+    return ensureFirebaseAdmin().firestore();
 }
-
-const db = admin.firestore();
 
 // ════════════════════════════════════════════════════════════════════
 // CONFIGURATION
@@ -105,29 +83,11 @@ function generateState() {
 }
 
 /**
- * Verify authentication from request
- */
-async function verifyAuth(req) {
-    const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-        throw new Error('Unauthorized: Missing bearer token');
-    }
-    
-    const token = authHeader.substring(7);
-    try {
-        const decodedToken = await admin.auth().verifyIdToken(token);
-        return decodedToken;
-    } catch (error) {
-        throw new Error('Unauthorized: Invalid token');
-    }
-}
-
-/**
  * Log audit event
  */
 async function logAudit(userId, action, details) {
     try {
-        await db.collection('meta_audit_log').add({
+        await metaDb().collection('meta_audit_log').add({
             userId,
             action,
             details,
@@ -147,10 +107,13 @@ async function logAudit(userId, action, details) {
  */
 async function handleConnect(req, res, decodedToken) {
     try {
+        if (!META_CONFIG.APP_ID || !META_CONFIG.APP_SECRET || !META_CONFIG.ENCRYPTION_KEY) {
+            return res.status(503).json({ message: 'Meta OAuth is not configured on the server. The app ID, secret, and token encryption key are required.' });
+        }
         const analytics = req.body?.analytics === true;
         // Generate and store CSRF state
         const state = generateState();
-        await db.collection('meta_oauth_state').add({
+        await metaDb().collection('meta_oauth_state').add({
             userId: decodedToken.uid,
             state,
             analytics,
@@ -213,7 +176,7 @@ async function handleCallback(req, res) {
         }
 
         // Verify state token
-        const stateDoc = await db
+        const stateDoc = await metaDb()
             .collection('meta_oauth_state')
             .where('state', '==', state)
             .limit(1)
@@ -274,7 +237,7 @@ async function handleCallback(req, res) {
             });
             const longLived = await exchange.json();
             if (!longLived.access_token) throw new Error('Meta could not extend the Insights authorization. Try connecting again.');
-            await db.collection('meta_connections').doc(userId).set({
+            await metaDb().collection('meta_connections').doc(userId).set({
                 analyticsAccessToken: encrypt(longLived.access_token)
             }, { merge: true });
             await logAudit(userId, 'analytics_oauth_completed', {});
@@ -312,7 +275,7 @@ async function handleCallback(req, res) {
         };
 
         // Store in Firestore
-        await db.collection('meta_connections').doc(userId).set(connectionData, { merge: true });
+        await metaDb().collection('meta_connections').doc(userId).set(connectionData, { merge: true });
 
         await logAudit(userId, 'oauth_completed', {
             facebookId: meData.id,
@@ -338,7 +301,7 @@ async function handleCallback(req, res) {
  */
 async function handleProfile(req, res, decodedToken) {
     try {
-        const doc = await db.collection('meta_connections').doc(decodedToken.uid).get();
+        const doc = await metaDb().collection('meta_connections').doc(decodedToken.uid).get();
 
         if (!doc.exists) {
             return res.status(404).json({
@@ -370,7 +333,7 @@ async function handleProfile(req, res, decodedToken) {
  */
 async function handleRefresh(req, res, decodedToken) {
     try {
-        const doc = await db.collection('meta_connections').doc(decodedToken.uid).get();
+        const doc = await metaDb().collection('meta_connections').doc(decodedToken.uid).get();
 
         if (!doc.exists) {
             return res.status(404).json({
@@ -401,7 +364,7 @@ async function handleRefresh(req, res, decodedToken) {
  */
 async function handleSync(req, res, decodedToken) {
     try {
-        const doc = await db.collection('meta_connections').doc(decodedToken.uid).get();
+        const doc = await metaDb().collection('meta_connections').doc(decodedToken.uid).get();
 
         if (!doc.exists) {
             return res.status(404).json({
@@ -428,12 +391,12 @@ async function handleSync(req, res, decodedToken) {
         }
 
         // Update sync time and data
-        await db.collection('meta_connections').doc(decodedToken.uid).update({
+        await metaDb().collection('meta_connections').doc(decodedToken.uid).update({
             lastSync: admin.firestore.FieldValue.serverTimestamp(),
             igFollowers: followers,
         });
 
-        await db.collection('meta_sync_log').add({
+        await metaDb().collection('meta_sync_log').add({
             userId: decodedToken.uid,
             syncedAt: admin.firestore.FieldValue.serverTimestamp(),
             followers,
@@ -481,7 +444,7 @@ const ANALYTICS_PAGE_FIELDS = 'id,name,access_token,instagram_business_account{i
 
 async function handleAnalytics(req, res, decodedToken, endpoint) {
     try {
-        const connection = db.collection('meta_connections').doc(decodedToken.uid);
+        const connection = metaDb().collection('meta_connections').doc(decodedToken.uid);
         const data = (await connection.get()).data();
         if (!data?.analyticsAccessToken && !data?.accessToken) {
             return res.status(409).json({ message: 'Use Authorize Meta Insights to connect before syncing.' });
@@ -520,7 +483,7 @@ async function handleAnalytics(req, res, decodedToken, endpoint) {
             if (account.id !== pageId || !account.access_token) {
                 return res.status(403).json({ message: 'The connected Meta account does not manage this Page.' });
             }
-            await db.runTransaction(async transaction => {
+            await metaDb().runTransaction(async transaction => {
                 const latest = (await transaction.get(connection)).data();
                 if (!latest?.analyticsAccessToken && !latest?.accessToken) throw Object.assign(new Error('Authorize Meta Insights to continue.'), { status: 409 });
                 const current = latest.analyticsClients || [];
@@ -563,7 +526,7 @@ async function handleAnalytics(req, res, decodedToken, endpoint) {
 /** Disconnect Meta account. */
 async function handleDisconnect(req, res, decodedToken) {
     try {
-        const doc = await db.collection('meta_connections').doc(decodedToken.uid).get();
+        const doc = await metaDb().collection('meta_connections').doc(decodedToken.uid).get();
 
         if (!doc.exists) {
             return res.status(404).json({
@@ -572,7 +535,7 @@ async function handleDisconnect(req, res, decodedToken) {
             });
         }
 
-        await db.collection('meta_connections').doc(decodedToken.uid).delete();
+        await metaDb().collection('meta_connections').doc(decodedToken.uid).delete();
 
         await logAudit(decodedToken.uid, 'disconnected', {});
 
@@ -624,7 +587,7 @@ module.exports = async (req, res) => {
 
         // All other routes require authentication
         console.log('[META] Verifying auth...');
-        const decodedToken = await verifyAuth(req);
+        const decodedToken = await verifyFirebaseBearer(req);
         console.log('[META] Auth verified for user:', decodedToken.uid);
 
         const endpoint = pathParts[pathParts.length - 1]; // Get the last part of the path
@@ -659,7 +622,7 @@ module.exports = async (req, res) => {
         });
     } catch (error) {
         console.error('[META] Handler error:', error);
-        return res.status(error.message.includes('Unauthorized') ? 401 : 500).json({
+        return res.status(error.statusCode || 500).json({
             success: false,
             message: error.message,
         });
