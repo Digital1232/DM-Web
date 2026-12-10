@@ -31793,21 +31793,30 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
             const jiraAccountIdCache = (typeof window !== 'undefined' && window.jiraAccountIdCache) || new Map();
             if (typeof window !== 'undefined') window.jiraAccountIdCache = jiraAccountIdCache;
 
-            async function findJiraAccountId(user) {
+            async function findJiraAccountId(user, requireExactMatch = false) {
                 const emailKey = (user?.email || '').toLowerCase().trim();
-                if (emailKey && jiraAccountIdCache.has(emailKey)) {
+                if (!requireExactMatch && emailKey && jiraAccountIdCache.has(emailKey)) {
                     return jiraAccountIdCache.get(emailKey);
                 }
                 const nameKey = (user?.name || '').toLowerCase().trim();
-                if (nameKey && jiraAccountIdCache.has(nameKey)) {
+                if (!requireExactMatch && nameKey && jiraAccountIdCache.has(nameKey)) {
                     return jiraAccountIdCache.get(nameKey);
                 }
                 const terms = jiraIdentityTerms(user);
+                const exactMatches = new Set();
                 for (const term of terms) {
                     try {
                         const url = `https://${JIRA.domain}/rest/api/3/user/search?query=${encodeURIComponent(term)}&maxResults=10`;
                         const res = await jiraRequest(url);
                         if (!res.success || !Array.isArray(res.data)) continue;
+                        if (requireExactMatch) {
+                            const matches = res.data.filter(u => u.active !== false && u.accountId);
+                            const emailMatch = matches.find(u => emailKey && (u.emailAddress || '').toLowerCase().trim() === emailKey);
+                            if (emailMatch) return emailMatch.accountId;
+                            matches.filter(u => nameKey && (u.displayName || '').toLowerCase().trim() === nameKey)
+                                .forEach(u => exactMatches.add(u.accountId));
+                            continue;
+                        }
                         const normalizedTerm = normalizeAssigneeValue(term);
                         const match = res.data.find(u => {
                             const emailMatch = (u.emailAddress || '').toLowerCase() === (user.email || '').toLowerCase();
@@ -31824,7 +31833,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         console.warn('Jira account lookup failed for', term, e);
                     }
                 }
-                return '';
+                return exactMatches.size === 1 ? exactMatches.values().next().value : '';
             }
 
             function isJiraCloudTask(task) {
@@ -31852,12 +31861,98 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 if (!accountId) {
                     throw new Error(`No Jira account found for ${userEmail}`);
                 }
+                await setJiraIssueAssignee(issueKey, accountId);
+                return accountId;
+            }
+
+            async function setJiraIssueAssignee(issueKey, accountId) {
                 const url = `https://${JIRA.domain}/rest/api/3/issue/${encodeURIComponent(issueKey)}`;
-                const res = await jiraRequest(url, 'put', { fields: { assignee: { accountId } } });
+                const res = await jiraRequest(url, 'put', { fields: { assignee: accountId ? { accountId } : null } });
                 if (!res.success || res.data?.errorMessages?.length) {
                     throw new Error(jiraErrorMessage(res));
                 }
-                return accountId;
+            }
+
+            async function getJiraIssueAssignee(issueKey) {
+                const url = `https://${JIRA.domain}/rest/api/3/issue/${encodeURIComponent(issueKey)}?fields=assignee`;
+                const res = await jiraRequest(url);
+                if (!res.success || !res.data?.fields || !Object.hasOwn(res.data.fields, 'assignee')) {
+                    throw new Error(jiraErrorMessage(res));
+                }
+                return res.data.fields.assignee?.accountId || null;
+            }
+
+            const dailyPlanJiraMovesInProgress = new Set();
+
+            async function saveDailyPlanTransfers(updates, transfers = []) {
+                const jiraMoves = new Map();
+                for (const { task, taskId, oldEmail, newEmail } of transfers) {
+                    const targetEmail = String(newEmail || '').trim().toLowerCase();
+                    if (!targetEmail || targetEmail === String(oldEmail || '').trim().toLowerCase()) continue;
+                    if (task && isInternalTask(task) && !task.isStrategyEvent) continue;
+                    const event = typeof strategyEvents !== 'undefined' ? strategyEvents?.[taskId] : null;
+                    const linkedId = task?.jiraId || task?.jiraKey || event?.jiraId || event?.jiraTaskId;
+                    const issueKey = String(linkedId || task?.id || taskId).trim().toUpperCase();
+                    if (!isJiraCloudTask({ id: issueKey })) continue;
+
+                    const existing = jiraMoves.get(issueKey);
+                    if (existing && existing.email !== targetEmail) throw new Error(`${issueKey} has more than one target assignee`);
+                    jiraMoves.set(issueKey, { issueKey, email: targetEmail });
+                }
+                const moves = [...jiraMoves.values()];
+                if (moves.some(move => dailyPlanJiraMovesInProgress.has(move.issueKey))) {
+                    throw new Error('A transfer for this Jira issue is already in progress');
+                }
+                moves.forEach(move => dailyPlanJiraMovesInProgress.add(move.issueKey));
+
+                const verifiedAccounts = new Map();
+                const attemptedMoves = [];
+                try {
+                    // Save the plan only after Jira accepts every owner change.
+                    for (const move of moves) {
+                        try {
+                            if (!verifiedAccounts.has(move.email)) {
+                                const user = allUsersMap.get(move.email) || knownUserByEmail(move.email) || { email: move.email };
+                                const accountId = await findJiraAccountId(user, true);
+                                if (!accountId) throw new Error(`No matching Jira account found for ${move.email}`);
+                                verifiedAccounts.set(move.email, accountId);
+                            }
+                            move.accountId = verifiedAccounts.get(move.email);
+                            move.previousAccountId = await getJiraIssueAssignee(move.issueKey);
+                            if (move.previousAccountId === move.accountId) continue;
+                            attemptedMoves.push(move);
+                            await assignJiraIssueToUser(move.issueKey, move.email, move.accountId);
+                        } catch (error) {
+                            throw new Error(`Jira ${move.issueKey}: ${error.message}`);
+                        }
+                    }
+                    await update(ref(db), updates);
+                } catch (error) {
+                    const rollbackFailures = [];
+                    // Restore our changes without overwriting a different Jira assignee.
+                    for (const move of attemptedMoves.reverse()) {
+                        try {
+                            const currentAccountId = await getJiraIssueAssignee(move.issueKey);
+                            if (currentAccountId === move.accountId) {
+                                await setJiraIssueAssignee(move.issueKey, move.previousAccountId);
+                            }
+                        } catch (rollbackError) {
+                            console.error('Could not restore Jira assignee', move.issueKey, rollbackError);
+                            rollbackFailures.push(move.issueKey);
+                        }
+                    }
+                    if (rollbackFailures.length) {
+                        throw new Error(`${error.message}. Verify the Jira assignee for ${rollbackFailures.join(', ')}`);
+                    }
+                    throw error;
+                } finally {
+                    moves.forEach(move => dailyPlanJiraMovesInProgress.delete(move.issueKey));
+                }
+                moves.forEach(move => {
+                    const task = tasks.find(t => isSameTaskId(t.id, move.issueKey));
+                    if (task) applyLocalTaskAssignee(task.id, move.email, move.accountId);
+                });
+                return moves.length;
             }
 
             function normalizeLabelKey(label) {
@@ -60963,12 +61058,18 @@ async function openNewGroupModal() {
                 try {
                     const updates = {};
                     const selectedList = Array.from(selectedDpTasks.values());
+                    const taskMap = dailyPlanTaskMap();
+                    const transfers = [];
+                    const planChanges = [];
+                    const statusChanges = [];
 
                     for (const item of selectedList) {
                         const targetUser = newAssignee || item.userEmail;
                         const targetDate = newDate || item.date || todayIso();
                         const targetKey = eKey(targetUser.toLowerCase());
                         const oldKey = eKey((item.userEmail || '').toLowerCase());
+                        const task = taskMap.get(String(item.taskId).trim().toLowerCase());
+                        transfers.push({ task, taskId: item.taskId, oldEmail: item.userEmail, newEmail: targetUser });
                         const entryPayload = {
                             date: targetDate,
                             assignedBy: currentUser.email,
@@ -60977,34 +61078,35 @@ async function openNewGroupModal() {
 
                         // Update daily plan entry
                         updates[`worksync/daily_plans/${targetKey}/${item.taskId}`] = entryPayload;
-                        if (!dailyPlans[targetKey]) dailyPlans[targetKey] = {};
-                        dailyPlans[targetKey][item.taskId] = entryPayload;
+                        planChanges.push([targetKey, item.taskId, entryPayload]);
 
                         // If reassigned to another user, mark removed from old user so auto-include doesn't resurrect it
                         if (newAssignee && newAssignee.toLowerCase() !== (item.userEmail || '').toLowerCase() && oldKey) {
                             const remPayload = { removed: true, removedAt: Date.now(), removedBy: currentUser.email };
                             updates[`worksync/daily_plans/${oldKey}/${item.taskId}`] = remPayload;
-                            if (!dailyPlans[oldKey]) dailyPlans[oldKey] = {};
-                            dailyPlans[oldKey][item.taskId] = remPayload;
+                            planChanges.push([oldKey, item.taskId, remPayload]);
                         }
 
                         // Status update if selected
-                        if (newStatus) {
-                            const task = tasks.find(t => t.id === item.taskId);
-                            if (task) {
-                                if (task.manual || isInternalTask(task)) {
-                                    task.status = newStatus;
-                                    const ownerKey = task._firebaseOwnerKey || eKey((task.userId || task.assigneeEmail || targetUser).toLowerCase());
-                                    updates[`worksync/manual_tasks/${ownerKey}/${item.taskId}/status`] = newStatus;
-                                } else {
-                                    // Jira task status transition
-                                    updateTaskStatus(item.taskId, newStatus).catch(e => console.warn('Jira status update warning:', e));
-                                }
+                        if (newStatus && task) {
+                            const isLocalStatus = task.manual || isInternalTask(task);
+                            if (isLocalStatus) {
+                                const ownerKey = task._firebaseOwnerKey || eKey((task.userId || task.assigneeEmail || targetUser).toLowerCase());
+                                updates[`worksync/manual_tasks/${ownerKey}/${item.taskId}/status`] = newStatus;
                             }
+                            statusChanges.push({ task, isLocalStatus });
                         }
                     }
 
-                    await update(ref(db), updates);
+                    const jiraCount = await saveDailyPlanTransfers(updates, transfers);
+                    for (const [userKey, taskId, entry] of planChanges) {
+                        if (!dailyPlans[userKey]) dailyPlans[userKey] = {};
+                        dailyPlans[userKey][taskId] = entry;
+                    }
+                    for (const { task, isLocalStatus } of statusChanges) {
+                        if (isLocalStatus) task.status = newStatus;
+                        else updateTaskStatus(task.id, newStatus).catch(e => console.warn('Jira status update warning:', e));
+                    }
                     try { localStorage.setItem('worksync_daily_plans', JSON.stringify(dailyPlans)); } catch (e) { }
                     clearDpSelection();
                     document.getElementById('dpBatchEditModal').close();
@@ -61012,7 +61114,8 @@ async function openNewGroupModal() {
                     renderDailyPlan();
                     if (isInternalTabActive()) renderInternalTasks();
                     updateStats();
-                    toast(`✓ Successfully updated ${selectedList.length} tasks`, 'success');
+                    const jiraNote = jiraCount ? ` (${jiraCount} synced to Jira)` : '';
+                    toast(`✓ Successfully updated ${selectedList.length} tasks${jiraNote}`, 'success');
                 } catch (err) {
                     console.error('Batch edit error:', err);
                     toast('Batch edit failed: ' + err.message, 'error');
@@ -65987,13 +66090,14 @@ async function openNewGroupModal() {
 
                 try {
                     const selectedIds = Array.from(bulkOperationState.selectedTasks);
-                    let successCount = 0;
+                    const updates = {};
+                    const transfers = [];
 
                     for (const taskId of selectedIds) {
                         const task = tasks.find(t => t.id === taskId);
                         if (task) {
                             const oldEmail = task.assigneeEmail;
-                            const updates = {};
+                            transfers.push({ task, taskId, oldEmail, newEmail: newAssigneeEmail });
 
                             // Remove from old assignee's plan
                             if (oldEmail) {
@@ -66009,13 +66113,13 @@ async function openNewGroupModal() {
                                 reassignedFrom: oldEmail || 'unassigned'
                             };
 
-                            await update(ref(db), updates);
-                            successCount++;
                         }
                     }
 
+                    const jiraCount = transfers.length ? await saveDailyPlanTransfers(updates, transfers) : 0;
                     const newAssignee = allUsersMap.get(newAssigneeEmail.toLowerCase());
-                    toast(`Reassigned ${successCount}/${selectedIds.length} tasks to ${newAssignee?.name || newAssigneeEmail}`, 'success');
+                    const jiraNote = jiraCount ? ` (${jiraCount} synced to Jira)` : '';
+                    toast(`Reassigned ${transfers.length}/${selectedIds.length} tasks to ${newAssignee?.name || newAssigneeEmail}${jiraNote}`, 'success');
                     clearBulkSelection();
                     renderMonthlyPlan();
                 } catch (err) {
@@ -66140,8 +66244,9 @@ async function openNewGroupModal() {
                         assignedAt: Date.now()
                     };
 
-                    const task = tasks.find(t => t.id === taskId);
+                    const task = dailyPlanTaskMap().get(String(taskId).trim().toLowerCase());
                     const isManualOrInternal = Boolean(task && (task.manual || isInternalTask(task)));
+                    let updatedTask;
 
                     const updates = {};
                     updates[`worksync/daily_plans/${newKey}/${taskId}`] = planEntry;
@@ -66160,13 +66265,13 @@ async function openNewGroupModal() {
                     if (isManualOrInternal && isReassigned && oldKey !== newKey) {
                         const user = (typeof allUsersMap !== 'undefined' && allUsersMap.get(newUserEmail.toLowerCase())) || (typeof knownUserByEmail === 'function' ? knownUserByEmail(newUserEmail) : null);
                         const newName = user?.name || newUserEmail.split('@')[0];
-                        const updatedTask = { ...task, assigneeEmail: newUserEmail, userId: newUserEmail, assignee: newName, _firebaseOwnerKey: newKey };
+                        updatedTask = { ...task, assigneeEmail: newUserEmail, userId: newUserEmail, assignee: newName, _firebaseOwnerKey: newKey };
                         updates[`worksync/manual_tasks/${newKey}/${taskId}`] = updatedTask;
                         updates[`worksync/manual_tasks/${oldKey}/${taskId}`] = null;
-                        Object.assign(task, updatedTask);
                     }
 
-                    await update(ref(db), updates);
+                    const jiraCount = await saveDailyPlanTransfers(updates, [{ task, taskId, oldEmail: oldUserEmail, newEmail: newUserEmail }]);
+                    if (updatedTask) Object.assign(task, updatedTask);
 
                     if (!dailyPlans[newKey]) dailyPlans[newKey] = {};
                     dailyPlans[newKey][taskId] = planEntry;
@@ -66187,7 +66292,8 @@ async function openNewGroupModal() {
 
                     document.getElementById('dpEditModal').close();
                     const newUser = (typeof allUsersMap !== 'undefined' && allUsersMap.get(newUserEmail.toLowerCase())) || (typeof knownUserByEmail === 'function' ? knownUserByEmail(newUserEmail) : null);
-                    toast(`Plan updated — assigned to ${newUser?.name || newUserEmail}`, 'success');
+                    const jiraNote = jiraCount ? ' and synced to Jira' : '';
+                    toast(`Plan updated — assigned to ${newUser?.name || newUserEmail}${jiraNote}`, 'success');
                 } catch (err) {
                     toast('Failed to save: ' + err.message, 'error');
                 } finally {
@@ -68607,8 +68713,9 @@ async function openNewGroupModal() {
                     assignedAt: Date.now()
                 };
 
-                const task = (tasks || []).find(t => t.id === taskId);
+                const task = dailyPlanTaskMap().get(String(taskId).trim().toLowerCase());
                 const isManualOrInternal = Boolean(task && (task.manual || isInternalTask(task)));
+                let updatedTask;
 
                 const updates = {};
                 updates[`worksync/daily_plans/${newKey}/${taskId}`] = planEntry;
@@ -68627,40 +68734,43 @@ async function openNewGroupModal() {
                 if (isManualOrInternal && isReassigned && oldKey !== newKey) {
                     const user = (typeof allUsersMap !== 'undefined' && allUsersMap.get(resolvedNewEmail)) || (typeof knownUserByEmail === 'function' ? knownUserByEmail(resolvedNewEmail) : null);
                     const newName = user?.name || resolvedNewEmail.split('@')[0];
-                    const updatedTask = { ...task, assigneeEmail: resolvedNewEmail, userId: resolvedNewEmail, assignee: newName, _firebaseOwnerKey: newKey };
+                    updatedTask = { ...task, assigneeEmail: resolvedNewEmail, userId: resolvedNewEmail, assignee: newName, _firebaseOwnerKey: newKey };
                     updates[`worksync/manual_tasks/${newKey}/${taskId}`] = updatedTask;
                     updates[`worksync/manual_tasks/${oldKey}/${taskId}`] = null;
-                    Object.assign(task, updatedTask);
                 }
-
-                // Optimistic local state update
-                if (!dailyPlans[newKey]) dailyPlans[newKey] = {};
-                dailyPlans[newKey][taskId] = planEntry;
-                if (isReassigned && oldKey) {
-                    if (!dailyPlans[oldKey]) dailyPlans[oldKey] = {};
-                    if (isManualOrInternal) delete dailyPlans[oldKey][taskId];
-                    else dailyPlans[oldKey][taskId] = updates[`worksync/daily_plans/${oldKey}/${taskId}`];
-                }
-                try { localStorage.setItem('worksync_daily_plans', JSON.stringify(dailyPlans)); } catch (err) { }
-
-                renderDailyPlan();
 
                 try {
-                    await update(ref(db), updates);
+                    const jiraCount = await saveDailyPlanTransfers(updates, [{
+                        task, taskId, oldEmail: resolvedOldEmail, newEmail: resolvedNewEmail
+                    }]);
+                    if (updatedTask) Object.assign(task, updatedTask);
+                    if (!dailyPlans[newKey]) dailyPlans[newKey] = {};
+                    dailyPlans[newKey][taskId] = planEntry;
+                    if (isReassigned && oldKey) {
+                        if (!dailyPlans[oldKey]) dailyPlans[oldKey] = {};
+                        if (isManualOrInternal) delete dailyPlans[oldKey][taskId];
+                        else dailyPlans[oldKey][taskId] = updates[`worksync/daily_plans/${oldKey}/${taskId}`];
+                    }
+                    try { localStorage.setItem('worksync_daily_plans', JSON.stringify(dailyPlans)); } catch (err) { }
+
+                    renderDailyPlan();
                     if (typeof renderTasks === 'function') renderTasks();
                     if (typeof isInternalTabActive === 'function' && isInternalTabActive()) renderInternalTasks();
                     if (typeof updateStats === 'function') updateStats();
 
+                    const jiraNote = jiraCount ? ' and synced to Jira' : '';
                     if (recordUndo && prevEntry?.date) {
                         dpCalLastMove = { taskId, oldUserEmail: resolvedOldEmail, oldDate: prevEntry.date, newUserEmail: resolvedNewEmail };
                         const dLabel = new Date(`${newDate}T12:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
-                        showDpCalUndoToast(`Moved ${taskId} to ${dLabel}`);
+                        showDpCalUndoToast(`Moved ${taskId} to ${dLabel}${jiraNote}`);
                     } else {
-                        toast(`Scheduled ${taskId} for ${newDate}`, 'success');
+                        toast(`Scheduled ${taskId} for ${newDate}${jiraNote}`, 'success');
                     }
+                    return true;
                 } catch (err) {
                     console.error('[dpCalMoveTask] Failed:', err);
                     toast('Failed to save move: ' + err.message, 'error');
+                    return false;
                 }
             }
 
@@ -68688,12 +68798,16 @@ async function openNewGroupModal() {
                 dpCalUndoTimer = setTimeout(() => bar.classList.add('hidden'), 5000);
             }
 
-            function undoDpCalMove() {
+            async function undoDpCalMove() {
                 if (!dpCalLastMove) return;
-                const { taskId, oldUserEmail, oldDate, newUserEmail } = dpCalLastMove;
+                const move = dpCalLastMove;
+                const { taskId, oldUserEmail, oldDate, newUserEmail } = move;
                 dpCalLastMove = null;
                 document.getElementById('dp-cal-undo-toast')?.classList.add('hidden');
-                dpCalMoveTask(taskId, newUserEmail, oldUserEmail, oldDate, false);
+                if (!await dpCalMoveTask(taskId, newUserEmail, oldUserEmail, oldDate, false) && !dpCalLastMove) {
+                    dpCalLastMove = move;
+                    showDpCalUndoToast(`Could not undo ${taskId}. Try again.`);
+                }
             }
 
             window.renderOperationEtaDashboard = renderOperationEtaDashboard;

@@ -50,12 +50,17 @@ describe('Daily Plan Edit & Delete for All Users', () => {
 
         const collectTodaySrc = extractFunctionSource(html, 'function collectAllTodayTasksForUser(');
         const collectDpSrc = extractFunctionSource(html, 'function collectDailyPlanTasksForUser(');
+        const taskMapSrc = extractFunctionSource(html, 'function dailyPlanTaskMap(');
         const removeDpSrc = extractFunctionSource(html, 'async function removeFromDailyPlan(');
         const openDpEditSrc = extractFunctionSource(html, 'function openDpEditModal(');
         const saveDpEditSrc = extractFunctionSource(html, 'async function saveDpEdit(');
         const openBatchSrc = extractFunctionSource(html, 'function openDpBatchEditModal(');
         const saveBatchSrc = extractFunctionSource(html, 'async function saveDpBatchEdit(');
         const batchDelSrc = extractFunctionSource(html, 'async function batchDeleteFromDailyPlan(');
+        const transfersSrc = extractFunctionSource(html, 'async function saveDailyPlanTransfers(');
+        const calendarMoveSrc = extractFunctionSource(html, 'async function dpCalMoveTask(');
+        const calendarUndoSrc = extractFunctionSource(html, 'async function undoDpCalMove(');
+        const jiraAssignees = new Map<string, string | null>([['DEC-101', 'old-jira-account']]);
 
         const ctx: any = {
             window: {} as any,
@@ -119,6 +124,17 @@ describe('Daily Plan Edit & Delete for All Users', () => {
             knownUserByEmail: (em: string) => ({ email: em, name: em.split('@')[0] }),
             isSameTaskId: (a: any, b: any) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase(),
             isInternalTask: (t: any) => !!(t?.manual || t?.taskType === 'internal'),
+            isJiraCloudTask: (t: any) => /^DEC-\d+$/.test(t.id),
+            findJiraAccountId: vi.fn(async (user: any) => user.email.startsWith('barath') ? 'new-jira-account' : 'old-jira-account'),
+            getJiraIssueAssignee: vi.fn(async (id: string) => jiraAssignees.get(id) ?? null),
+            setJiraIssueAssignee: vi.fn(async (id: string, accountId: string | null) => { jiraAssignees.set(id, accountId); }),
+            assignJiraIssueToUser: vi.fn(async (id: string, _email: string, accountId: string) => { jiraAssignees.set(id, accountId); }),
+            applyLocalTaskAssignee: (id: string, email: string, accountId: string) => {
+                Object.assign(ctx.tasks.find((task: any) => task.id === id), { assigneeEmail: email, assigneeAccountId: accountId });
+            },
+            dailyPlanJiraMovesInProgress: new Set(),
+            dpCalLastMove: null,
+            showDpCalUndoToast: vi.fn(),
             isMorningLearningTask: () => false,
             isLearningTask: () => false,
             isActualThumbnailTask: () => false,
@@ -158,7 +174,8 @@ describe('Daily Plan Edit & Delete for All Users', () => {
 
         vm.createContext(ctx);
         vm.runInContext(
-            `${collectTodaySrc}\n${collectDpSrc}\n${removeDpSrc}\n${openDpEditSrc}\n${saveDpEditSrc}\n${openBatchSrc}\n${saveBatchSrc}\n${batchDelSrc}\n` +
+            `${collectTodaySrc}\n${collectDpSrc}\n${taskMapSrc}\n${removeDpSrc}\n${openDpEditSrc}\n${saveDpEditSrc}\n${openBatchSrc}\n${saveBatchSrc}\n${batchDelSrc}\n` +
+            `${transfersSrc}\n${calendarMoveSrc}\n${calendarUndoSrc}\n` +
             `this.collectAllTodayTasksForUser = collectAllTodayTasksForUser;` +
             `this.collectDailyPlanTasksForUser = collectDailyPlanTasksForUser;` +
             `this.removeFromDailyPlan = removeFromDailyPlan;` +
@@ -170,7 +187,7 @@ describe('Daily Plan Edit & Delete for All Users', () => {
             ctx
         );
 
-        return { ctx, dbStore, storage, domInputs, toast, modalShow, modalClose };
+        return { ctx, dbStore, storage, domInputs, toast, modalShow, modalClose, jiraAssignees };
     }
 
     it('removes both explicit and auto-included tasks from Daily Plan for non-admin users and prevents resurrection', async () => {
@@ -224,6 +241,7 @@ describe('Daily Plan Edit & Delete for All Users', () => {
 
         await ctx.saveDpEdit();
         expect(modalClose).toHaveBeenCalledTimes(1);
+        expect(ctx.assignJiraIssueToUser).not.toHaveBeenCalled();
         expect(dbStore['worksync/daily_plans/karthikavilpower_gmail_com/DEC-101'].date).toBe('2026-12-05');
 
         // Should no longer appear on 2026-12-02 (even via auto-include), and SHOULD appear on 2026-12-05
@@ -241,6 +259,7 @@ describe('Daily Plan Edit & Delete for All Users', () => {
         expect(dbStore['worksync/daily_plans/barathvilpower_gmail_com/M-200'].date).toBe('2026-12-02');
         expect(dbStore['worksync/manual_tasks/barathvilpower_gmail_com/M-200'].assigneeEmail).toBe('barathvilpower@gmail.com');
         expect(dbStore['worksync/manual_tasks/karthikavilpower_gmail_com/M-200']).toBeNull();
+        expect(ctx.assignJiraIssueToUser).not.toHaveBeenCalled();
         expect(toast).toHaveBeenCalledWith(expect.stringContaining('Plan updated'), 'success');
     });
 
@@ -260,5 +279,71 @@ describe('Daily Plan Edit & Delete for All Users', () => {
         expect(dbStore['worksync/daily_plans/karthikavilpower_gmail_com/DEC-101'].removed).toBe(true);
         const remaining = ctx.collectDailyPlanTasksForUser('karthikavilpower@gmail.com', '2026-12-04');
         expect(remaining.some((t: any) => t.id === 'DEC-101')).toBe(false);
+    });
+
+    it('syncs a Jira issue when its Daily Plan owner changes', async () => {
+        const { ctx, dbStore, domInputs, jiraAssignees } = createDailyPlanHarness();
+        ctx.openDpEditModal('DEC-101', 'karthikavilpower@gmail.com', '2026-12-02');
+        domInputs['dp-edit-assignee'].value = 'barathvilpower@gmail.com';
+
+        await ctx.saveDpEdit();
+
+        expect(ctx.findJiraAccountId).toHaveBeenCalledWith(expect.objectContaining({ email: 'barathvilpower@gmail.com' }), true);
+        expect(jiraAssignees.get('DEC-101')).toBe('new-jira-account');
+        expect(dbStore['worksync/daily_plans/barathvilpower_gmail_com/DEC-101'].date).toBe('2026-12-02');
+        expect(dbStore['worksync/daily_plans/karthikavilpower_gmail_com/DEC-101'].removed).toBe(true);
+        expect(ctx.tasks[0].assigneeEmail).toBe('barathvilpower@gmail.com');
+    });
+
+    it('restores previously reassigned Jira issues when a later batch transfer fails', async () => {
+        const { ctx, dbStore, domInputs, jiraAssignees, toast } = createDailyPlanHarness();
+        ctx.tasks.push({ ...ctx.tasks[0], id: 'DEC-102' });
+        jiraAssignees.set('DEC-102', 'old-jira-account');
+        ctx.selectedDpTasks.set('DEC-101', { taskId: 'DEC-101', userEmail: 'karthikavilpower@gmail.com', date: '2026-12-02' });
+        ctx.selectedDpTasks.set('DEC-102', { taskId: 'DEC-102', userEmail: 'karthikavilpower@gmail.com', date: '2026-12-02' });
+        domInputs['dp-batch-assignee'].value = 'barathvilpower@gmail.com';
+        ctx.assignJiraIssueToUser
+            .mockImplementationOnce(async () => { jiraAssignees.set('DEC-101', 'new-jira-account'); })
+            .mockRejectedValueOnce(new Error('Assignee cannot be assigned'));
+
+        await ctx.saveDpBatchEdit();
+
+        expect(dbStore).toEqual({});
+        expect(ctx.dailyPlans.barathvilpower_gmail_com).toBeUndefined();
+        expect(ctx.tasks[0].assigneeEmail).toBe('karthikavilpower@gmail.com');
+        expect(ctx.findJiraAccountId).toHaveBeenCalledTimes(1);
+        expect(jiraAssignees.get('DEC-101')).toBe('old-jira-account');
+        expect(jiraAssignees.get('DEC-102')).toBe('old-jira-account');
+        expect(toast).toHaveBeenCalledWith(expect.stringContaining('Jira DEC-102: Assignee cannot be assigned'), 'error');
+    });
+
+    it('restores the previous Jira assignee if saving the plan fails', async () => {
+        const { ctx, domInputs, jiraAssignees, toast } = createDailyPlanHarness();
+        jiraAssignees.set('DEC-101', null);
+        ctx.openDpEditModal('DEC-101', 'karthikavilpower@gmail.com', '2026-12-02');
+        domInputs['dp-edit-assignee'].value = 'barathvilpower@gmail.com';
+        ctx.update = vi.fn(async () => { throw new Error('Plan write denied'); });
+
+        await ctx.saveDpEdit();
+
+        expect(ctx.setJiraIssueAssignee).toHaveBeenCalledWith('DEC-101', null);
+        expect(jiraAssignees.get('DEC-101')).toBeNull();
+        expect(ctx.dailyPlans.barathvilpower_gmail_com).toBeUndefined();
+        expect(toast).toHaveBeenCalledWith('Failed to save: Plan write denied', 'error');
+    });
+
+    it('syncs both a calendar transfer and its undo to Jira', async () => {
+        const { ctx, dbStore, jiraAssignees } = createDailyPlanHarness();
+        const oldOwner = 'karthikavilpower@gmail.com';
+        const newOwner = 'barathvilpower@gmail.com';
+        ctx.dailyPlans.karthikavilpower_gmail_com['DEC-101'] = { date: '2026-12-02' };
+
+        await ctx.dpCalMoveTask('DEC-101', oldOwner, newOwner, '2026-12-04');
+        expect(jiraAssignees.get('DEC-101')).toBe('new-jira-account');
+        expect(dbStore['worksync/daily_plans/barathvilpower_gmail_com/DEC-101'].date).toBe('2026-12-04');
+
+        await ctx.undoDpCalMove();
+        expect(jiraAssignees.get('DEC-101')).toBe('old-jira-account');
+        expect(dbStore['worksync/daily_plans/karthikavilpower_gmail_com/DEC-101'].date).toBe('2026-12-02');
     });
 });

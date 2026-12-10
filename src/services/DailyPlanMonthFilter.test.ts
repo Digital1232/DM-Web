@@ -69,11 +69,13 @@ describe('Daily Plan Month Scoping & December Task Visibility', () => {
             const filterApFn = extractFunctionSource(html, 'function filterAssignPlanTasks(');
             const collectDpFn = extractFunctionSource(html, 'function collectDailyPlanTasksForUser(');
             const collectTodayFn = extractFunctionSource(html, 'function collectAllTodayTasksForUser(');
+            const taskMapFn = extractFunctionSource(html, 'function dailyPlanTaskMap(');
 
             const scriptCode = `
                 ${stdMapMatch[0]}
                 ${isCurFn}
                 ${filterApFn}
+                ${taskMapFn}
                 ${collectDpFn}
                 ${collectTodayFn}
                 this.isCurrentMonthTask = isCurrentMonthTask;
