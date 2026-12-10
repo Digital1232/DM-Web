@@ -237,6 +237,17 @@
             pointer-events: none !important;
         }
 
+        #internal-task-kanban-container [data-internal-board-scroll] {
+            min-height: 0;
+            max-height: clamp(240px, 60dvh, 600px);
+            overflow-y: auto;
+        }
+
+        #internal-task-kanban-container [data-internal-board-scroll]:focus-visible {
+            outline: 2px solid #6366f1;
+            outline-offset: 2px;
+        }
+
         /* ── SOCIAL ANALYTICS BUTTON STYLING ── */
         #sa-import-btn {
             transition: all 0.2s ease-in-out;
@@ -34220,6 +34231,12 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         return { bg: 'bg-amber-50/50', border: 'border-amber-100', titleColor: 'text-amber-600' };
                     };
 
+                    const boardScrollLeft = kanban.scrollLeft;
+                    const columnScrollPositions = new Map(
+                        Array.from(kanban.querySelectorAll('[data-internal-board-scroll]'),
+                            column => [column.dataset.internalBoardScroll, column.scrollTop])
+                    );
+
                     kanban.innerHTML = allStatuses.map(status => {
                         const colTasks = boardTasks.filter(t => t._canonicalStatus === status)
                             .sort((a, b) => (a.duedate || '9999').localeCompare(b.duedate || '9999'));
@@ -34235,7 +34252,8 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                                 <span class="text-[10px] font-bold bg-white px-2.5 py-1 rounded-full text-slate-500 shadow-sm">${colTasks.length}</span>
                             </div>
                         </div>
-                        <div class="flex-1 space-y-3 overflow-y-auto max-h-[600px]">
+                        <div data-internal-board-scroll="${escapeHtml(status)}" class="flex-1 space-y-3"
+                            tabindex="0" role="region" aria-label="${escapeHtml(status)} internal tasks">
                             ${colTasks.length === 0 ? `<div class="h-24 flex items-center justify-center text-[11px] text-slate-400 border-2 border-dashed border-slate-200/60 rounded-xl">Drop tasks here</div>` : colTasks.map(t => {
                             const taskCompleted = isInternalDone(t._canonicalStatus) || isDone(t._canonicalStatus);
                             const todayD = new Date(); todayD.setHours(0, 0, 0, 0);
@@ -34287,6 +34305,10 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         </div>
                     </div>`;
                     }).join('');
+                    kanban.scrollLeft = boardScrollLeft;
+                    kanban.querySelectorAll('[data-internal-board-scroll]').forEach(column => {
+                        column.scrollTop = columnScrollPositions.get(column.dataset.internalBoardScroll) || 0;
+                    });
                     return;
                 }
 
