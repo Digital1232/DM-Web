@@ -274,183 +274,38 @@
     // 1. ROLE-BASED ACCESS CONTROL (AIRTIGHT SECURITY)
     // ─────────────────────────────────────────────────────────────
 
-    const DEFAULT_ADMIN_EMAILS = [
-        'digitalmarketing@vilpower.com',
-        'nanjil@vilpower.com',
-        'murugeshvilpower@gmail.com',
-        'murugesh@vilpower.com',
-        'palanirajan@vilpower.com',
-        'alexvilpower@gmail.com',
-        'admin@vilpower.com'
-    ];
+    function reportScope() {
+        return window.OneReportEngine.resolveScope(window.currentUser, window.OneReportEngine.browserScopeContext());
+    }
 
-    const DEFAULT_ADMIN_ROLES = [
-        'admin',
-        'super admin',
-        'administrator',
-        'system admin',
-        'head of operations',
-        'md & core team',
-        'senior manager',
-        'manager',
-        'lead'
-    ];
+    function checkIsAdmin() { return reportScope().emails === null; }
 
-    function checkIsAdmin() {
-        if (!window.currentUser) return false;
-        if (typeof window.isAdmin === 'function' && window.isAdmin()) return true;
-        if (typeof window.isManager === 'function' && window.isManager()) return true;
-
-        const email = String(window.currentUser.email || '').toLowerCase().trim();
-        const role = String(window.currentUser.role || '').toLowerCase().trim();
-
-        // 1. Direct role keywords check
-        if (
-            role === 'admin' ||
-            role === 'super admin' ||
-            role.includes('admin') ||
-            role.includes('manager') ||
-            role.includes('head of operations') ||
-            role.includes('lead')
-        ) {
-            return true;
-        }
-
-        // 2. Known company admin/manager emails
-        const adminEmails = Array.isArray(window.ADMIN_EMAILS) && window.ADMIN_EMAILS.length > 0
-            ? window.ADMIN_EMAILS.map(e => String(e).toLowerCase().trim())
-            : DEFAULT_ADMIN_EMAILS;
-
-        if (adminEmails.includes(email) || DEFAULT_ADMIN_EMAILS.includes(email)) return true;
-
-        // 3. Known admin roles list
-        const adminRoles = Array.isArray(window.ADMIN_ROLES) && window.ADMIN_ROLES.length > 0
-            ? window.ADMIN_ROLES.map(r => String(r).toLowerCase().trim())
-            : DEFAULT_ADMIN_ROLES;
-
-        if (adminRoles.some(r => role.includes(r))) return true;
-
-        return false;
+    function canViewMonthlyEmail(email) {
+        const scope = reportScope();
+        if (!window.currentUser?.email || !email) return false;
+        const normalized = Engine.normalizeEmail(email);
+        return scope.emails === null || (normalized !== 'all' && scope.emails.has(normalized));
     }
 
     function getAuthorizedUserEmail() {
-        if (!window.currentUser || !window.currentUser.email) return null;
-        const currentEmail = String(window.currentUser.email).trim().toLowerCase();
-        const isAdmin = checkIsAdmin();
-
-        // 1. ADMIN ACCESS: Admin has full access to view any employee's report
-        if (isAdmin) {
-            if (MMR.selectedUserEmail) {
-                return MMR.selectedUserEmail.trim().toLowerCase();
-            }
-            const selectorEl = getEl('mmr-user-select');
-            if (selectorEl && selectorEl.value) {
-                const val = selectorEl.value.trim().toLowerCase();
-                if (val) {
-                    MMR.selectedUserEmail = val;
-                    return val;
-                }
-            }
-            return currentEmail;
-        }
-
-        // 2. NORMAL USER / EMPLOYEE ACCESS:
-        // Regular employees can ONLY see their own report under all circumstances.
-        // Even if DOM elements are tampered with or parameters altered, strictly enforce currentEmail.
-        MMR.selectedUserEmail = currentEmail;
-        return currentEmail;
+        if (!window.currentUser?.email) return null;
+        const self = Engine.normalizeEmail(window.currentUser.email);
+        const requested = MMR.selectedUserEmail || getEl('mmr-user-select')?.value || self;
+        MMR.selectedUserEmail = canViewMonthlyEmail(requested) ? Engine.normalizeEmail(requested) : self;
+        return MMR.selectedUserEmail;
     }
-
-    function getManagerAuthorizedEmails(managerEmail) {
-        const list = [managerEmail];
-        // Read leave approval chains or team members
-        if (typeof window.LEAVE_APPROVAL_CHAINS !== 'undefined' && window.LEAVE_APPROVAL_CHAINS) {
-            Object.entries(window.LEAVE_APPROVAL_CHAINS).forEach(([empEmail, approvers]) => {
-                if (Array.isArray(approvers) && approvers.some(a => a.toLowerCase() === managerEmail)) {
-                    list.push(empEmail.toLowerCase());
-                }
-            });
-        }
-        return [...new Set(list)];
-    }
-
-    // ─────────────────────────────────────────────────────────────
-    // 2. PERIOD RESOLUTION (Timezone Safe +05:30)
-    // ─────────────────────────────────────────────────────────────
 
     function resolveReportPeriod() {
-        const now = new Date();
-        let fromDate, toDate;
-        let periodLabel = '';
-        let statusText = 'Completed Period';
-        let isCurrentMonth = false;
-
-        if (MMR.dateMode === 'current_month') {
-            fromDate = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
-            toDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
-            isCurrentMonth = true;
-            statusText = 'In-Progress Period';
-            periodLabel = fromDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-        } else if (MMR.dateMode === 'prev_month') {
-            fromDate = new Date(now.getFullYear(), now.getMonth() - 1, 1, 0, 0, 0, 0);
-            toDate = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999);
-            isCurrentMonth = false;
-            statusText = 'Completed Period';
-            periodLabel = fromDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-        } else if (MMR.dateMode === 'custom_month') {
-            fromDate = new Date(MMR.selectedYear, MMR.selectedMonth - 1, 1, 0, 0, 0, 0);
-            toDate = new Date(MMR.selectedYear, MMR.selectedMonth, 0, 23, 59, 59, 999);
-            const isPast = (MMR.selectedYear < now.getFullYear() || (MMR.selectedYear === now.getFullYear() && MMR.selectedMonth < now.getMonth() + 1));
-            isCurrentMonth = (MMR.selectedYear === now.getFullYear() && MMR.selectedMonth === now.getMonth() + 1);
-            statusText = isPast ? 'Completed Period' : (isCurrentMonth ? 'In-Progress Period' : 'Future Planning Period');
-            periodLabel = fromDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-        } else if (MMR.dateMode === 'custom_range') {
-            const fStr = MMR.customFrom || getEl('mmr-date-from')?.value;
-            const tStr = MMR.customTo || getEl('mmr-date-to')?.value;
-            if (fStr && tStr) {
-                const [fy, fm, fd] = fStr.split('-').map(Number);
-                const [ty, tm, td] = tStr.split('-').map(Number);
-                fromDate = new Date(fy, fm - 1, fd, 0, 0, 0, 0);
-                toDate = new Date(ty, tm - 1, td, 23, 59, 59, 999);
-                periodLabel = `${fStr} to ${tStr}`;
-                isCurrentMonth = false;
-                statusText = 'Custom Range Period';
-            } else {
-                fromDate = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
-                toDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
-                isCurrentMonth = true;
-                statusText = 'In-Progress Period';
-                periodLabel = fromDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-            }
-        }
-
-        const fromTs = fromDate.getTime();
-        const toTs = toDate.getTime();
-
-        // Calculate previous comparison period of identical duration
-        const durationMs = (toTs - fromTs) + 1;
-        const prevToTs = fromTs - 1;
-        const prevFromTs = prevToTs - durationMs + 1;
-
-        return {
-            fromDate,
-            toDate,
-            fromTs,
-            toTs,
-            periodLabel,
-            statusText,
-            isCurrentMonth,
-            prevFromTs,
-            prevToTs,
-            daysInPeriod: Math.round((toTs - fromTs) / 86400000)
-        };
+        const R = window.OneReportEngine;
+        const mode = MMR.dateMode === 'custom_month' ? 'month' : MMR.dateMode === 'custom_range' ? 'custom' : MMR.dateMode;
+        const p = R.resolvePeriod({ mode, month: `${MMR.selectedYear}-${String(MMR.selectedMonth).padStart(2, '0')}`, from: MMR.customFrom, to: MMR.customTo });
+        const prev = R.resolvePrevPeriod(p);
+        return { ...p, fromDate: new Date(p.fromTs), toDate: new Date(p.toTs), periodLabel: p.label,
+            statusText: mode === 'custom' ? 'Custom Range Period' : p.inProgress ? 'In-Progress Period' : p.fromTs > Date.now() ? 'Future Planning Period' : 'Completed Period',
+            isCurrentMonth: p.inProgress, prevFromTs: prev.fromTs, prevToTs: prev.toTs,
+            daysInPeriod: Math.round((p.toTs - p.fromTs + 1) / 86400000) };
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // 3. CORE METRIC EXTRACTION & CALCULATION ENGINE
-    // ─────────────────────────────────────────────────────────────
-
-    // Auto-fetch historical Jira space key if not yet loaded in window.tasks
     const _fetchingKeys = new Set();
     function maybeFetchHistoricalSpaceKey(projectKey) {
         if (!projectKey || _fetchingKeys.has(projectKey)) return;
@@ -518,449 +373,58 @@
             avatar: isAll ? 'img/favicon-192.png' : (rawUserObj.profilePicture || (typeof window.getUserAvatarSrc === 'function' ? window.getUserAvatarSrc(rawUserObj) : ''))
         };
 
-        const KNOWN_NAME_ALIASES = {
-            'barathvilpower@gmail.com': ['barath magesh m', 'barath magesh', 'barath'],
-            'karthikavilpower@gmail.com': ['karthika k', 'karthika soundarrajan', 'karthika'],
-            'immanuelvilpower@gmail.com': ['immanuel raja s', 'immanuel raja', 'immanuel'],
-            'muthuvilpower@gmail.com': ['muthu kumar', 'muthukumar', 'muthu'],
-            'murugeshvilpower@gmail.com': ['murugesh', 'murugesh kumar', 'murugesh k'],
-            'ajithvilpower@gmail.com': ['ajith', 'ajith kumar'],
-            'alexvilpower@gmail.com': ['alex', 'alexander', 'alex vilpower'],
-            'nanjilvilpower@gmail.com': ['nanjil', 'nanjil nathan'],
-            'palanivilpower@gmail.com': ['palani', 'palani bharathi'],
-            'digitalmarketing@vilpower.com': ['admin', 'digital marketing', 'vilpower admin']
-        };
-
-        const targetAliases = new Set([
-            normalizedTarget,
-            canonicalName.toLowerCase(),
-            (rawUserObj.name || '').toLowerCase(),
-            ...(KNOWN_NAME_ALIASES[normalizedTarget] || [])
-        ].filter(Boolean));
-
-        const targetFirstToken = canonicalName.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim().split(/\s+/)[0];
-
-        function matchesTargetEmployee(entity) {
-            if (!entity) return false;
-            if (isAll) return true;
-
-            if (typeof window.OneDeskReportingEngine !== 'undefined' && typeof window.OneDeskReportingEngine.matchesUser === 'function') {
-                if (window.OneDeskReportingEngine.matchesUser(entity, normalizedTarget)) return true;
-            }
-            if (typeof window.assigneeMatches === 'function') {
-                try {
-                    if (window.assigneeMatches(entity, normalizedTarget)) return true;
-                } catch (e) { }
-            }
-
-            const em = (entity.assigneeEmail || entity.userId || entity.email || entity.userEmail || entity.authorEmail || '').toLowerCase().trim();
-            if (em && (em === normalizedTarget || targetAliases.has(em))) return true;
-
-            const nm = (entity.assignee || entity.assigneeName || entity.userName || entity.name || '').toLowerCase().trim();
-            if (nm) {
-                if (targetAliases.has(nm)) return true;
-                const cleanNm = nm.replace(/[^a-z0-9\s]/g, '').trim();
-                if (targetAliases.has(cleanNm)) return true;
-                const cleanTarget = canonicalName.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim();
-                if (cleanNm === cleanTarget || cleanNm.startsWith(cleanTarget) || cleanTarget.startsWith(cleanNm)) return true;
-                const first = cleanNm.split(/\s+/)[0];
-                if (targetFirstToken && targetFirstToken.length >= 3 && first && first.length >= 3) {
-                    if (targetFirstToken === first || targetFirstToken.startsWith(first) || first.startsWith(targetFirstToken)) return true;
-                }
-            }
-            return false;
-        }
-
-        // 2. Tasks Segregation (Jira vs Internal)
-        const allTasks = Array.isArray(window.tasks) ? window.tasks : ((typeof tasks !== 'undefined' && Array.isArray(tasks)) ? tasks : []);
-        const isInternalFn = typeof window.isInternalTask === 'function' ? window.isInternalTask : (t => {
-            if (!t) return false;
-            const tId = String(t.id || t.taskId || '').toUpperCase().trim();
-            if (tId.startsWith('M-') || tId.startsWith('LEARN-') || /^[A-Z]{3,4}-\d{2}-\d+$/i.test(tId) || (typeof window.isInternalTaskId === 'function' && window.isInternalTaskId(tId))) return true;
-            return t.manual === true || t.manual === 'true' || t.taskType === 'internal';
+        const allTasks = Array.isArray(window.tasks) ? window.tasks : [];
+        const allLogs = Array.isArray(window.allTimeLogs) ? window.allTimeLogs : [];
+        const rawAttendanceAll = Array.isArray(window.attendanceEvents) ? window.attendanceEvents : [];
+        const allQc = Array.isArray(window.allQcReports) ? window.allQcReports : [];
+        const calendar = window.OneReport?.getCalendarData?.() || window.reportCalendarData || {};
+        const R = window.OneReportEngine;
+        const model = R.build({ ...R.browserScopeContext(), staff: window.USERS || [], users: Array.from(window.allUsersMap?.values?.() || []),
+            tasks: allTasks, timeLogs: allLogs, attendanceEvents: rawAttendanceAll, qcReports: allQc,
+            jiraProjectMappings: window.jiraProjectMappings || [], requests: calendar.requests || null, officialLeaves: calendar.officialLeaves || null }, {
+            viewer: window.currentUser, period: { mode: period.mode, month: `${period.fromDate.getFullYear()}-${String(period.fromDate.getMonth()+1).padStart(2,'0')}`, from: period.fromStr, to: period.toStr }, filters: { employee: isAll ? 'all' : normalizedTarget }, now: Date.now()
         });
-
-        const userTasks = isAll ? allTasks : allTasks.filter(matchesTargetEmployee);
-
-        // Map Tasks with Time Logs & Sessions
-        let allLogs = Array.isArray(window.allTimeLogs) && window.allTimeLogs.length > 0
-            ? window.allTimeLogs
-            : ((typeof allTimeLogs !== 'undefined' && Array.isArray(allTimeLogs) && allTimeLogs.length > 0)
-                ? allTimeLogs
-                : (typeof window.timeLogs !== 'undefined' && Array.isArray(window.timeLogs) && window.timeLogs.length > 0 ? window.timeLogs : []));
-
-        if (allLogs.length === 0 && typeof localStorage !== 'undefined') {
-            try {
-                const cached = localStorage.getItem('worksync_all_timelogs') || localStorage.getItem('worksync_timelogs');
-                if (cached) allLogs = JSON.parse(cached);
-            } catch (e) { }
-        }
-
-        // Build first check-in map & merged break intervals per user per day
-        const rawAttendanceAll = Array.isArray(window.attendanceEvents) ? window.attendanceEvents : ((typeof attendanceEvents !== 'undefined' && Array.isArray(attendanceEvents)) ? attendanceEvents : []);
-        const firstCheckInMap = {}; // "email|YYYY-MM-DD" -> earliest check-in timestamp
-        const rawBreaksByUser = {};
-        rawAttendanceAll.forEach(evt => {
-            if (!evt || !evt.timestamp) return;
-            const em = (evt.userId || evt.email || '').toLowerCase().trim();
-            if (!em) return;
-            const ts = Engine.parseTimestamp(evt.timestamp);
-            if (!ts) return;
-            if (evt.type === 'check_in') {
-                const dStr = Engine.formatLocalDate(new Date(ts));
-                const key = `${em}|${dStr}`;
-                if (!firstCheckInMap[key] || ts < firstCheckInMap[key]) {
-                    firstCheckInMap[key] = ts;
-                }
-            } else if (evt.type === 'break_end' && evt.duration) {
-                const bDur = Math.floor(Number(evt.duration) / 1000);
-                const bStart = ts - bDur * 1000;
-                if (bStart > 0 && ts > bStart) {
-                    (rawBreaksByUser[em] = rawBreaksByUser[em] || []).push({ start: bStart, end: ts });
-                }
-            }
-        });
-        const mergedBreaksByUser = {};
-        Object.keys(rawBreaksByUser).forEach(em => {
-            const sorted = rawBreaksByUser[em].sort((a, b) => a.start - b.start);
-            const merged = [];
-            sorted.forEach(b => {
-                if (!merged.length || b.start >= merged[merged.length - 1].end) merged.push({ start: b.start, end: b.end });
-                else merged[merged.length - 1].end = Math.max(merged[merged.length - 1].end, b.end);
-            });
-            mergedBreaksByUser[em] = merged;
-        });
-
-        const userLogs = isAll ? allLogs : allLogs.filter(matchesTargetEmployee);
-
-        function buildNormalizedPeriodLogs(rawList, pFrom, pTo) {
-            // 1. Exclude breaks, parse timestamps, filter to period intersection
-            const candidates = [];
-            const seenExact = new Set();
-            rawList.forEach(l => {
-                if (!l) return;
-                const rawTid = String(l.taskId || '').trim().toLowerCase();
-                const rawDesc = String(l.taskDesc || l.taskName || '').toLowerCase();
-                if (l.isBreak || l.type === 'break' || rawTid.startsWith('break') || rawDesc === 'break') return;
-                const start = Engine.parseTimestamp(l.startTime || l.startedAt || l.timestamp);
-                const durSec = getLogDurationSec(l);
-                const end = Engine.parseTimestamp(l.endTime || l.completedAt) || (start ? start + durSec * 1000 : 0);
-                if (!start && !end) return;
-                const s = start || end;
-                const e = Math.max(s, end || s);
-                if (e < pFrom || s > pTo) return;
-                const em = (l.userId || l.email || l.userEmail || '').toLowerCase().trim();
-                const dedupKey = l.id || `${rawTid || rawDesc}_${s}_${em}`;
-                if (seenExact.has(dedupKey)) return;
-                seenExact.add(dedupKey);
-                candidates.push(Object.assign({}, l, { _em: em, _tid: rawTid, _s: s, _e: e, _dur: durSec }));
-            });
-
-            // 2. Deduplicate <5s cumulative repeats accurately
-            candidates.sort((a, b) => a._em.localeCompare(b._em) || a._tid.localeCompare(b._tid) || (a._s - b._s) || (a._e - b._e));
-            const clean = [];
-            let lastKey = '';
-            let lastCumSec = 0;
-            let lastStart = 0;
-            let lastEnd = 0;
-            for (const cur of candidates) {
-                const gk = `${cur._em}|${cur._tid}`;
-                if (gk === lastKey && Math.abs(cur._s - lastStart) < 5000) {
-                    if (cur._dur > lastCumSec) {
-                        const segSec = cur._dur - lastCumSec;
-                        clean.push(Object.assign({}, cur, { _s: lastEnd || cur._s, _dur: segSec, startTime: lastEnd || cur._s, durationSeconds: segSec }));
-                        lastCumSec = cur._dur;
-                        lastEnd = cur._e || lastEnd;
-                    }
-                } else {
-                    clean.push(cur);
-                    lastKey = gk;
-                    lastCumSec = cur._dur;
-                    lastStart = cur._s;
-                    lastEnd = cur._e;
-                }
-            }
-
-            // 3. Ghost filter, check-in clamping, and [pFrom, pTo] clamping
-            const clamped = [];
-            clean.forEach(l => {
-                let s = l._s;
-                let e = l._e;
-                const dStr = Engine.formatLocalDate(new Date(s));
-                const chk = firstCheckInMap[`${l._em}|${dStr}`];
-                if (chk) {
-                    if (new Date(chk).getHours() >= 8 && new Date(s).getHours() <= 6) return;
-                    if (s < chk) {
-                        if (e <= chk) return;
-                        s = chk;
-                    }
-                }
-                s = Math.max(s, pFrom);
-                e = Math.min(e, pTo);
-                if (e <= s) return;
-                const maxSpanSec = Math.floor((e - s) / 1000);
-                clamped.push(Object.assign({}, l, { _s: s, _e: e, _dur: Math.min(l._dur || maxSpanSec, maxSpanSec), startTime: s, endTime: e }));
-            });
-
-            // 4. Trim overlaps & deduct merged breaks per user
-            const byUser = {};
-            clamped.forEach(l => (byUser[l._em] = byUser[l._em] || []).push(l));
-            const out = [];
-            Object.entries(byUser).forEach(([em, list]) => {
-                list.sort((a, b) => a._s - b._s || a._e - b._e);
-                let cursor = 0;
-                const uBreaks = mergedBreaksByUser[em] || [];
-                list.forEach(l => {
-                    const effStart = cursor ? Math.max(l._s, cursor) : l._s;
-                    cursor = Math.max(cursor, l._e);
-                    if (effStart >= l._e) {
-                        out.push(Object.assign({}, l, { durationSeconds: 0 }));
-                        return;
-                    }
-                    let netSec = Math.min(l._dur, Math.floor((l._e - effStart) / 1000));
-                    let breakOverlap = 0;
-                    uBreaks.forEach(b => {
-                        if (b.end > effStart && b.start < l._e) {
-                            breakOverlap += Math.floor((Math.min(l._e, b.end) - Math.max(effStart, b.start)) / 1000);
-                        }
-                    });
-                    netSec = Math.max(0, netSec - breakOverlap);
-                    out.push(Object.assign({}, l, { startTime: effStart, endTime: l._e, durationSeconds: netSec }));
-                });
-            });
-            return out;
-        }
-
-        const periodLogs = buildNormalizedPeriodLogs(userLogs, period.fromTs, period.toTs);
-
-        // Task sessions map: taskId -> logs (case-insensitive)
+        const shared = model.scorecard.summary;
+        const asLog = entry => ({ ...allLogs[entry.idx], id: entry.id, taskId: entry.taskId, taskDesc: entry.description,
+            userId: entry.email, userName: entry.employee, client: entry.client, category: entry.category,
+            startTime: entry.start || undefined, endTime: entry.end || undefined, startedAt: undefined, completedAt: undefined, timestamp: undefined, durationSeconds: entry.seconds,
+            isAggregate: entry.entryType !== 'Session', reportDate: entry.date, remarks: entry.remarks });
+        const periodLogs = model.entries.map(asLog);
         const taskLogsMap = new Map();
         periodLogs.forEach(log => {
-            const tId = String(log.taskId || 'general').trim().toLowerCase();
-            if (!taskLogsMap.has(tId)) taskLogsMap.set(tId, []);
-            taskLogsMap.get(tId).push(log);
+            const key = R.contributionKey(log.userId, log.taskId);
+            if (!taskLogsMap.has(key)) taskLogsMap.set(key, []);
+            taskLogsMap.get(key).push(log);
         });
-
-        // Auto-fetch missing historical space key (e.g. OCT) in the background if tasks not in memory
-        const repMonth = period.fromDate.getMonth() + 1; // 1-12
-        const repYear = period.fromDate.getFullYear();
-        if (repMonth === 10 && repYear === 2026 && typeof maybeFetchHistoricalSpaceKey === 'function') {
-            maybeFetchHistoricalSpaceKey('OCT');
-        }
-
-        // UNIFIED TASK CANDIDATE POOL:
-        // 1. Tasks assigned to or matched with the employee in allTasks
-        // 2. PLUS any task the employee worked on during this period (from periodLogs)!
-        // If a task was worked on by this employee, IT MUST BE INCLUDED IN THE REPORT.
-        // If the Jira task is not in memory, we synthesize a complete task record from the logged session.
-        const taskByIdMap = new Map();
-        allTasks.forEach(t => {
-            if (t && t.id) taskByIdMap.set(String(t.id).trim().toLowerCase(), t);
-        });
-
-        const candidateUserTasks = [...userTasks];
-        const candidateTaskIds = new Set(candidateUserTasks.map(t => String(t.id).trim().toLowerCase()));
-
-        periodLogs.forEach(log => {
-            const tId = String(log.taskId || '').trim();
-            if (!tId || tId.toLowerCase() === 'general' || tId.toLowerCase() === 'undefined' || tId.toLowerCase() === 'null') return;
-            const tIdLower = tId.toLowerCase();
-            if (!candidateTaskIds.has(tIdLower)) {
-                if (taskByIdMap.has(tIdLower)) {
-                    candidateUserTasks.push(taskByIdMap.get(tIdLower));
-                    candidateTaskIds.add(tIdLower);
-                } else {
-                    const isInternal = tId.startsWith('M-') || /^[A-Z]{3,4}-\d{2}-\d+$/i.test(tId) || (typeof window.isInternalTaskId === 'function' && window.isInternalTaskId(tId)) || log.taskType === 'internal';
-                    const dashIdx = tId.indexOf('-');
-                    const pKey = dashIdx !== -1 ? tId.substring(0, dashIdx).toUpperCase() : '';
-                    const syntheticTask = {
-                        id: tId,
-                        desc: log.taskDesc || log.taskTitle || log.title || tId,
-                        client: log.client || 'Client',
-                        status: log.status || 'Done',
-                        priority: log.priority || 'Medium',
-                        assignee: employeeProfile.name,
-                        assigneeEmail: employeeProfile.email,
-                        manual: isInternal,
-                        taskType: isInternal ? 'internal' : 'jira',
-                        project: pKey || (repMonth === 10 ? 'OCT' : (repMonth === 11 ? 'NOV' : '')),
-                        isSyntheticFromLog: true
-                    };
-                    candidateUserTasks.push(syntheticTask);
-                    candidateTaskIds.add(tIdLower);
-                }
-            }
-        });
-
-        // Include live timer if logged-in user is viewing their own current month report
-        const isCurrentPeriod = (period.fromTs <= Date.now() && Date.now() <= period.toTs);
-        const isSelf = window.currentUser && String(window.currentUser.email || '').toLowerCase() === normalizedTarget;
-        if (isCurrentPeriod && isSelf && window.activeTaskId && !window.taskOnHold && typeof window.taskSeconds === 'number' && window.taskSeconds > 0) {
-            const liveTask = allTasks.find(t => String(t.id).toLowerCase() === String(window.activeTaskId).toLowerCase());
-            const liveLog = {
-                taskId: window.activeTaskId,
-                taskDesc: liveTask?.desc || liveTask?.title || 'Active Live Session',
-                userId: normalizedTarget,
-                userName: employeeProfile.name,
-                startTime: (typeof window.taskStartTime === 'number' && window.taskStartTime > 0) ? window.taskStartTime : (Date.now() - window.taskSeconds * 1000),
-                endTime: Date.now(),
-                durationSeconds: window.taskSeconds,
-                isLive: true
-            };
-            periodLogs.push(liveLog);
-            const liveTId = String(window.activeTaskId).trim().toLowerCase();
-            if (!taskLogsMap.has(liveTId)) taskLogsMap.set(liveTId, []);
-            taskLogsMap.get(liveTId).push(liveLog);
-        }
-
-        // Filter tasks that are relevant to this month:
-        const mappings = (typeof window.getRegisteredProjectKeys === 'function' ? window.jiraProjectMappings : null) || [];
-
-        // Determine if there is at least one space-key mapping registered for the reporting month.
-        const hasMappingForMonth = mappings.some(m => {
-            const matchesMonth = Number(m.month) === repMonth;
-            const matchesYear = m.year === 'all' || !m.year || Number(m.year) === repYear;
-            return matchesMonth && matchesYear;
-        }) || (repMonth === 11 && repYear === 2026) || (repMonth === 10 && repYear === 2026);
-
-        const isCustomRange = MMR.dateMode === 'custom_range' && period.statusText === 'Custom Range Period';
-
-        const relevantTasks = candidateUserTasks.filter(t => {
-            const tId = String(t.id || '').toUpperCase().trim();
-            const dashIdx = tId.indexOf('-');
-            const pKey = t.project ? String(t.project).toUpperCase().trim() : (dashIdx !== -1 ? tId.substring(0, dashIdx) : '');
-
-            // 1. Is this task's space key mapped to the reporting month?
-            let isSpaceKeyMonth = false;
-            if (pKey) {
-                const mapEntry = mappings.find(m => String(m.projectKey).toUpperCase() === pKey);
-                if (mapEntry) {
-                    const matchesMonth = Number(mapEntry.month) === repMonth;
-                    const matchesYear = mapEntry.year === 'all' || !mapEntry.year || Number(mapEntry.year) === repYear;
-                    isSpaceKeyMonth = matchesMonth && matchesYear;
-                } else if (pKey === 'NOV' && repMonth === 11 && repYear === 2026) {
-                    isSpaceKeyMonth = true;
-                } else if (pKey === 'OCT' && repMonth === 10 && repYear === 2026) {
-                    isSpaceKeyMonth = true;
-                }
-            }
-
-            let cTs = Engine.parseTimestamp(t.createdAt || t.created);
-            if (!cTs && typeof t.id === 'string' && /^M-\d{12,14}$/.test(t.id)) {
-                const rawMs = parseInt(t.id.replace('M-', ''), 10);
-                if (!isNaN(rawMs) && rawMs > 1600000000000 && rawMs < 2500000000000) {
-                    cTs = rawMs;
-                }
-            }
-            const uTs = Engine.parseTimestamp(t.updatedAt || t.updated);
-            const compTs = Engine.parseTimestamp(t.completedAt || t.lastCompletedDate);
-            const dTs = Engine.parseTimestamp(t.dueDate || t.duedate);
-            const postTs = Engine.parseTimestamp(t.postDate);
-            const hasLogsInPeriod = taskLogsMap.has(String(t.id).trim().toLowerCase());
-
-            const isDone = typeof window.isCompletedTask === 'function'
-                ? window.isCompletedTask(t.status)
-                : (typeof window.isDone === 'function' ? window.isDone(t.status) : Engine.isCompletedStatus(t.status));
-
-            const inRange = (cTs >= period.fromTs && cTs <= period.toTs) ||
-                (uTs >= period.fromTs && uTs <= period.toTs) ||
-                (compTs >= period.fromTs && compTs <= period.toTs) ||
-                (dTs >= period.fromTs && dTs <= period.toTs) ||
-                (postTs >= period.fromTs && postTs <= period.toTs);
-
-            const isInternal = isInternalFn(t);
-
-            // Custom date range (e.g. a single day): list only tasks with real activity in that
-            // range – time logged or completed. The month-level rules below (whole Jira space key,
-            // open backlog) would otherwise list tasks nobody worked on in the selected dates.
-            if (isCustomRange) {
-                return hasLogsInPeriod || (isDone && compTs >= period.fromTs && compTs <= period.toTs);
-            }
-
-            if (isInternal) {
-                // If the employee logged time on this internal task in this month, it belongs to this report!
-                if (hasLogsInPeriod) return true;
-                if (isDone) {
-                    return (compTs >= period.fromTs && compTs <= period.toTs) ||
-                        (dTs >= period.fromTs && dTs <= period.toTs);
-                }
-                const createdBeforeOrInPeriod = (!cTs || cTs <= period.toTs);
-                const dueInOrBeforePeriod = (!dTs || dTs <= period.toTs);
-                return (createdBeforeOrInPeriod && dueInOrBeforePeriod) || inRange;
-            }
-
-            // Jira Tasks:
-            // 1. If the employee worked on this task during this period (has logs in period):
-            // It MUST be included in the report! Real work performed during this month must be represented.
-            if (hasLogsInPeriod) {
-                return true;
-            }
-
-            // 2. If space-key mapping exists for this month and this task has a project space key:
-            // Enforce that it belongs to this month's space key (prevents cross-month ticket leakage such as NOV tasks appearing in October)
-            if (pKey && hasMappingForMonth) {
-                return isSpaceKeyMonth;
-            }
-
-            // 3. If the task was completed or due within this reporting period:
-            if ((compTs >= period.fromTs && compTs <= period.toTs) || (dTs >= period.fromTs && dTs <= period.toTs)) {
-                return true;
-            }
-
-            // 4. Fallback: date range
-            return inRange;
-        });
+        const relevantTasks = model.taskDetails;
+        const timeOnlyTasks = [];
+        const isInternalFn = t => t.reportInternal === true;
+        // Historical Jira space-key data may still be requested when missing.
+        if (period.fromDate.getMonth() === 9 && period.fromDate.getFullYear() === 2026) maybeFetchHistoricalSpaceKey('OCT');
 
         // Separate Jira and Internal
         const jiraTasks = [];
         const internalTasks = [];
 
-        // QC Performance Data Lookups
-        const allQc = Array.isArray(window.allQcReports) ? window.allQcReports : (Array.isArray(window.qcReports) ? window.qcReports : ((typeof allQcReports !== 'undefined' && Array.isArray(allQcReports)) ? allQcReports : []));
-        const userTaskIds = new Set();
-        userTasks.forEach(t => {
-            if (t.id) {
-                userTaskIds.add(String(t.id));
-                userTaskIds.add(String(t.id).toUpperCase());
-                userTaskIds.add(String(t.id).toLowerCase());
-            }
-        });
-
-        function isQcReportFailed(r) {
-            if (!r) return false;
-            const action = String(r.actionStatus || r.status || r.action || r.newStatus || '').toLowerCase();
-            if (action.includes('rework') || action.includes('reject') || action.includes('fail')) return true;
-            const mistakeCount = Array.isArray(r.mistakeItems) ? r.mistakeItems.length : (r.mistakeItems ? 1 : 0);
-            if (mistakeCount > 0) return true;
-            if (typeof r.qcScore === 'number' && r.qcScore < 75) return true;
-            return false;
-        }
-
         const multiRoleProfile = isAll ? null : getMultiRoleProfile(normalizedTarget);
 
         relevantTasks.forEach(t => {
-            const tLogs = taskLogsMap.get(String(t.id).trim().toLowerCase()) || [];
-            const taskTotalTimeSec = tLogs.reduce((acc, l) => acc + getLogDurationSec(l), 0);
-            const sessionCount = tLogs.length;
+            const tLogs = taskLogsMap.get(t.reportKey) || [];
+            const taskTotalTimeSec = t.reportSeconds;
+            const sessionCount = t.reportSessions;
 
-            const isDone = typeof window.isCompletedTask === 'function'
-                ? window.isCompletedTask(t.status)
-                : (typeof window.isDone === 'function' ? window.isDone(t.status) : Engine.isCompletedStatus(t.status));
-
-            const taskQcReports = allQc.filter(r => String(r.taskId || '').toLowerCase() === String(t.id || '').toLowerCase());
-            const qcReworkRounds = taskQcReports.filter(isQcReportFailed).length;
-            const isCurrentlyRework = (typeof window.isReworkStatus === 'function')
-                ? window.isReworkStatus(t.status)
-                : (String(t.status || '').toLowerCase().includes('rework') || String(t.status || '').toLowerCase().includes('correction'));
-            const calculatedReworkCount = Math.max(Number(t.reworkCount) || 0, qcReworkRounds, isCurrentlyRework ? 1 : 0);
+            const isDone = t.reportCompleted === true;
+            const calculatedReworkCount = t.reportReworkCount || 0;
             const isRework = calculatedReworkCount > 0;
-            const isProgress = Engine.isInProgressStatus(t.status);
+            const isProgress = t.reportInProgress === true;
 
             // Multi-role employees (e.g. Sneha): type = what they did on the task, from their sessions
             const split = multiRoleProfile ? splitWorkByType(t, tLogs, multiRoleProfile) : null;
 
             const enriched = {
                 ...t,
+                status: t.reportStatus || t.status,
+                client: t.reportClient,
                 derivedTaskType: split ? split.mainType : detectTaskType(t),
                 workTypes: split ? split.workTypes : null,
                 timeByWorkType: split ? split.timeByType : null,
@@ -973,202 +437,69 @@
                 isInProgress: isProgress
             };
 
-            if (isInternalFn(t)) {
+            if (!t.reportCounted) {
+                timeOnlyTasks.push(enriched);
+            } else if (isInternalFn(t)) {
                 internalTasks.push(enriched);
             } else {
                 jiraTasks.push(enriched);
             }
         });
 
-        // 3. Attendance & Breaks Evaluation
-        const rawAttendance = Array.isArray(window.attendanceEvents) ? window.attendanceEvents : ((typeof attendanceEvents !== 'undefined' && Array.isArray(attendanceEvents)) ? attendanceEvents : []);
-        const userAttendance = rawAttendance.filter(e => {
-            if (isAll) return true;
-            return matchesTargetEmployee(e);
-        });
-
-        const periodAttendance = userAttendance.filter(e => {
-            const ts = e.timestamp || (e.date ? Engine.parseTimestamp(e.date) : 0);
-            return ts >= period.fromTs && ts <= period.toTs;
-        });
-
-        // Daily calendar map (YYYY-MM-DD) + per-employee-day map for accurate 'all' aggregation
+        // 3. Attendance and breaks are projected from the shared day-level records.
         const dailyAttendanceMap = {};
-        const perUserDayMap = {}; // "email|YYYY-MM-DD" -> { email, date, checkIns, checkOuts, totalWorkSec, totalBreakSec, workLogs }
-        let totalBreakSeconds = 0;
-        let totalAttendanceSeconds = 0;
-        let lateCheckInCount = 0;
-        let earlyCheckOutCount = 0;
         const breakSessions = [];
-
-        const ensureUserDay = (em, dateStr) => {
-            const k = `${em}|${dateStr}`;
-            if (!perUserDayMap[k]) {
-                perUserDayMap[k] = { email: em, date: dateStr, checkIns: [], checkOuts: [], totalWorkSec: 0, totalBreakSec: 0, workLogs: [] };
-            }
-            return perUserDayMap[k];
-        };
-
-        // Step A: Process attendance events (check-ins, check-outs, breaks)
-        periodAttendance.forEach(evt => {
-            const dateStr = evt.timestamp ? Engine.formatLocalDate(new Date(evt.timestamp)) : (evt.date || '');
-            if (!dateStr) return;
-            const em = (evt.userId || evt.email || '').toLowerCase().trim() || normalizedTarget;
-            const uDay = ensureUserDay(em, dateStr);
-            if (!dailyAttendanceMap[dateStr]) {
-                dailyAttendanceMap[dateStr] = {
-                    date: dateStr,
-                    checkIns: [],
-                    checkOuts: [],
-                    breaks: [],
-                    workLogs: [],
-                    totalWorkSec: 0,
-                    totalBreakSec: 0,
-                    attendanceSec: 0,
-                    status: 'Present' // 'Present', 'Late', 'Half Day', 'Leave', 'Holiday'
-                };
-            }
-
-            const dayObj = dailyAttendanceMap[dateStr];
-            if (evt.type === 'check_in' && evt.timestamp) {
-                dayObj.checkIns.push(evt.timestamp);
-                uDay.checkIns.push(evt.timestamp);
-            } else if (evt.type === 'check_out' && evt.timestamp) {
-                dayObj.checkOuts.push(evt.timestamp);
-                uDay.checkOuts.push(evt.timestamp);
-            } else if (evt.type === 'break_end' && evt.duration) {
-                const bSec = Math.floor(evt.duration / 1000);
-                dayObj.totalBreakSec += bSec;
-                uDay.totalBreakSec += bSec;
-                totalBreakSeconds += bSec;
-                const endTs = evt.timestamp || (Engine.parseTimestamp(dateStr) + bSec * 1000);
-                const bObj = {
-                    date: dateStr,
-                    start: endTs - evt.duration,
-                    end: endTs,
-                    durationSeconds: bSec
-                };
-                dayObj.breaks.push(bObj);
-                breakSessions.push(bObj);
-            }
+        const createDay = date => dailyAttendanceMap[date] || (dailyAttendanceMap[date] = {
+            date, checkIns: [], checkOuts: [], breaks: [], workLogs: [], totalWorkSec: 0, aggregateSec: 0,
+            totalBreakSec: 0, attendanceSec: 0, status: 'Unverified check-in', employeeStatuses: []
         });
-
-        // Step B: Attach logged task sessions to daily attendance
-        periodLogs.forEach(log => {
-            const startTs = Engine.parseTimestamp(log.startTime || log.startedAt || log.timestamp);
-            if (!startTs) return;
-            const durSec = getLogDurationSec(log);
-            const dateStr = Engine.formatLocalDate(new Date(startTs));
-            const em = (log.userId || log.email || log.userEmail || '').toLowerCase().trim() || normalizedTarget;
-            const uDay = ensureUserDay(em, dateStr);
-
-            if (!dailyAttendanceMap[dateStr]) {
-                dailyAttendanceMap[dateStr] = {
-                    date: dateStr,
-                    checkIns: [],
-                    checkOuts: [],
-                    breaks: [],
-                    workLogs: [],
-                    totalWorkSec: 0,
-                    totalBreakSec: 0,
-                    attendanceSec: 0,
-                    status: 'Present',
-                    isSynthetic: true
-                };
+        let earlyCheckOutCount = 0;
+        model.attendance.daily.forEach(row => {
+            const day = createDay(row.date);
+            if (row.firstIn) day.checkIns.push(row.firstIn);
+            if (row.lastOut) day.checkOuts.push(row.lastOut);
+            day.totalBreakSec += row.breakSec;
+            day.attendanceSec += row.workSec;
+            day.employeeStatuses.push(row.status);
+            day.status = isAll ? `${day.employeeStatuses.filter(s => s === 'Present' || s === 'Checked in' || s === 'Missing check-out').length} checked in / ${day.employeeStatuses.length} employee records` : row.status;
+            if (row.late) day.isLate = true;
+            if (row.firstIn && row.lastOut > row.firstIn) {
+                const out = new Date(row.lastOut);
+                if (out.getHours()*60 + out.getMinutes() < 18*60+30) { earlyCheckOutCount++; day.isEarly = true; }
             }
-
-            const dayObj = dailyAttendanceMap[dateStr];
-            dayObj.workLogs.push(log);
-            dayObj.totalWorkSec += durSec;
-            uDay.workLogs.push(log);
-            uDay.totalWorkSec += durSec;
+            row.breaks.forEach(([start,end]) => {
+                const entry = { date: row.date, start, end, durationSeconds: Math.floor((end-start)/1000), employeeEmail: row.email };
+                day.breaks.push(entry); breakSessions.push(entry);
+            });
         });
-
-        // Step C: Evaluate each employee-day individually (firstIn/lastOut, late/early once per employee-day)
-        let presentDaysCount = 0;
-        const todayStr = Engine.formatLocalDate(new Date());
-        Object.values(perUserDayMap).forEach(uDay => {
-            const hasRealCheckIn = uDay.checkIns.length > 0;
-            if (uDay.checkIns.length === 0 && uDay.workLogs.length > 0) {
-                const starts = uDay.workLogs.map(l => Engine.parseTimestamp(l.startTime || l.startedAt || l.timestamp)).filter(Boolean);
-                const ends = uDay.workLogs.map(l => {
-                    const s = Engine.parseTimestamp(l.startTime || l.startedAt || l.timestamp);
-                    const d = getLogDurationSec(l);
-                    return Engine.parseTimestamp(l.endTime || l.completedAt) || (s + d * 1000);
-                }).filter(Boolean);
-                if (starts.length > 0) uDay.checkIns.push(Math.min(...starts));
-                if (ends.length > 0) uDay.checkOuts.push(Math.max(...ends));
-            }
-            uDay.checkIns.sort((a, b) => a - b);
-            uDay.checkOuts.sort((a, b) => a - b);
-            const firstIn = uDay.checkIns[0];
-            const lastOut = uDay.checkOuts[uDay.checkOuts.length - 1];
-            const dayObj = dailyAttendanceMap[uDay.date];
-            if (!firstIn) return;
-
-            presentDaysCount++;
-            const firstInDate = new Date(firstIn);
-            if (hasRealCheckIn && (firstInDate.getHours() * 60 + firstInDate.getMinutes() > 585)) { // > 9:45 AM (aligned with One Report)
-                lateCheckInCount++;
-                if (dayObj) dayObj.isLate = true;
-            }
-            let dayAttSec = 0;
-            if (lastOut && lastOut > firstIn) {
-                const lastOutDate = new Date(lastOut);
-                if (lastOutDate.getHours() < 18 || (lastOutDate.getHours() === 18 && lastOutDate.getMinutes() < 30)) {
-                    earlyCheckOutCount++;
-                    if (dayObj) dayObj.isEarly = true;
-                }
-                dayAttSec = Math.max(uDay.totalWorkSec, Math.max(0, Math.floor((lastOut - firstIn) / 1000) - uDay.totalBreakSec));
-            } else if (uDay.date === todayStr) {
-                dayAttSec = Math.max(uDay.totalWorkSec, Math.max(0, Math.floor((Date.now() - firstIn) / 1000) - uDay.totalBreakSec));
-            }
-            if (dayObj) dayObj.attendanceSec += dayAttSec;
-            totalAttendanceSeconds += dayAttSec;
+        model.dailyWork.forEach(entry => {
+            const day = createDay(entry.date);
+            day.workLogs.push(asLog(entry));
+            day.totalWorkSec += entry.seconds;
+            day.aggregateSec += entry.aggregateSeconds;
         });
-
         Object.values(dailyAttendanceMap).forEach(day => {
-            day.checkIns.sort((a, b) => a - b);
-            day.checkOuts.sort((a, b) => a - b);
+            day.checkIns.sort((a,b) => a-b); day.checkOuts.sort((a,b) => a-b);
+            // A team-wide daily first/last timestamp combines different people and is misleading.
+            if (isAll) { day.checkIns = []; day.checkOuts = []; }
         });
+        let presentDaysCount = shared.presentDays;
+        let totalBreakSeconds = shared.breakSec;
+        let lateCheckInCount = shared.lateArrivals;
 
-        // Calculate work days: for current month, only count days elapsed to date
-        const now = new Date();
-        const isCurrentMonth = period.fromDate <= now && now <= period.toDate;
-        const effectiveEndForAttendance = isCurrentMonth ? new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999) : period.toDate;
-
-        let workingDaysToDate = 0;
-        let totalMonthWorkingDays = 0;
-        const curD = new Date(period.fromDate);
-        while (curD <= period.toDate) {
-            if (curD.getDay() !== 0) { // Sunday = 0
-                totalMonthWorkingDays++;
-                if (curD <= effectiveEndForAttendance) {
-                    workingDaysToDate++;
-                }
-            }
-            curD.setDate(curD.getDate() + 1);
-        }
-
-        // 4. QC Performance Data (Traceable Reviewer Records)
-        const userQcSubmissions = allQc.filter(r => {
-            const ts = Engine.parseTimestamp(r.timestamp || r.date || r.createdAt);
-            if (ts && (ts < period.fromTs || ts > period.toTs)) return false;
-
-            if (typeof window.isQcReportForUser === 'function') {
-                if (window.isQcReportForUser(r, normalizedTarget, userTaskIds)) return true;
-            }
-            const rId = String(r.taskId || '').toLowerCase();
-            return matchesTargetEmployee(r) || (rId && userTaskIds.has(rId));
-        });
-
-        const qcFailed = userQcSubmissions.filter(isQcReportFailed);
-        const qcPassed = userQcSubmissions.filter(r => !isQcReportFailed(r));
+        // The shared engine adjusts scheduled days for holidays, Saturday offs and approved leave.
+        const workingDaysToDate = shared.workingDays;
+        const totalMonthWorkingDays = shared.workingDays;
+        // QC records are scoped and classified by One Report; unknown results are not passes.
+        const userQcSubmissions = model.qc.qualityRows;
+        const qcFailed = userQcSubmissions.filter(r => r.result === 'Fail').map(r => ({ id: r.id, taskId: r.submissionId, taskDesc: r.description, timestamp: r.dateTs, qcUser: r.reviewer, notes: r.failureReason, mistakeItems: [], qcScore: r.score, rating: r.rating }));
+        const qcPassed = userQcSubmissions.filter(r => r.result === 'Pass');
         const qcTotalCount = userQcSubmissions.length;
-        const qcPassPct = qcTotalCount > 0 ? Math.round((qcPassed.length / qcTotalCount) * 100) : null;
-        const qcFailPct = qcTotalCount > 0 ? Math.round((qcFailed.length / qcTotalCount) * 100) : null;
-        const avgQcScore = qcTotalCount > 0 ? Math.round(userQcSubmissions.reduce((sum, r) => sum + (Number(r.qcScore) || 0), 0) / qcTotalCount) : null;
-        const avgQcRating = qcTotalCount > 0 ? (userQcSubmissions.reduce((sum, r) => sum + (Number(r.rating) || 0), 0) / qcTotalCount).toFixed(1) : null;
+        const decidedQcCount = qcPassed.length + qcFailed.length;
+        const qcPassPct = decidedQcCount ? Math.round(qcPassed.length / decidedQcCount * 100) : null;
+        const qcFailPct = decidedQcCount ? Math.round(qcFailed.length / decidedQcCount * 100) : null;
+        const avgQcScore = shared.qcScore;
+        const avgQcRating = shared.qcRating === null ? null : Number(shared.qcRating).toFixed(1);
 
         // Categorize failed submissions
         const failedQcDetails = qcFailed.map(f => {
@@ -1197,8 +528,8 @@
                 failureCategory: cat,
                 reviewerComments: f.notes || 'Please adjust elements per guidelines',
                 requiredCorrections: Array.isArray(f.mistakeItems) && f.mistakeItems.length > 0 ? f.mistakeItems.join('; ') : (f.notes || 'General revisions'),
-                qcScore: f.qcScore || 0,
-                rating: f.rating || 1,
+                qcScore: f.qcScore ?? null,
+                rating: f.rating ?? null,
                 finalResult: 'Rework Required'
             };
         });
@@ -1210,12 +541,12 @@
         const reworkTasks = allCombinedTasks.filter(t => t.isRework || (t.reworkCount && t.reworkCount > 0));
         const totalReworkOccurrences = reworkTasks.reduce((sum, t) => sum + Math.max(1, t.reworkCount || 1), 0);
         const internalQcReworkCount = qcFailed.length;
-        const clientRequestedRevisionsCount = Math.max(0, totalReworkOccurrences - internalQcReworkCount);
+        // Residual rework is unclassified, not proof that a client requested it.
+        const unclassifiedRevisionsCount = Math.max(0, totalReworkOccurrences - internalQcReworkCount);
 
         // 6. Timing & Productivity Totals
-        const totalWorkedSeconds = periodLogs.reduce((sum, l) => sum + getLogDurationSec(l), 0);
-        const effectiveActiveSeconds = totalAttendanceSeconds > 0 ? totalAttendanceSeconds : (totalWorkedSeconds + totalBreakSeconds);
-        const workUtilizationPct = effectiveActiveSeconds > 0 ? Math.min(100, Math.round((totalWorkedSeconds / effectiveActiveSeconds) * 100)) : 0;
+        const totalWorkedSeconds = model.kpis.totalSec;
+        const workUtilizationPct = model.kpis.utilization === null ? null : Math.round(model.kpis.utilization * 100);
         const avgDailyWorkHours = presentDaysCount > 0 ? (totalWorkedSeconds / 3600 / presentDaysCount).toFixed(1) : '0.0';
         const avgDailyBreakMins = presentDaysCount > 0 ? Math.round(totalBreakSeconds / 60 / presentDaysCount) : 0;
 
@@ -1225,90 +556,24 @@
             if (b.durationSeconds > longestBreakSec) longestBreakSec = b.durationSeconds;
         });
 
-        // Delivery score (on-time delivery %)
         const completedDeliverables = allCombinedTasks.filter(t => t.isCompleted);
-        let onTimeCount = 0;
-        completedDeliverables.forEach(t => {
-            const dueTs = Engine.parseTimestamp(t.dueDate || t.duedate);
-            const compTs = Engine.parseTimestamp(t.completedAt || t.lastCompletedDate || t.updatedAt);
-            if (dueTs > 0 && compTs > 0) {
-                if (compTs <= (dueTs + 86399999)) onTimeCount++;
-            } else {
-                onTimeCount++; // if no due date specified, consider on-time
-            }
-        });
-        const deliveryScorePct = completedDeliverables.length > 0 ? Math.round((onTimeCount / completedDeliverables.length) * 100) : 100;
-
-        // 7. Previous Period Comparison (Deltas) — uses the exact same normalization rules
-        const prevLogs = buildNormalizedPeriodLogs(userLogs, period.prevFromTs, period.prevToTs);
-        const prevWorkedSec = prevLogs.reduce((sum, l) => sum + getLogDurationSec(l), 0);
-        const prevCompletedCount = userTasks.filter(t => {
-            const compTs = Engine.parseTimestamp(t.completedAt || t.lastCompletedDate);
-            return compTs >= period.prevFromTs && compTs <= period.prevToTs;
-        }).length;
-
-        const deltaWorkPct = prevWorkedSec > 0 ? Math.round(((totalWorkedSeconds - prevWorkedSec) / prevWorkedSec) * 100) : null;
-        const deltaCompleted = prevCompletedCount > 0 ? (completedDeliverables.length - prevCompletedCount) : null;
+        const deliveryScorePct = shared.deliveryScore;
+        const { prevLoggedSec: prevWorkedSec, prevCompleted: prevCompletedCount, deltaWorkPct, deltaCompleted } = shared.comparison;
 
         // 8. Shoot & Video Production Tracking (Ajith, Immanuel & Production Team)
-        const shootTasks = allCombinedTasks.filter(t => {
-            if (t.shootPlan === true || t.shootGroupId) return true;
-            const tId = String(t.id || '').toUpperCase();
-            if (tId.includes('SHOOT')) return true;
-            const d = (t.desc || t.title || '').toLowerCase();
-            const s = (t.status || '').toLowerCase();
-            const act = (t.activity || '').toLowerCase();
-            const cat = (t.category || '').toLowerCase();
-            return d.includes('shoot') || s.includes('shoot') || act.includes('shoot') || cat.includes('shoot');
-        });
-
-        // Also check if any periodLogs have shoot activity
-        const shootLogs = periodLogs.filter(l => {
-            const act = (l.activity || '').toLowerCase();
-            const d = (l.taskDesc || l.taskTitle || '').toLowerCase();
-            return act.includes('shoot') || d.includes('shoot');
-        });
-        const shootTaskIdsFromLogs = new Set(shootLogs.map(l => String(l.taskId || '').toLowerCase()));
-        
-        shootTaskIdsFromLogs.forEach(id => {
-            if (!id || id === 'general') return;
-            if (!shootTasks.some(t => String(t.id).toLowerCase() === id)) {
-                const match = allCombinedTasks.find(t => String(t.id).toLowerCase() === id);
-                if (match) shootTasks.push(match);
-            }
-        });
-
-        let totalShootSeconds = 0;
-        const shootList = shootTasks.map(t => {
-            const tLogs = taskLogsMap.get(String(t.id).trim().toLowerCase()) || [];
-            const tSec = tLogs.reduce((acc, l) => acc + getLogDurationSec(l), 0);
-            totalShootSeconds += tSec;
-
-            // Classify shoot type
-            const titleLow = (t.desc || t.title || '').toLowerCase();
-            const notesLow = (t.notes || '').toLowerCase();
-            const combinedText = `${titleLow} ${notesLow}`;
+        const totalShootSeconds = model.shoots.productionSeconds;
+        const shootList = model.shoots.rows.map(r => {
+            const combinedText = String(r.title || '').toLowerCase();
             let shootType = 'Video Shoot';
             if (combinedText.includes('product') || combinedText.includes('photo')) shootType = 'Product Photography';
             else if (combinedText.includes('promo') || combinedText.includes('brand')) shootType = 'Promotional Shoot';
             else if (combinedText.includes('outdoor') || combinedText.includes('site') || combinedText.includes('field')) shootType = 'Outdoor Shoot';
             else if (combinedText.includes('setup') || combinedText.includes('studio')) shootType = 'Studio Setup';
             else if (combinedText.includes('support') || combinedText.includes('assist')) shootType = 'Production Support';
-
-            return {
-                id: t.id,
-                shootGroupId: t.shootGroupId || t.id,
-                client: t.client || 'Client Shoot',
-                title: t.desc || t.title || 'Production Shoot',
-                date: t.duedate || t.dueDate || formatDateStr(t.createdAt),
-                shootTime: t.shootTime || '',
-                shootType,
-                team: t.assignees || [t.assignee || employeeProfile.name],
-                durationSec: tSec,
-                formattedTime: formatHoursMinutes(tSec),
-                status: t.status || 'Shoot Planned',
-                isCompleted: t.isCompleted || (t.status || '').toLowerCase().includes('completed')
-            };
+            return { id: r.taskIds?.join(', ') || r.shootId, shootGroupId: r.shootId, client: r.client, title: r.title,
+                date: r.date, shootTime: '', shootType, team: [r.assignees], durationSec: r.productionSeconds || 0,
+                wallSeconds: r.shootSeconds, formattedTime: formatHoursMinutes(r.productionSeconds || 0), status: r.status,
+                isCompleted: r.completed === true };
         });
 
         const completedShoots = shootList.filter(s => s.isCompleted);
@@ -1338,38 +603,13 @@
             other: { name: 'Other Production Activities', sec: 0, sessions: 0, tasks: new Set() }
         };
 
-        periodLogs.forEach(log => {
-            const dur = getLogDurationSec(log);
-            const act = (log.activity || '').toLowerCase();
-            const desc = (log.taskDesc || log.taskTitle || log.title || '').toLowerCase();
-            const text = `${act} ${desc}`;
-            const tId = String(log.taskId || 'general');
-
-            if (text.includes('content') || text.includes('copy') || text.includes('script') || text.includes('caption') || text.includes('article') || text.includes('blog') || text.includes('writing')) {
-                activityMap.contentWriting.sec += dur;
-                activityMap.contentWriting.sessions++;
-                activityMap.contentWriting.tasks.add(tId);
-            } else if (text.includes('qc') || text.includes('quality') || text.includes('proofreading') || text.includes('audit') || text.includes('review') || text.includes('inspection')) {
-                activityMap.qcReview.sec += dur;
-                activityMap.qcReview.sessions++;
-                activityMap.qcReview.tasks.add(tId);
-            } else if (text.includes('video') || text.includes('editing') || text.includes('reel') || text.includes('shoot') || text.includes('render') || text.includes('audio') || text.includes('footage') || text.includes('animation')) {
-                activityMap.videoProduction.sec += dur;
-                activityMap.videoProduction.sessions++;
-                activityMap.videoProduction.tasks.add(tId);
-            } else if (text.includes('design') || text.includes('poster') || text.includes('banner') || text.includes('thumbnail') || text.includes('flyer') || text.includes('creative') || text.includes('photoshop') || text.includes('illustrator')) {
-                activityMap.graphicDesign.sec += dur;
-                activityMap.graphicDesign.sessions++;
-                activityMap.graphicDesign.tasks.add(tId);
-            } else if (text.includes('meeting') || text.includes('sync') || text.includes('admin') || text.includes('training') || text.includes('call') || text.includes('discussion')) {
-                activityMap.adminMeetings.sec += dur;
-                activityMap.adminMeetings.sessions++;
-                activityMap.adminMeetings.tasks.add(tId);
-            } else {
-                activityMap.other.sec += dur;
-                activityMap.other.sessions++;
-                activityMap.other.tasks.add(tId);
-            }
+        const activityByCategory = { 'Content Writing': 'contentWriting', 'QC Review': 'qcReview', 'Shoot': 'videoProduction',
+            'Video Editing': 'videoProduction', 'Design': 'graphicDesign', 'Meetings & Reporting': 'adminMeetings', 'Learning': 'adminMeetings' };
+        model.entries.forEach(entry => {
+            const a = activityMap[activityByCategory[entry.category] || 'other'];
+            a.sec += entry.seconds;
+            a.sessions += entry.entryType === 'Session' ? 1 : 0;
+            a.tasks.add(R.contributionKey(entry.email, entry.taskId));
         });
 
         const activityBreakdown = Object.entries(activityMap).map(([key, a]) => {
@@ -1387,25 +627,41 @@
             };
         }).filter(a => a.seconds > 0 || (employeeProfile.designation.toLowerCase().includes('content') && (a.key === 'contentWriting' || a.key === 'qcReview')));
 
+        const taskByKey = new Map([...allCombinedTasks, ...timeOnlyTasks].map(t => [t.reportKey, t]));
+        const clientTiming = model.clientDetails.map(c => ({ ...c, tasks: c.tasks.map(slice => {
+            const t = taskByKey.get(slice.reportKey);
+            return { ...t, ...slice, reworkCount: slice.reportCounted ? t.reworkCount : 0 };
+        }) }));
         return {
             period,
+            notes: model.notes,
+            reconciliation: model.reconciliation,
+            clientTiming,
+            activeClients: model.kpis.activeClients,
+            timeOnlyTasks,
             employee: employeeProfile,
             kpis: {
-                totalAssigned: allCombinedTasks.length,
-                jiraAssigned: jiraTasks.length,
-                internalAssigned: internalTasks.length,
+                totalAssigned: shared.totalAssigned,
+                jiraAssigned: shared.jiraAssigned,
+                internalAssigned: shared.internalAssigned,
                 workedTasks: workedTasks.length,
                 unstartedTasks: unstartedTasks.length,
-                completed: completedDeliverables.length,
-                pending: allCombinedTasks.filter(t => !t.isCompleted).length,
-                inProgress: allCombinedTasks.filter(t => t.isInProgress).length,
-                rework: reworkTasks.length,
+                completed: shared.completed,
+                pending: shared.pending,
+                inProgress: shared.inProgress,
+                rework: shared.rework,
                 totalWorkedSeconds,
                 totalWorkingHours: (totalWorkedSeconds / 3600).toFixed(1),
                 attendanceDays: presentDaysCount,
                 totalWorkingDays: totalMonthWorkingDays,
                 workingDaysToDate: workingDaysToDate,
-                absentDays: Math.max(0, workingDaysToDate - presentDaysCount),
+                absentDays: shared.absentDays,
+                leaveDays: model.team.some(t => t.leaveDays === null) ? null : model.team.reduce((sum, t) => sum + t.leaveDays, 0),
+                officialHolidayDays: model.team.reduce((sum, t) => sum + t.officialLeaveDays, 0),
+                saturdayOffDays: model.team.reduce((sum, t) => sum + t.saturdayOffDays, 0),
+                capacitySeconds: model.kpis.capacitySec,
+                historicalAggregateEntries: model.kpis.aggregateEntries,
+                missingCheckout: model.attendance.rows.reduce((sum, t) => sum + t.missingCheckout, 0),
                 totalBreakSeconds,
                 totalBreakFormatted: formatHoursMinutes(totalBreakSeconds),
                 qcScore: avgQcScore,
@@ -1431,13 +687,15 @@
             allTasks: allCombinedTasks,
             workedTasks,
             unstartedTasks,
-            timingTasks: workedTasks,
+            timingTasks: [...workedTasks, ...timeOnlyTasks],
             taskLogsMap,
             periodLogs,
             dailyAttendanceMap,
             breakSessions,
             shoot: shootReport,
             activityBreakdown,
+            development: model.development,
+            decisionSupport: model.decisionSupport,
             qc: {
                 totalSubmissions: qcTotalCount,
                 passedCount: qcPassed.length,
@@ -1452,7 +710,7 @@
                 totalTasks: reworkTasks.length,
                 totalOccurrences: totalReworkOccurrences,
                 internalQcRework: internalQcReworkCount,
-                clientRevisions: clientRequestedRevisionsCount,
+                unclassifiedRevisions: unclassifiedRevisionsCount,
                 reworkTaskList: reworkTasks
             }
         };
@@ -1474,7 +732,7 @@
                 type: 'win',
                 category: 'Task Delivery',
                 title: 'Strong Output & Completion Rhythm',
-                message: `${empName}, you completed ${k.completed} deliverable${k.completed === 1 ? '' : 's'} this month with an outstanding ${k.deliveryScore}% on-time delivery rate.`
+                message: `${empName}, you completed ${k.completed} deliverable${k.completed === 1 ? '' : 's'} this month with ${k.deliveryScore === null ? "no verifiable" : k.deliveryScore + "%"} on-time delivery performance.`
             });
         } else if (k.totalWorkedSeconds > 0) {
             insights.push({
@@ -1502,11 +760,12 @@
                 insights.push({
                     type: 'win',
                     category: 'Quality Excellence',
-                    title: 'High First-Pass Quality Score',
+                    title: 'High Recorded QC Pass Rate',
                     message: `Your QC pass rate was ${data.qc.passPct}% across ${data.qc.totalSubmissions} evaluated deliverables with an average rating of ${data.qc.avgRating}/5.0.`
                 });
             } else {
-                const topMistake = data.qc.failedDetails.length > 0 ? data.qc.failedDetails[0].failureCategory : 'guideline compliance';
+                const counts = data.qc.failedDetails.reduce((acc, f) => (acc[f.failureCategory] = (acc[f.failureCategory] || 0) + 1, acc), {});
+                const topMistake = Object.keys(counts).sort((a,b) => counts[b]-counts[a])[0] || 'No classified correction reason';
                 insights.push({
                     type: 'attention',
                     category: 'Quality Optimization',
@@ -1518,8 +777,8 @@
             insights.push({
                 type: 'neutral',
                 category: 'Quality Status',
-                title: 'Self-Verified Deliverables',
-                message: `No external QC evaluation rounds were recorded during this period; deliverable quality was maintained through direct workflow execution.`
+                title: 'No Recorded QC Evaluation',
+                message: `No QC evaluations were recorded during this period; quality cannot be assessed from this data.`
             });
         }
 
@@ -1530,7 +789,7 @@
                 type: k.lateCheckIns <= 2 ? 'win' : 'attention',
                 category: 'Attendance & Routine',
                 title: 'Operational Consistency',
-                message: `Present for ${k.attendanceDays} of ${k.totalWorkingDays} company working days${lateNote}. You maintained a work utilization rate of ${k.utilizationPct}%.`
+                message: `Present for ${k.attendanceDays} of ${k.totalWorkingDays} company working days${lateNote}. You maintained a work utilization rate of ${k.utilizationPct === null ? "N/A" : k.utilizationPct + "%"}.`
             });
         }
 
@@ -1541,7 +800,7 @@
                 type: k.comparison.deltaWorkPct >= 0 ? 'win' : 'neutral',
                 category: 'Monthly Trajectory',
                 title: 'Month-over-Month Velocity',
-                message: `Compared to the previous month, total logged working hours shifted by ${sign}${k.comparison.deltaWorkPct}%, reflecting your dynamic operational capacity.`
+                message: `Compared to the equivalent previous period, total logged working hours shifted by ${sign}${k.comparison.deltaWorkPct}%, reflecting your dynamic operational capacity.`
             });
         }
 
@@ -1565,6 +824,28 @@
                     category: 'Role Specialization',
                     title: 'Content Writing & Quality Distribution',
                     message: `You maintained a dual focus across Content Writing (${writing.formattedTime}, ${writing.pct}%) and QC Quality Review (${qc.formattedTime}, ${qc.pct}%), ensuring comprehensive editorial integrity.`
+                });
+            }
+        }
+
+        // 8. Employee Development & Learning Growth
+        const dev = data.development;
+        const devRow = dev && Array.isArray(dev.rows)
+            ? (dev.rows.length === 1 ? dev.rows[0] : dev.rows.find(r => r.email === data.employee?.email))
+            : null;
+        if (devRow) {
+            insights.push({
+                type: devRow.learningHours >= 2 ? 'win' : 'info',
+                category: 'Learning & Upskilling',
+                title: `Skill Breadth: ${devRow.skillBreadth} Active Categories (${devRow.learningHours}h Learning)`,
+                message: `Primary focus: ${devRow.primarySkill}. ${devRow.firstTimeRightPct !== null ? `First-time-right rate is ${devRow.firstTimeRightPct}%. ` : ''}${devRow.coachingTips[0] || ''}`
+            });
+            if (devRow.topMistakes && devRow.topMistakes.length > 0) {
+                insights.push({
+                    type: 'attention',
+                    category: 'Targeted Coaching',
+                    title: `Top QC Improvement Area: ${devRow.topMistakes[0].mistake}`,
+                    message: `Flagged ${devRow.topMistakes[0].count} time${devRow.topMistakes[0].count === 1 ? '' : 's'} in QC reviews this period. Focusing a pre-submission check on this item will directly boost your first-time-right rate.`
                 });
             }
         }
@@ -1730,15 +1011,14 @@
             MMR.charts.reworkTrend = new Chart(reworkTrendCtx, {
                 type: 'bar',
                 data: {
-                    labels: ['First-Time Approved', 'Internal QC Rework', 'Client Revisions'],
+                    labels: ['Recorded QC Rejections', 'Other / Unclassified Rework'],
                     datasets: [{
                         label: 'Count',
                         data: [
-                            Math.max(0, data.kpis.completed - data.rework.totalTasks),
                             data.rework.internalQcRework,
-                            data.rework.clientRevisions
+                            data.rework.unclassifiedRevisions
                         ],
-                        backgroundColor: ['#10b981', '#f59e0b', '#8b5cf6'],
+                        backgroundColor: ['#f59e0b', '#8b5cf6'],
                         borderRadius: 6
                     }]
                 },
@@ -1878,10 +1158,12 @@
 
     function renderMyMonthlyReport() {
         // Ensure RBAC user dropdown is updated and visible for Admin immediately
+        window.OneReport?.loadCalendarData?.();
         updateRbacUserSelector();
 
         const targetEmail = getAuthorizedUserEmail();
         if (!targetEmail) {
+            MMR.cachedReportData = null;
             console.warn('[MyMonthlyReport] User email not authenticated');
             return;
         }
@@ -1952,24 +1234,24 @@
             { id: 'total-assigned', label: 'Total Assigned Tasks', val: k.totalAssigned, sub: `${k.jiraAssigned} Jira + ${k.internalAssigned} Internal`, icon: 'solar:clipboard-list-bold-duotone', color: 'text-purple-600 bg-purple-50' },
             { id: 'jira-assigned', label: 'Jira Assigned Tasks', val: k.jiraAssigned, sub: 'Client deliverables', icon: 'solar:widget-bold-duotone', color: 'text-indigo-600 bg-indigo-50' },
             { id: 'internal-assigned', label: 'Internal Assigned Tasks', val: k.internalAssigned, sub: 'Learning, meetings, admin', icon: 'solar:document-text-bold-duotone', color: 'text-fuchsia-600 bg-fuchsia-50' },
-            { id: 'completed-tasks', label: 'Completed Tasks', val: k.completed, sub: prev.hasPrevData ? (prev.deltaCompleted !== null ? `${prev.deltaCompleted >= 0 ? '+' : ''}${prev.deltaCompleted} vs last month` : 'Steady output') : 'First recorded month', icon: 'solar:check-circle-bold-duotone', color: 'text-emerald-600 bg-emerald-50' },
+            { id: 'completed-tasks', label: 'Completed Tasks', val: k.completed, sub: prev.hasPrevData ? (prev.deltaCompleted !== null ? `${prev.deltaCompleted >= 0 ? '+' : ''}${prev.deltaCompleted} vs comparable period` : 'Steady output') : 'First recorded month', icon: 'solar:check-circle-bold-duotone', color: 'text-emerald-600 bg-emerald-50' },
             { id: 'pending-tasks', label: 'Pending Tasks', val: k.pending, sub: `${k.inProgress} currently in-progress`, icon: 'solar:hourglass-bold-duotone', color: 'text-amber-600 bg-amber-50' },
             { id: 'in-progress-tasks', label: 'In-Progress Tasks', val: k.inProgress, sub: 'Active work in pipeline', icon: 'solar:stopwatch-play-bold-duotone', color: 'text-blue-600 bg-blue-50' },
             { id: 'rework-tasks', label: 'Rework Tasks', val: k.rework, sub: `${data.rework.totalOccurrences} total rework loops`, icon: 'solar:refresh-circle-bold-duotone', color: 'text-rose-600 bg-rose-50' },
-            { id: 'working-hours', label: 'Total Working Hours', val: `${k.totalWorkingHours}h`, sub: prev.hasPrevData ? (prev.deltaWorkPct !== null ? `${prev.deltaWorkPct >= 0 ? '+' : ''}${prev.deltaWorkPct}% vs last month` : 'Time tracked') : 'Tracked hours', icon: 'solar:clock-circle-bold-duotone', color: 'text-purple-600 bg-purple-50' },
+            { id: 'working-hours', label: 'Total Working Hours', val: `${k.totalWorkingHours}h`, sub: prev.hasPrevData ? (prev.deltaWorkPct !== null ? `${prev.deltaWorkPct >= 0 ? '+' : ''}${prev.deltaWorkPct}% vs comparable period` : 'Time tracked') : 'Tracked hours', icon: 'solar:clock-circle-bold-duotone', color: 'text-purple-600 bg-purple-50' },
             {
                 id: 'attendance-days',
                 label: 'Attendance Days',
                 val: `${k.attendanceDays} / ${k.workingDaysToDate || k.totalWorkingDays}`,
                 sub: (k.workingDaysToDate && k.workingDaysToDate < k.totalWorkingDays)
-                    ? `${k.absentDays} absent so far (${k.totalWorkingDays} days in month)`
-                    : `${k.absentDays} absent, ${k.lateCheckIns} late`,
+                    ? `${k.absentDays} unverified so far (${k.totalWorkingDays} days in month)`
+                    : `${k.absentDays} unverified, ${k.lateCheckIns} late`,
                 icon: 'solar:calendar-check-bold-duotone',
                 color: 'text-teal-600 bg-teal-50'
             },
             { id: 'break-time', label: 'Total Break Time', val: k.totalBreakFormatted, sub: `Avg ${k.avgDailyBreakMins}m / present day`, icon: 'solar:cup-bold-duotone', color: 'text-orange-600 bg-orange-50' },
             { id: 'qc-score', label: 'QC Score', val: k.qcScore !== null ? `${k.qcScore}%` : 'N/A', sub: k.qcRating ? `Avg rating: ${k.qcRating}/5.0` : 'No QC evaluations', icon: 'solar:shield-check-bold-duotone', color: 'text-violet-600 bg-violet-50' },
-            { id: 'delivery-score', label: 'Delivery Score', val: `${k.deliveryScore}%`, sub: 'On-time delivery performance', icon: 'solar:rocket-bold-duotone', color: 'text-emerald-600 bg-emerald-50' }
+            { id: 'delivery-score', label: 'Delivery Score', val: `${k.deliveryScore === null ? "N/A" : k.deliveryScore + "%"}`, sub: k.deliveryScore === null ? 'No verifiable deadlines' : 'On-time delivery performance', icon: 'solar:rocket-bold-duotone', color: 'text-emerald-600 bg-emerald-50' }
         ];
 
         const container = getEl('mmr-kpis-grid');
@@ -2116,7 +1398,7 @@
             return `
                 <tr class="hover:bg-slate-50/80 transition-colors border-b border-slate-100">
                     <td class="px-4 py-3 font-mono font-bold text-xs text-purple-700">
-                        <button onclick="window.MyMonthlyReport.openTaskDetailModal('${esc(t.id)}')" class="hover:underline flex items-center gap-1.5">
+                        <button onclick="window.MyMonthlyReport.openTaskDetailModal('${esc(t.reportKey || t.id)}')" class="hover:underline flex items-center gap-1.5">
                             <iconify-icon icon="solar:link-circle-bold" width="14"></iconify-icon>
                             ${esc(t.id)}
                         </button>
@@ -2168,7 +1450,7 @@
             return `
                 <tr class="hover:bg-slate-50/80 transition-colors border-b border-slate-100">
                     <td class="px-4 py-3 font-mono font-bold text-xs text-fuchsia-700">
-                        <button onclick="window.MyMonthlyReport.openTaskDetailModal('${esc(t.id)}')" class="hover:underline flex items-center gap-1.5">
+                        <button onclick="window.MyMonthlyReport.openTaskDetailModal('${esc(t.reportKey || t.id)}')" class="hover:underline flex items-center gap-1.5">
                             <iconify-icon icon="solar:folder-with-files-bold" width="14"></iconify-icon>
                             ${esc(t.id)}
                         </button>
@@ -2198,7 +1480,7 @@
         if (!tbody) return;
 
         // Strictly worked tasks with valid sessions/time (Prompt Rule: Unstarted tasks must NOT appear in Task-wise Timing List)
-        const worked = (data.workedTasks || []).filter(t => (t.workingTimeSec || 0) > 0 || (t.workSessionsCount || 0) > 0);
+        const worked = (data.timingTasks || data.workedTasks || []).filter(t => (t.workingTimeSec || 0) > 0 || (t.workSessionsCount || 0) > 0);
         const unstarted = data.unstartedTasks || [];
 
         // Sort by working time descending
@@ -2210,7 +1492,7 @@
             tbody.innerHTML = worked.map(t => {
                 const source = t.manual || t.taskType === 'internal' ? 'Internal' : 'Jira';
                 const sourceClass = source === 'Jira' ? 'bg-indigo-50 text-indigo-700 border-indigo-100' : 'bg-fuchsia-50 text-fuchsia-700 border-fuchsia-100';
-                const safeId = esc(t.id).replace(/[^a-zA-Z0-9_-]/g, '_');
+                const safeId = esc(t.reportKey || t.id).replace(/[^a-zA-Z0-9_-]/g, '_');
                 const sessions = t.workSessions || [];
 
                 return `
@@ -2223,7 +1505,7 @@
                                 <div>
                                     <p class="font-bold text-xs text-slate-900">${esc(t.desc || t.title)}</p>
                                     <div class="flex items-center gap-2 mt-0.5">
-                                        <span class="font-mono text-[10px] text-purple-700 font-bold">${esc(t.id)}</span>
+                                        <span class="font-mono text-[10px] text-purple-700 font-bold">${esc(t.id)}</span>${data.employee.email === 'all' ? `<span class="text-[10px] text-slate-500 ml-1">${esc(t.reportEmployee || '')}</span>` : ''}
                                         <span class="text-slate-300">•</span>
                                         <span class="text-[10px] text-slate-400 font-medium">${esc(t.client || 'General')}</span>
                                     </div>
@@ -2243,7 +1525,7 @@
                             <button type="button" onclick="window.MyMonthlyReport.toggleSessionsRow('${safeId}')" class="px-2.5 py-1 text-[11px] font-bold bg-purple-50 text-purple-700 hover:bg-purple-100 rounded-lg transition-colors mr-1 cursor-pointer">
                                 Sessions (${t.workSessionsCount})
                             </button>
-                            <button type="button" onclick="window.MyMonthlyReport.openTaskDetailModal('${esc(t.id)}')" class="px-2 py-1 text-[11px] font-bold text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer">
+                            <button type="button" onclick="window.MyMonthlyReport.openTaskDetailModal('${esc(t.reportKey || t.id)}')" class="px-2 py-1 text-[11px] font-bold text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer">
                                 Modal
                             </button>
                         </td>
@@ -2553,12 +1835,13 @@
             const firstIn = day.checkIns[0];
             const lastOut = day.checkOuts[day.checkOuts.length - 1];
             let badge = 'bg-emerald-50 text-emerald-700 border-emerald-100';
-            let label = 'Present';
-            if (day.isLate) {
+            let label = day.status || 'Unverified check-in';
+            if (label !== 'Present') badge = 'bg-slate-100 text-slate-700 border-slate-200';
+            if (day.isLate && label === 'Present') {
                 badge = 'bg-amber-50 text-amber-700 border-amber-200';
                 label = 'Late Check-in';
             }
-            if (day.isEarly) {
+            if (day.isEarly && label === 'Present') {
                 badge = 'bg-rose-50 text-rose-700 border-rose-200';
                 label = 'Early Check-out';
             }
@@ -2648,56 +1931,79 @@
     // SUB-TAB 9: GOALS & FEEDBACK
     // ─────────────────────────────────────────────────────────────
 
-    function renderGoalsTab(data) {
-        const empKey = data.employee.email.replace(/[.#$\\[\\]]/g, '_');
-        const periodKey = `${data.period.fromDate.getFullYear()}_${data.period.fromDate.getMonth() + 1}`;
-        const storageKey = `worksync_monthly_goals_${empKey}_${periodKey}`;
-
-        let saved = {};
-        try {
-            saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
-        } catch (e) { }
-
-        const goalsInput = getEl('mmr-goals-text');
-        const selfAssessInput = getEl('mmr-self-assessment-text');
-        const managerFeedbackInput = getEl('mmr-manager-feedback-text');
-
-        if (goalsInput) goalsInput.value = saved.goals || '';
-        if (selfAssessInput) selfAssessInput.value = saved.selfAssessment || '';
-        if (managerFeedbackInput) {
-            managerFeedbackInput.value = saved.managerFeedback || '';
-            const isAdminOrManager = (typeof window.isAdmin === 'function' && window.isAdmin()) ||
-                (typeof window.isManager === 'function' && window.isManager());
-            managerFeedbackInput.disabled = !isAdminOrManager;
-        }
+    // Reviews are stored outside worksync's broadly readable paths. The Firebase rules
+    // template grants employees write access to their own assessment and authorised
+    // managers write access only to feedback. No local-storage success fallback.
+    let reviewState = { key: '', request: 0, ready: false, saving: false };
+    function reviewTarget(data) {
+        if (!data || !canViewMonthlyEmail(data.employee.email) || !data.period.isFullMonth || data.employee.email === 'all' || data.employee.email === 'all_employees') return null;
+        const self = Engine.normalizeEmail(window.currentUser?.email) === data.employee.email;
+        const uid = self ? window.currentUser?.uid : window.allUsersMap?.get(data.employee.email)?.uid;
+        if (!uid || typeof uid !== 'string' || /[.#$\[\]\/]/.test(uid)) return null;
+        const month = data.period.fromStr.slice(0, 7);
+        return { path: `report_reviews/${uid}/${month}`, self, uid, key: `${window.currentUser?.uid || ''}|${uid}|${month}` };
     }
 
-    window.saveMonthlyGoalsAndFeedback = function () {
-        const data = MMR.cachedReportData;
-        if (!data) return;
+    function reviewStatus(message, ready, target) {
+        const status = getEl('mmr-goals-sync-status');
+        if (status) status.textContent = message;
+        const save = getEl('mmr-goals-save');
+        if (save) save.disabled = !ready;
+        const own = !!target?.self;
+        for (const id of ['mmr-goals-text','mmr-self-assessment-text']) { const el = getEl(id); if (el) el.disabled = !ready || !own; }
+        const manager = getEl('mmr-manager-feedback-text');
+        if (manager) manager.disabled = !ready || own || !checkIsAdmin();
+    }
 
-        const empKey = data.employee.email.replace(/[.#$\\[\\]]/g, '_');
-        const periodKey = `${data.period.fromDate.getFullYear()}_${data.period.fromDate.getMonth() + 1}`;
-        const storageKey = `worksync_monthly_goals_${empKey}_${periodKey}`;
-
-        const payload = {
-            goals: getEl('mmr-goals-text')?.value || '',
-            selfAssessment: getEl('mmr-self-assessment-text')?.value || '',
-            managerFeedback: getEl('mmr-manager-feedback-text')?.value || '',
-            updatedAt: Date.now(),
-            updatedBy: window.currentUser?.email || ''
-        };
-
-        try {
-            localStorage.setItem(storageKey, JSON.stringify(payload));
-            if (typeof window.toast === 'function') {
-                window.toast('Personal goals & self-assessment saved successfully!', 'success');
-            } else {
-                alert('Saved successfully!');
-            }
-        } catch (e) {
-            console.error('Failed to save monthly goals:', e);
+    async function renderGoalsTab(data) {
+        const target = reviewTarget(data);
+        if (target && reviewState.key === target.key && (reviewState.ready || reviewState.loading)) return; // preserve unsaved inputs on live refresh
+        const request = ++reviewState.request;
+        reviewState = { key: target?.key || '', request, ready: false, loading: true, saving: false };
+        for (const id of ['mmr-goals-text','mmr-self-assessment-text','mmr-manager-feedback-text']) { const el = getEl(id); if (el) el.value = ''; }
+        if (!target || !window.db || !window.rtdb?.get || !window.rtdb?.ref || (!target.self && !checkIsAdmin())) {
+            reviewState.loading = false;
+            reviewStatus('Shared reviews require a single calendar month, a linked employee login, and authorised access.', false, target);
+            return;
         }
+        reviewStatus('Loading shared monthly review…', false, target);
+        try {
+            const snap = await window.rtdb.get(window.rtdb.ref(window.db, target.path));
+            if (reviewState.request !== request || reviewTarget(MMR.cachedReportData)?.key !== target.key) return;
+            const saved = snap.val() || {};
+            const goals = getEl('mmr-goals-text'), selfAssess = getEl('mmr-self-assessment-text'), manager = getEl('mmr-manager-feedback-text');
+            let draft = null;
+            if (target.self && !saved.employee) {
+                try {
+                    const legacyKey = `worksync_monthly_goals_${data.employee.email.replace(/[.#$\[\]]/g, '_')}_${data.period.fromDate.getFullYear()}_${data.period.fromDate.getMonth()+1}`;
+                    draft = JSON.parse(localStorage.getItem(legacyKey) || 'null');
+                } catch (e) {}
+            }
+            if (goals) goals.value = saved.employee?.goals || draft?.goals || '';
+            if (selfAssess) selfAssess.value = saved.employee?.selfAssessment || draft?.selfAssessment || '';
+            if (manager) manager.value = saved.manager?.feedback || '';
+            reviewState.ready = true;
+            reviewStatus(draft ? 'Local draft recovered. Review it and save to migrate to Firebase.' : 'Shared monthly review loaded. Save to sync changes across devices.', true, target);
+        } catch (e) {
+            if (reviewState.request === request) reviewStatus('Review unavailable. Check your permissions and deploy the report_reviews Firebase rules before saving.', false, target);
+        } finally { if (reviewState.request === request) reviewState.loading = false; }
+    }
+
+    window.saveMonthlyGoalsAndFeedback = async function () {
+        const target = reviewTarget(MMR.cachedReportData);
+        if (!target || !reviewState.ready || reviewState.saving || reviewState.key !== target.key || !window.currentUser?.uid || !window.rtdb?.set) return;
+        if (!target.self && !checkIsAdmin()) return;
+        const request = reviewState.request;
+        const payload = target.self ? { goals: getEl('mmr-goals-text')?.value || '', selfAssessment: getEl('mmr-self-assessment-text')?.value || '' } : { feedback: getEl('mmr-manager-feedback-text')?.value || '' };
+        if (Object.values(payload).some(s => s.length > 12000)) { reviewStatus('Please keep each field under 12,000 characters.', true, target); return; }
+        reviewState.saving = true;
+        reviewStatus('Saving shared monthly review…', false, target);
+        try {
+            await window.rtdb.set(window.rtdb.ref(window.db, `${target.path}/${target.self ? 'employee' : 'manager'}`), { ...payload, updatedAt: Date.now(), updatedBy: window.currentUser.uid });
+            if (reviewState.request === request && reviewTarget(MMR.cachedReportData)?.key === target.key) reviewStatus('Saved to Firebase. Changes are available on other devices.', true, target);
+        } catch (e) {
+            if (reviewState.request === request) reviewStatus('Save failed: database access is unavailable or not authorised. Your unsaved text remains here.', true, target);
+        } finally { if (reviewState.request === request) reviewState.saving = false; }
     };
 
     // ─────────────────────────────────────────────────────────────
@@ -2706,9 +2012,10 @@
 
     function openTaskDetailModal(taskId) {
         const data = MMR.cachedReportData;
-        if (!data) return;
+        if (!data || !canViewMonthlyEmail(data.employee.email)) return;
 
-        const task = data.allTasks.find(t => String(t.id).toLowerCase() === String(taskId).toLowerCase());
+        const taskPool = [...data.allTasks, ...(data.timeOnlyTasks || [])];
+        const task = taskPool.find(t => t.reportKey === taskId) || taskPool.find(t => String(t.id).toLowerCase() === String(taskId).toLowerCase());
         if (!task) return;
 
         const modal = getEl('mmr-task-modal');
@@ -2764,93 +2071,17 @@
 
     function computeClientTimingSummary(data) {
         if (!data) return { clients: [], totalSeconds: 0 };
-        const taskMap = new Map();
-        (data.allTasks || []).forEach(t => {
-            if (t && t.id) taskMap.set(String(t.id).trim().toLowerCase(), t);
-        });
-        const globalTasks = (typeof window !== 'undefined' && Array.isArray(window.tasks)) ? window.tasks : [];
-        globalTasks.forEach(t => {
-            if (t && t.id) {
-                const key = String(t.id).trim().toLowerCase();
-                if (!taskMap.has(key)) taskMap.set(key, t);
-            }
-        });
-
-        const clientMap = new Map();
-        let totalClientSeconds = 0;
-
-        function getClientEntry(cName) {
-            const key = cName.toLowerCase();
-            if (!clientMap.has(key)) {
-                clientMap.set(key, {
-                    name: cName,
-                    tasks: [],
-                    taskIds: new Set(),
-                    totalSeconds: 0,
-                    sessionsCount: 0,
-                    completedCount: 0
-                });
-            }
-            return clientMap.get(key);
-        }
-
-        if (Array.isArray(data.periodLogs) && data.periodLogs.length > 0) {
-            data.periodLogs.forEach(log => {
-                const dur = getLogDurationSec(log);
-                if (dur <= 0) return;
-                const tId = String(log.taskId || '').trim();
-                const task = tId ? taskMap.get(tId.toLowerCase()) : null;
-                const cName = resolveClientName(log, task);
-                const cObj = getClientEntry(cName);
-
-                cObj.totalSeconds += dur;
-                cObj.sessionsCount += 1;
-                totalClientSeconds += dur;
-
-                if (task && task.id && !cObj.taskIds.has(task.id)) {
-                    cObj.taskIds.add(task.id);
-                    cObj.tasks.push(task);
-                    if (task.isCompleted) cObj.completedCount++;
-                }
-            });
-        }
-
-        // 2. Incorporate tasks from allTasks (so clients with assigned tasks also appear and counts match)
-        (data.allTasks || []).forEach(task => {
-            if (!task) return;
-            const cName = resolveClientName(null, task);
-            const cObj = getClientEntry(cName);
-
-            if (task.id && !cObj.taskIds.has(task.id)) {
-                cObj.taskIds.add(task.id);
-                cObj.tasks.push(task);
-                if (task.isCompleted) cObj.completedCount++;
-            }
-
-            // Fallback for periods without raw log streams
-            if ((!data.periodLogs || data.periodLogs.length === 0) && (task.workingTimeSec || 0) > 0) {
-                cObj.totalSeconds += task.workingTimeSec;
-                cObj.sessionsCount += (task.workSessionsCount || 1);
-                totalClientSeconds += task.workingTimeSec;
-            }
-        });
-
-        const list = Array.from(clientMap.values()).map(c => {
-            const pct = totalClientSeconds > 0 ? Math.round((c.totalSeconds / totalClientSeconds) * 100) : 0;
-            return {
-                ...c,
-                pct,
-                formattedTime: formatDurationHM(c.totalSeconds),
-                tasksCount: c.tasks.length
-            };
-        });
-        list.sort((a, b) => b.totalSeconds - a.totalSeconds);
-        return { clients: list, totalSeconds: totalClientSeconds };
+        const totalSeconds = data.kpis.totalWorkedSeconds;
+        const clients = (data.clientTiming || []).map(c => ({ ...c,
+            pct: totalSeconds > 0 ? Math.round(c.totalSeconds / totalSeconds * 100) : 0,
+            formattedTime: formatDurationHM(c.totalSeconds), tasksCount: c.assignedCount
+        }));
+        return { clients, totalSeconds };
     }
 
     function exportReportAsPdf() {
         const data = MMR.cachedReportData;
-        if (!data) return;
+        if (!data || !canViewMonthlyEmail(data.employee.email)) return;
 
         const printWin = window.open('', '_blank');
         if (!printWin) {
@@ -2862,8 +2093,8 @@
         const clientSummary = computeClientTimingSummary(data);
         const insights = generatePersonalAiInsights(data);
         // Sort strictly worked tasks by working time descending (highest time first, matching Task-Wise Timing tab)
-        const workedTasksPool = (data.workedTasks && data.workedTasks.length > 0)
-            ? data.workedTasks
+        const workedTasksPool = (data.timingTasks && data.timingTasks.length > 0)
+            ? data.timingTasks
             : data.allTasks.filter(t => (t.workingTimeSec || 0) > 0 || (t.workSessionsCount || 0) > 0);
         const taskTimingList = [...workedTasksPool].sort((a, b) => {
             const timeDiff = (b.workingTimeSec || 0) - (a.workingTimeSec || 0);
@@ -3035,7 +2266,7 @@
                 <div class="p-3 bg-white border border-slate-200 rounded-xl shadow-xs">
                     <span class="text-[9px] font-bold text-emerald-500 uppercase tracking-wider block">Completed Tasks</span>
                     <div class="text-xl font-black text-emerald-600 mt-0.5">${k.completed}</div>
-                    <span class="text-[9px] font-medium text-emerald-700">${k.deliveryScore}% on-time completion</span>
+                    <span class="text-[9px] font-medium text-emerald-700">${k.deliveryScore === null ? "N/A" : k.deliveryScore + "%"} on-time completion</span>
                 </div>
                 <!-- KPI 5 -->
                 <div class="p-3 bg-white border border-slate-200 rounded-xl shadow-xs">
@@ -3059,13 +2290,13 @@
                 <div class="p-3 bg-white border border-slate-200 rounded-xl shadow-xs">
                     <span class="text-[9px] font-bold text-purple-500 uppercase tracking-wider block">Total Working Hours</span>
                     <div class="text-xl font-black text-purple-700 mt-0.5">${k.totalWorkingHours}h</div>
-                    <span class="text-[9px] font-medium text-purple-700">${k.utilizationPct}% work utilization</span>
+                    <span class="text-[9px] font-medium text-purple-700">${k.utilizationPct === null ? "N/A" : k.utilizationPct + "%"} work utilization</span>
                 </div>
                 <!-- KPI 9 -->
                 <div class="p-3 bg-white border border-slate-200 rounded-xl shadow-xs">
                     <span class="text-[9px] font-bold text-teal-500 uppercase tracking-wider block">Attendance Days</span>
                     <div class="text-xl font-black text-teal-700 mt-0.5">${k.attendanceDays} / ${k.totalWorkingDays}</div>
-                    <span class="text-[9px] font-medium text-slate-500">${k.absentDays} absent, ${k.lateCheckIns} late</span>
+                    <span class="text-[9px] font-medium text-slate-500">${k.absentDays} unverified, ${k.lateCheckIns} late</span>
                 </div>
                 <!-- KPI 10 -->
                 <div class="p-3 bg-white border border-slate-200 rounded-xl shadow-xs">
@@ -3082,7 +2313,7 @@
                 <!-- KPI 12 -->
                 <div class="p-3 bg-white border border-slate-200 rounded-xl shadow-xs">
                     <span class="text-[9px] font-bold text-emerald-500 uppercase tracking-wider block">On-Time Delivery</span>
-                    <div class="text-xl font-black text-emerald-700 mt-0.5">${k.deliveryScore}%</div>
+                    <div class="text-xl font-black text-emerald-700 mt-0.5">${k.deliveryScore === null ? "N/A" : k.deliveryScore + "%"}</div>
                     <span class="text-[9px] font-medium text-slate-500">Schedule adherence rate</span>
                 </div>
             </div>
@@ -3452,8 +2683,8 @@
                     <span class="text-xl font-black text-slate-800">${data.rework.internalQcRework}</span>
                 </div>
                 <div class="p-2.5 bg-indigo-50/50 border border-indigo-100 rounded-lg text-center">
-                    <span class="text-[8px] font-bold text-indigo-500 uppercase block">Client Revisions</span>
-                    <span class="text-xl font-black text-indigo-700">${data.rework.clientRevisions}</span>
+                    <span class="text-[8px] font-bold text-indigo-500 uppercase block">Unclassified Rework</span>
+                    <span class="text-xl font-black text-indigo-700">${data.rework.unclassifiedRevisions}</span>
                 </div>
             </div>
 
@@ -3512,7 +2743,7 @@
                     <span class="text-base font-black text-teal-800">${k.attendanceDays} / ${k.totalWorkingDays}</span>
                 </div>
                 <div class="p-2 bg-rose-50 border border-rose-100 rounded-lg text-center">
-                    <span class="text-[8px] font-bold text-rose-600 uppercase block">Absent Days</span>
+                    <span class="text-[8px] font-bold text-rose-600 uppercase block">Unverified Days</span>
                     <span class="text-base font-black text-rose-800">${k.absentDays}</span>
                 </div>
                 <div class="p-2 bg-amber-50 border border-amber-100 rounded-lg text-center">
@@ -3612,7 +2843,7 @@
                 <div class="p-3 bg-slate-50 border border-slate-200 rounded-lg">
                     <div class="font-black text-slate-800 uppercase text-[9px] mb-1 text-purple-700">Production Deliverables Target</div>
                     <p class="text-slate-600 leading-relaxed">
-                        Completed <strong>${k.completed}</strong> client and internal deliverables with <strong>${k.deliveryScore}%</strong> on-time turnaround. Active backlog stands at <strong>${k.pending}</strong> deliverables in delivery pipeline.
+                        Completed <strong>${k.completed}</strong> client and internal deliverables with <strong>${k.deliveryScore === null ? "N/A" : k.deliveryScore + "%"}</strong> on-time turnaround. Active backlog stands at <strong>${k.pending}</strong> deliverables in delivery pipeline.
                     </p>
                 </div>
                 <div class="p-3 bg-slate-50 border border-slate-200 rounded-lg">
@@ -3673,71 +2904,47 @@
         printWin.document.close();
     }
 
-    function exportDetailedTaskReportExcel() {
-        const data = MMR.cachedReportData;
-        if (!data) return;
-
-        let csvContent = 'data:text/csv;charset=utf-8,';
-        csvContent += 'Task ID,Source,Task Type,Title,Client,Priority,Status,Created Date,Due Date,Working Time (HMS),Working Seconds,Work Sessions,Rework Count\n';
-
-        data.allTasks.forEach(t => {
-            const source = t.manual || t.taskType === 'internal' ? 'Internal' : 'Jira';
-            const taskType = taskWorkTypes(t).join(' + ');
-            const cleanTitle = `"${(t.desc || t.title || '').replace(/"/g, '""')}"`;
-            const cleanClient = `"${(t.client || '').replace(/"/g, '""')}"`;
-            csvContent += `${t.id},${source},"${taskType}",${cleanTitle},${cleanClient},${t.priority || 'Medium'},${t.status || 'Active'},${t.created || ''},${t.duedate || ''},${formatDurationHMS(t.workingTimeSec)},${t.workingTimeSec},${t.workSessionsCount},${t.reworkCount || 0}\n`;
-        });
-
-        const encodedUri = encodeURI(csvContent);
+    // Consistent CSV encoding, including formula-injection protection and multiline text.
+    function downloadReportCsv(data, type, rows) {
+        const q = v => {
+            let value = v === null || v === undefined ? '' : String(v);
+            if (typeof v === 'string' && /^[=+@\-\t\r]/.test(value)) value = "'" + value;
+            return '"' + value.replace(/"/g, '""') + '"';
+        };
+        const blob = new Blob(['\uFEFF' + rows.map(r => r.map(q).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
-        link.setAttribute('href', encodedUri);
-        link.setAttribute('download', `Monthly_Tasks_${data.employee.email}_${data.period.periodLabel.replace(/\s+/g, '_')}.csv`);
+        link.href = url;
+        link.download = `Monthly_${type}_${data.employee.email}_${data.period.periodLabel.replace(/[^a-z0-9_-]+/gi, '_')}.csv`;
         document.body.appendChild(link);
         link.click();
-        document.body.removeChild(link);
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function exportDetailedTaskReportExcel() {
+        const data = MMR.cachedReportData;
+        if (!data || !canViewMonthlyEmail(data.employee.email)) return;
+        const rows = [['Task ID','Source','Task Type','Title','Client','Priority','Status','Created Date','Due Date','Working Time (HMS)','Working Seconds','Work Sessions','Rework Count']];
+        data.allTasks.forEach(t => rows.push([t.id, t.reportInternal ? 'Internal' : 'Jira', taskWorkTypes(t).join(' + '), t.desc || t.title, t.client, t.priority, t.status, t.createdAt || t.created, t.dueDate || t.duedate, formatDurationHMS(t.workingTimeSec), t.workingTimeSec, t.workSessionsCount, t.reworkCount || 0]));
+        downloadReportCsv(data, 'Tasks', rows);
     }
 
     function exportAttendanceReportCsv() {
         const data = MMR.cachedReportData;
-        if (!data) return;
-
-        let csvContent = 'data:text/csv;charset=utf-8,';
-        csvContent += 'Date,First Check In,Last Check Out,Attendance Duration (HMS),Working Duration (HMS),Break Duration (HMS),Status\n';
-
-        Object.keys(data.dailyAttendanceMap).sort().forEach(dStr => {
-            const day = data.dailyAttendanceMap[dStr];
-            csvContent += `${dStr},${formatTimeStr(day.checkIns[0])},${formatTimeStr(day.checkOuts[day.checkOuts.length - 1])},${formatDurationHMS(day.attendanceSec)},${formatDurationHMS(day.totalWorkSec)},${formatDurationHMS(day.totalBreakSec)},${day.status}\n`;
-        });
-
-        const encodedUri = encodeURI(csvContent);
-        const link = document.createElement('a');
-        link.setAttribute('href', encodedUri);
-        link.setAttribute('download', `Monthly_Attendance_${data.employee.email}_${data.period.periodLabel.replace(/\s+/g, '_')}.csv`);
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+        if (!data || !canViewMonthlyEmail(data.employee.email)) return;
+        const rows = [['Date','First Check In','Last Check Out','Attendance Duration (HMS)','Working Duration (HMS)','Break Duration (HMS)','Status']];
+        Object.keys(data.dailyAttendanceMap).sort().forEach(date => { const day = data.dailyAttendanceMap[date]; rows.push([date, formatTimeStr(day.checkIns[0]), formatTimeStr(day.checkOuts[day.checkOuts.length-1]), formatDurationHMS(day.attendanceSec), formatDurationHMS(day.totalWorkSec), formatDurationHMS(day.totalBreakSec), day.status]); });
+        downloadReportCsv(data, 'Attendance', rows);
     }
 
     function exportQcFailureReportCsv() {
         const data = MMR.cachedReportData;
-        if (!data) return;
-
-        let csvContent = 'data:text/csv;charset=utf-8,';
-        csvContent += 'Task ID,Task Name,Submission Date,Reviewer,Failure Category,Failure Reason,Required Corrections\n';
-
-        data.qc.failedDetails.forEach(f => {
-            csvContent += `${f.taskId},"${(f.taskName || '').replace(/"/g, '""')}",${f.submissionDate},"${f.reviewer}","${f.failureCategory}","${(f.failureReason || '').replace(/"/g, '""')}","${(f.requiredCorrections || '').replace(/"/g, '""')}"\n`;
-        });
-
-        const encodedUri = encodeURI(csvContent);
-        const link = document.createElement('a');
-        link.setAttribute('href', encodedUri);
-        link.setAttribute('download', `Monthly_QC_Failures_${data.employee.email}_${data.period.periodLabel.replace(/\s+/g, '_')}.csv`);
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+        if (!data || !canViewMonthlyEmail(data.employee.email)) return;
+        const rows = [['Task ID','Task Name','Submission Date','Reviewer','Failure Category','Failure Reason','Required Corrections']];
+        data.qc.failedDetails.forEach(f => rows.push([f.taskId, f.taskName, f.submissionDate, f.reviewer, f.failureCategory, f.failureReason, f.requiredCorrections]));
+        downloadReportCsv(data, 'QC_Failures', rows);
     }
-
 
     // ─────────────────────────────────────────────────────────────
     // 8B. ACTIVE FILTER SUMMARY & CLIENT-WISE TIMING
@@ -3803,6 +3010,7 @@
                     Jira Synced: ${esc((typeof window !== 'undefined' && window.JIRA && window.JIRA.projectKey) ? window.JIRA.projectKey : 'NOV')}
                 </span>
             </div>
+            ${(data.notes || []).map(n => `<div class="text-xs text-amber-700">${esc(n)}</div>`).join('')}
         `;
     }
 
@@ -3915,87 +3123,15 @@
             else return;
         }
 
-        const taskMap = new Map();
-        (data.allTasks || []).forEach(t => {
-            if (t && t.id) taskMap.set(String(t.id).trim().toLowerCase(), t);
-        });
-        const globalTasks = (typeof window !== 'undefined' && Array.isArray(window.tasks)) ? window.tasks : [];
-        globalTasks.forEach(t => {
-            if (t && t.id) {
-                const key = String(t.id).trim().toLowerCase();
-                if (!taskMap.has(key)) taskMap.set(key, t);
-            }
-        });
-
-        const clientMap = new Map();
-        let totalClientSeconds = 0;
-
-        function getClientEntry(cName) {
-            const key = cName.toLowerCase();
-            if (!clientMap.has(key)) {
-                clientMap.set(key, {
-                    name: cName,
-                    tasks: [],
-                    taskIds: new Set(),
-                    totalSeconds: 0,
-                    sessionsCount: 0,
-                    completedCount: 0
-                });
-            }
-            return clientMap.get(key);
-        }
-
-        // 1. Process time logs (source of truth for hours worked during the reporting period)
-        if (Array.isArray(data.periodLogs) && data.periodLogs.length > 0) {
-            data.periodLogs.forEach(log => {
-                const dur = getLogDurationSec(log);
-                if (dur <= 0) return;
-                const tId = String(log.taskId || '').trim();
-                const task = tId ? taskMap.get(tId.toLowerCase()) : null;
-                const cName = resolveClientName(log, task);
-                const cObj = getClientEntry(cName);
-
-                cObj.totalSeconds += dur;
-                cObj.sessionsCount += 1;
-                totalClientSeconds += dur;
-
-                if (task && task.id && !cObj.taskIds.has(task.id)) {
-                    cObj.taskIds.add(task.id);
-                    cObj.tasks.push(task);
-                    if (task.isCompleted) cObj.completedCount++;
-                }
-            });
-        }
-
-        // 2. Incorporate tasks from allTasks (so clients with assigned tasks also appear and counts match)
-        (data.allTasks || []).forEach(task => {
-            if (!task) return;
-            const cName = resolveClientName(null, task);
-            const cObj = getClientEntry(cName);
-
-            if (task.id && !cObj.taskIds.has(task.id)) {
-                cObj.taskIds.add(task.id);
-                cObj.tasks.push(task);
-                if (task.isCompleted) cObj.completedCount++;
-            }
-
-            // Fallback for periods without raw log streams (e.g. pre-calculated or synthetic tasks)
-            if ((!data.periodLogs || data.periodLogs.length === 0) && (task.workingTimeSec || 0) > 0) {
-                cObj.totalSeconds += task.workingTimeSec;
-                cObj.sessionsCount += (task.workSessionsCount || 1);
-                totalClientSeconds += task.workingTimeSec;
-            }
-        });
-
-        const clientsList = Array.from(clientMap.values()).sort((a, b) => b.totalSeconds - a.totalSeconds);
-
-        // 1. KPI cards
-        const totalClients = clientsList.length;
-        const topClientByTime = clientsList.length > 0 ? clientsList[0].name : 'None';
-        const topClientTime = clientsList.length > 0 ? formatDurationHM(clientsList[0].totalSeconds) : '0h 0m';
-        const mostActiveClientByTasks = [...clientsList].sort((a, b) => b.tasks.length - a.tasks.length)[0]?.name || 'None';
-        const mostActiveTaskCount = [...clientsList].sort((a, b) => b.tasks.length - a.tasks.length)[0]?.tasks.length || 0;
-        const avgSeconds = totalClients > 0 ? Math.round(totalClientSeconds / totalClients) : 0;
+        const { clients: clientsList, totalSeconds: totalClientSeconds } = computeClientTimingSummary(data);
+        const totalClients = data.activeClients;
+        const activeClients = clientsList.filter(c => c.name !== window.OneReportEngine.INTERNAL_CLIENT && c.totalSeconds > 0);
+        const topClientByTime = activeClients[0]?.name || 'None';
+        const topClientTime = formatDurationHM(activeClients[0]?.totalSeconds || 0);
+        const mostActive = [...activeClients].sort((a,b) => b.assignedCount - a.assignedCount)[0];
+        const mostActiveClientByTasks = mostActive?.name || 'None';
+        const mostActiveTaskCount = mostActive?.assignedCount || 0;
+        const avgSeconds = totalClients > 0 ? Math.round(activeClients.reduce((s,c)=>s+c.totalSeconds,0) / totalClients) : 0;
         const totalSessions = clientsList.reduce((acc, c) => acc + c.sessionsCount, 0);
 
         const kpisContainer = getEl('mmr-client-timing-kpis');
@@ -4164,7 +3300,7 @@
                 thead.innerHTML = `
                     <tr>
                         <th class="px-4 py-3">Client</th>
-                        <th class="px-4 py-3 text-center">Tasks (Worked / Total)</th>
+                        <th class="px-4 py-3 text-center">Work rows / Assigned</th>
                         <th class="px-4 py-3 text-center">Sessions</th>
                         <th class="px-4 py-3">Total Time</th>
                         <th class="px-4 py-3">Work Share</th>
@@ -4199,7 +3335,7 @@
                             </td>
                             <td class="px-4 py-3 text-center font-semibold text-slate-700">
                                 <span class="font-bold text-slate-900">${workedCount}</span>
-                                <span class="text-slate-400"> / ${c.tasks.length}</span>
+                                <span class="text-slate-400"> / ${c.assignedCount}</span>
                             </td>
                             <td class="px-4 py-3 text-center font-semibold text-slate-700">${c.sessionsCount}</td>
                             <td class="px-4 py-3 font-mono font-bold text-purple-700">${formatDurationHM(c.totalSeconds)}</td>
@@ -4215,8 +3351,8 @@
                                 ${reworkCount}
                             </td>
                             <td class="px-4 py-3 text-center">
-                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${c.completedCount === c.tasks.length && c.tasks.length > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}">
-                                    ${c.completedCount} / ${c.tasks.length}
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${c.completedCount === c.assignedCount && c.assignedCount > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}">
+                                    ${c.completedCount} / ${c.assignedCount}
                                 </span>
                             </td>
                             <td class="px-4 py-3 text-right whitespace-nowrap">
@@ -4272,7 +3408,7 @@
                                                                 <td class="px-3 py-1.5 font-mono font-bold text-purple-700">${formatDurationHMS(t.workingTimeSec || 0)}</td>
                                                                 <td class="px-3 py-1.5 text-center font-bold ${(t.reworkCount || 0) > 0 ? 'text-rose-600' : 'text-slate-400'}">${t.reworkCount || 0}</td>
                                                                 <td class="px-3 py-1.5 text-right">
-                                                                    <button type="button" onclick="window.MyMonthlyReport.openTaskDetailModal('${esc(t.id)}')" class="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-50 text-purple-700 hover:bg-purple-100">
+                                                                    <button type="button" onclick="window.MyMonthlyReport.openTaskDetailModal('${esc(t.reportKey || t.id)}')" class="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-50 text-purple-700 hover:bg-purple-100">
                                                                         Sessions
                                                                     </button>
                                                                 </td>
@@ -4327,7 +3463,7 @@
         if (!select) return;
 
         const isAdmin = checkIsAdmin();
-        const isMgr = (typeof window.isManager === 'function' && window.isManager());
+        const scope = reportScope();
         const myEmail = String(window.currentUser?.email || '').toLowerCase().trim();
         const targetEmail = getAuthorizedUserEmail() || myEmail;
         const rawEmployees = Engine.getAllEmployees();
@@ -4339,7 +3475,7 @@
             const norm = Engine.normalizeEmail(emp.email);
             if (!norm || seenEmails.has(norm)) return;
             seenEmails.add(norm);
-            employees.push({ ...emp, email: norm });
+            if (scope.emails === null || scope.emails.has(norm)) employees.push({ ...emp, email: norm });
         });
 
         if (isAdmin) {
@@ -4365,7 +3501,7 @@
 
             select.innerHTML = optionsHtml;
             select.value = targetEmail;
-        } else if (isMgr) {
+        } else if (scope.level === 'lead') {
             select.disabled = false;
             select.classList?.remove?.('opacity-70', 'cursor-not-allowed');
             lockBadge?.classList?.add?.('hidden');
@@ -4374,7 +3510,7 @@
                 const empEmail = emp.email.toLowerCase();
                 const isSelected = empEmail === targetEmail.toLowerCase();
                 const isMe = empEmail === myEmail;
-                const label = isMe ? `${esc(emp.name)} (My Report - Manager)` : `${esc(emp.name)} (${esc(emp.role || 'Team Member')})`;
+                const label = isMe ? `${esc(emp.name)} (My Report - Team Lead)` : `${esc(emp.name)} (${esc(emp.role || 'Team Member')})`;
                 return `<option value="${esc(emp.email)}" ${isSelected ? 'selected' : ''}>${label}</option>`;
             }).join('');
 
@@ -4398,6 +3534,24 @@
     // ─────────────────────────────────────────────────────────────
 
     window.MyMonthlyReport = {
+        openFromOneReport: function (email, period) {
+            if (!canViewMonthlyEmail(email) || !period) return false;
+            MMR.selectedUserEmail = Engine.normalizeEmail(email);
+            MMR.activeSubTab = 'overview';
+            MMR.dateMode = 'custom_range';
+            MMR.customFrom = period.fromStr;
+            MMR.customTo = period.toStr;
+            if (period.isFullMonth) {
+                MMR.dateMode = 'custom_month';
+                MMR.selectedYear = Number(period.fromStr.slice(0,4));
+                MMR.selectedMonth = Number(period.fromStr.slice(5,7));
+            }
+            const from = getEl('mmr-date-from'), to = getEl('mmr-date-to');
+            if (from) from.value = period.fromStr;
+            if (to) to.value = period.toStr;
+            updateRbacUserSelector();
+            return true;
+        },
         init: function () {
             updateRbacUserSelector();
             this.setPeriodPreset('current_month');
@@ -4452,17 +3606,14 @@
         },
         switchSubTab: function (subTabId) {
             MMR.activeSubTab = subTabId;
-            if (MMR.cachedReportData) {
+            if (MMR.cachedReportData && canViewMonthlyEmail(MMR.cachedReportData.employee.email)) {
                 renderActiveSubTab(MMR.cachedReportData);
             } else {
                 renderMyMonthlyReport();
             }
         },
         handleUserChange: function (userEmail) {
-            if (!checkIsAdmin() && !(typeof window.isManager === 'function' && window.isManager())) {
-                console.warn('[MyMonthlyReport] Access denied: Only Administrators and Managers can view other users reports');
-                return;
-            }
+            if (!canViewMonthlyEmail(userEmail)) return;
             const select = getEl('mmr-user-select');
             const newEmail = userEmail || (select ? select.value : null);
             if (newEmail) {
@@ -4483,10 +3634,7 @@
             if (typeof toast === 'function') toast('Switched to My Report', 'info');
         },
         setSelectedUser: function (email) {
-            if (!checkIsAdmin() && !(typeof window.isManager === 'function' && window.isManager())) {
-                console.warn('[MyMonthlyReport] Access denied: Only Administrators and Managers can view other users reports');
-                return;
-            }
+            if (!canViewMonthlyEmail(email)) return;
             MMR.selectedUserEmail = (email || '').trim().toLowerCase();
             renderMyMonthlyReport();
         },

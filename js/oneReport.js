@@ -29,7 +29,9 @@
         ['performance', 'Task Performance'],
         ['qc', 'QC Report'],
         ['shoots', 'Shoot & Production'],
-        ['attendance', 'Attendance']
+        ['attendance', 'Attendance'],
+        ['decisions', 'Decision Support'],
+        ['development', 'Employee Development']
     ];
 
     const state = {
@@ -39,9 +41,11 @@
         logLimit: 200,
         requests: null,
         requestsLoading: false,
+        requestsAttempted: false,
         requestsUnsub: null,
         officialLeaves: null,
         officialLeavesLoading: false,
+        officialLeavesAttempted: false,
         officialLeavesUnsub: null,
         model: null,
         charts: {},
@@ -137,7 +141,7 @@
                     clearTimeout(timer);
                     resolve(state.requests);
                 } else {
-                    refresh();
+                    refreshReportingViews();
                 }
             };
 
@@ -197,7 +201,7 @@
                     clearTimeout(timer);
                     resolve(state.officialLeaves);
                 } else {
-                    refresh();
+                    refreshReportingViews();
                 }
             };
 
@@ -232,12 +236,22 @@
     }
 
     function loadRequests() {
-        if (!state.requests && !state.requestsLoading) {
-            ensureRequestsLoaded().then(() => { refresh(); });
+        if (!window.currentUser?.email) return;
+        if (!state.requests && !state.requestsLoading && !state.requestsAttempted && window.db && window.rtdb) {
+            state.requestsAttempted = true;
+            ensureRequestsLoaded().then(refreshReportingViews);
         }
-        if (!state.officialLeaves && !state.officialLeavesLoading) {
-            ensureOfficialLeavesLoaded().then(() => { refresh(); });
+        if (!state.officialLeaves && !state.officialLeavesLoading && !state.officialLeavesAttempted && window.db && window.rtdb) {
+            state.officialLeavesAttempted = true;
+            ensureOfficialLeavesLoaded().then(refreshReportingViews);
         }
+    }
+
+    function refreshReportingViews() {
+        const one = $(PANEL_ID);
+        if (one && !one.classList.contains('hidden')) refresh();
+        const monthly = $('view-my-monthly-report-panel');
+        if (monthly && !monthly.classList.contains('hidden') && window.MyMonthlyReport) window.MyMonthlyReport.refresh();
     }
 
     function buildModel() {
@@ -246,16 +260,14 @@
         const ctx = {
             staff: collectStaff(),
             users: collectUsers(),
-            adminEmails: window.ADMIN_EMAILS || [],
-            managerEmails: window.MANAGER_EMAILS || [],
-            approvalChains: window.LEAVE_APPROVAL_CHAINS || {},
+            ...E.browserScopeContext(),
             tasks: Array.isArray(window.tasks) ? window.tasks : [],
             timeLogs: Array.isArray(window.allTimeLogs) ? window.allTimeLogs : [],
             attendanceEvents: Array.isArray(window.attendanceEvents) ? window.attendanceEvents : [],
             qcReports: Array.isArray(window.allQcReports) ? window.allQcReports : [],
             jiraProjectMappings: Array.isArray(window.jiraProjectMappings) ? window.jiraProjectMappings : [],
             requests: state.requests,
-            officialLeaves: state.officialLeaves || []
+            officialLeaves: state.officialLeaves
         };
         return E.build(ctx, {
             viewer: { email: window.currentUser.email, role: window.currentUser.role },
@@ -503,7 +515,9 @@
             performance: renderPerformance,
             qc: renderQc,
             shoots: renderShoots,
-            attendance: renderAttendance
+            attendance: renderAttendance,
+            decisions: renderDecisionSupport,
+            development: renderEmployeeDevelopment
         }[state.tab] || renderOverview;
         body.innerHTML = r(m);
         if (state.tab === 'overview') drawCharts(m);
@@ -571,14 +585,14 @@
             </div>`;
 
         const compCompletedSub = prev.hasPrevData && prev.deltaCompleted !== null
-            ? `${prev.deltaCompleted >= 0 ? '+' : ''}${prev.deltaCompleted} vs last month`
+            ? `${prev.deltaCompleted >= 0 ? '+' : ''}${prev.deltaCompleted} vs comparable period`
             : 'Completed in period';
         const compWorkSub = prev.hasPrevData && prev.deltaWorkPct !== null
-            ? `${prev.deltaWorkPct >= 0 ? '+' : ''}${prev.deltaWorkPct}% vs last month`
+            ? `${prev.deltaWorkPct >= 0 ? '+' : ''}${prev.deltaWorkPct}% vs comparable period`
             : `${m.kpis.timeEntries} work sessions`;
         const attSub = m.period.inProgress
-            ? `${s.absentDays} absent so far, ${s.lateArrivals} late`
-            : `${s.absentDays} absent, ${s.lateArrivals} late`;
+            ? `${s.absentDays} unverified so far, ${s.lateArrivals} late`
+            : `${s.absentDays} unverified, ${s.lateArrivals} late`;
         const qcSub = s.qcRating !== null
             ? `Avg rating: ${Number(s.qcRating).toFixed(1)}/5.0`
             : (s.qcReviews ? `${s.qcPassed} pass / ${s.qcFailed} fail` : 'No QC evaluations');
@@ -595,7 +609,7 @@
             { label: 'Attendance Days', val: `${s.presentDays || 0} / ${s.workingDays || 0}`, sub: attSub, icon: 'solar:calendar-check-bold-duotone', color: 'text-teal-600 bg-teal-50' },
             { label: 'Total Break Time', val: fmtHm(s.breakSec || 0), sub: `Avg ${s.avgDailyBreakMins || 0}m / present day`, icon: 'solar:cup-bold-duotone', color: 'text-orange-600 bg-orange-50' },
             { label: 'QC Score', val: s.qcScore !== null && s.qcScore !== undefined ? `${s.qcScore}%` : 'N/A', sub: qcSub, icon: 'solar:shield-check-bold-duotone', color: 'text-violet-600 bg-violet-50' },
-            { label: 'Delivery Score', val: s.deliveryScore !== null && s.deliveryScore !== undefined ? `${s.deliveryScore}%` : 'N/A', sub: s.completed ? 'On-time delivery performance' : 'No completed tasks', icon: 'solar:rocket-bold-duotone', color: 'text-emerald-600 bg-emerald-50' }
+            { label: 'Delivery Score', val: s.deliveryScore !== null && s.deliveryScore !== undefined ? `${s.deliveryScore}%` : 'N/A', sub: s.deliveryEligible ? `${s.deliveryEligible} completions with recorded deadlines` : 'No verifiable deadlines', icon: 'solar:rocket-bold-duotone', color: 'text-emerald-600 bg-emerald-50' }
         ];
 
         const cardsHtml = `
@@ -662,7 +676,7 @@
                         <div class="grid grid-cols-2 gap-2.5">
                             <div class="rounded-xl bg-white p-3 border border-slate-100">
                                 <div class="text-[10px] font-bold uppercase text-slate-400">On-Time Completions</div>
-                                <div class="text-sm font-black text-emerald-700">${esc(`${s.onTimeCompleted || 0} / ${s.completed || 0}`)}</div>
+                                <div class="text-sm font-black text-emerald-700">${esc(s.deliveryEligible ? `${s.onTimeCompleted || 0} / ${s.deliveryEligible}` : 'N/A')}</div>
                             </div>
                             <div class="rounded-xl bg-white p-3 border border-slate-100">
                                 <div class="text-[10px] font-bold uppercase text-slate-400">Overdue Open Tasks</div>
@@ -700,7 +714,7 @@
                 fmtHm(r.breakSec),
                 qcLabel,
                 delLabel,
-                `<button type="button" onclick="OneReport.setFilter('employee', '${esc(r.email)}')" class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-bold cursor-pointer">View</button>`
+                `<div class="flex flex-wrap gap-1"><button type="button" onclick="OneReport.setFilter('employee', '${esc(r.email)}')" class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-bold cursor-pointer">View</button><button type="button" data-email="${esc(r.email)}" onclick="OneReport.openMonthlyReport(this.dataset.email)" class="px-2.5 py-1 rounded-lg border border-indigo-200 text-indigo-700 text-[11px] font-bold cursor-pointer">Monthly Report</button></div>`
             ];
         });
 
@@ -970,6 +984,169 @@
             `<p class="text-[11px] text-slate-400 mt-2">Late = first check-in after 9:45 AM. Working hours = first check-in to last check-out minus breaks; days with a missing check-out are not counted. Client, category and source filters do not apply to attendance.</p>`;
     }
 
+    function renderDecisionSupport(m) {
+        const ds = m.decisionSupport;
+        if (!ds) return '<div class="p-10 text-center text-sm text-slate-400">Decision support data unavailable.</div>';
+        const pd = ds.periodDelta || {};
+        const wb = ds.workloadBalance || { overloaded: [], balanced: [], underutilized: [], noCapacity: [], rebalanceSuggestions: [] };
+        const sevStyles = {
+            high: { box: 'bg-rose-50/70 border-rose-200', badge: 'bg-rose-100 text-rose-700', icon: 'solar:danger-triangle-bold-duotone', iconColor: 'text-rose-600' },
+            medium: { box: 'bg-amber-50/70 border-amber-200', badge: 'bg-amber-100 text-amber-800', icon: 'solar:shield-warning-bold-duotone', iconColor: 'text-amber-600' },
+            info: { box: 'bg-indigo-50/60 border-indigo-200', badge: 'bg-indigo-100 text-indigo-700', icon: 'solar:info-circle-bold-duotone', iconColor: 'text-indigo-600' }
+        };
+
+        const summaryCards = `
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5 mb-6">
+                <div class="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
+                    <div class="text-xs font-semibold text-slate-500">Period Hours vs Prior</div>
+                    <div class="text-2xl font-black text-slate-900 mt-2">${pd.currLoggedHours ?? 0}h</div>
+                    <div class="text-[11px] font-medium mt-0.5 ${pd.deltaWorkPct > 0 ? 'text-emerald-600' : pd.deltaWorkPct < 0 ? 'text-amber-600' : 'text-slate-400'}">
+                        ${pd.hasPrevData && pd.deltaWorkPct !== null ? `${pd.deltaWorkPct >= 0 ? '+' : ''}${pd.deltaWorkPct}% vs ${pd.prevLoggedHours}h prior` : 'No prior baseline'}
+                    </div>
+                </div>
+                <div class="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
+                    <div class="text-xs font-semibold text-slate-500">Overloaded Staff</div>
+                    <div class="text-2xl font-black ${wb.overloaded.length ? 'text-rose-600' : 'text-emerald-600'} mt-2">${wb.overloaded.length}</div>
+                    <div class="text-[11px] font-medium text-slate-400 mt-0.5">&ge; 95% utilization or &ge; 2 overdue</div>
+                </div>
+                <div class="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
+                    <div class="text-xs font-semibold text-slate-500">Available Capacity Pool</div>
+                    <div class="text-2xl font-black text-indigo-600 mt-2">${wb.underutilized.length}</div>
+                    <div class="text-[11px] font-medium text-slate-400 mt-0.5">&lt; 65% utilization with spare hours</div>
+                </div>
+                <div class="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
+                    <div class="text-xs font-semibold text-slate-500">Active Risk Alerts</div>
+                    <div class="text-2xl font-black ${ds.alerts.some(a => a.severity === 'high') ? 'text-rose-600' : 'text-slate-900'} mt-2">${ds.alerts.length}</div>
+                    <div class="text-[11px] font-medium text-slate-400 mt-0.5">${ds.topQcMistakes.length ? `Top QC issue: ${esc(ds.topQcMistakes[0].mistake)}` : 'Delivery, quality & capacity checks'}</div>
+                </div>
+            </div>`;
+
+        const alertsHtml = ds.alerts.length
+            ? `<div class="space-y-3">${ds.alerts.map(a => {
+                const st = sevStyles[a.severity] || sevStyles.info;
+                return `<div class="rounded-2xl border p-4 ${st.box} flex items-start gap-3">
+                    <iconify-icon icon="${st.icon}" width="20" class="${st.iconColor} shrink-0 mt-0.5"></iconify-icon>
+                    <div class="flex-1 min-w-0">
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${st.badge}">${esc(a.severity)}</span>
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500">${esc(a.category)}</span>
+                        </div>
+                        <div class="text-sm font-bold text-slate-900 mt-1">${esc(a.title)}</div>
+                        <p class="text-xs text-slate-600 mt-0.5">${esc(a.detail)}</p>
+                        <p class="text-xs font-semibold text-slate-800 mt-1.5">Recommended action: ${esc(a.action)}</p>
+                    </div>
+                </div>`;
+            }).join('')}</div>`
+            : '<div class="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-5 text-xs font-semibold text-emerald-700">No critical delivery, quality, or capacity bottlenecks detected in this period.</div>';
+
+        const rebalanceHtml = wb.rebalanceSuggestions.length
+            ? `<div class="space-y-2.5">${wb.rebalanceSuggestions.map(s => `
+                <div class="rounded-xl border border-slate-200/80 bg-white p-3.5 text-xs">
+                    <div class="font-bold text-slate-800">${esc(s.fromEmployee)} &rarr; ${esc(s.toEmployee)}</div>
+                    <p class="text-slate-600 mt-1">${esc(s.recommendation)}</p>
+                </div>`).join('')}</div>`
+            : '<p class="text-xs text-slate-400 py-4 text-center">Workload is balanced across available capacity (no overload + spare-capacity pairs).</p>';
+
+        const mistakesTable = ds.topQcMistakes.length
+            ? table(['QC Mistake / Root Cause', 'Occurrences', 'Share'], ds.topQcMistakes.map(x => [esc(x.mistake), x.count, `${x.sharePct}%`]), { right: [1, 2] })
+            : '<p class="text-xs text-slate-400 py-4 text-center">No QC mistake items recorded in this period.</p>';
+
+        const clientRisksHtml = ds.clientRisks.length
+            ? table(['Client', 'Hours', 'Team Share', 'Rework Loops', 'Overdue', 'Risk Flag'],
+                ds.clientRisks.map(c => [esc(c.client), `${c.hours}h`, `${c.sharePct}%`, c.reworkLoops, c.overdue, c.concentrationRisk ? 'High Concentration (>35%)' : 'Elevated Rework / Overdue']),
+                { right: [1, 2, 3, 4] })
+            : '<p class="text-xs text-slate-400 py-4 text-center">No client concentration or rework risk flags.</p>';
+
+        return summaryCards + `
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-6">
+                <div class="rounded-2xl border border-slate-100 p-4 bg-slate-50/40">
+                    <h4 class="text-xs font-black uppercase tracking-wider text-slate-500 mb-3">Executive Risk & Bottleneck Alerts</h4>
+                    ${alertsHtml}
+                </div>
+                <div class="rounded-2xl border border-slate-100 p-4 bg-slate-50/40">
+                    <h4 class="text-xs font-black uppercase tracking-wider text-slate-500 mb-3">Workload Rebalancing Recommendations</h4>
+                    ${rebalanceHtml}
+                </div>
+            </div>
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <div class="rounded-2xl border border-slate-100 p-4 bg-white">
+                    <h4 class="text-xs font-black uppercase tracking-wider text-slate-500 mb-3">Top QC Failure Root Causes</h4>
+                    ${mistakesTable}
+                </div>
+                <div class="rounded-2xl border border-slate-100 p-4 bg-white">
+                    <h4 class="text-xs font-black uppercase tracking-wider text-slate-500 mb-3">Client Effort & Delivery Risk Watchlist</h4>
+                    ${clientRisksHtml}
+                </div>
+            </div>`;
+    }
+
+    function renderEmployeeDevelopment(m) {
+        const dev = m.development;
+        if (!dev) return '<div class="p-10 text-center text-sm text-slate-400">Employee development data unavailable.</div>';
+        const s = dev.summary || {};
+
+        const summaryCards = `
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5 mb-6">
+                <div class="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
+                    <div class="text-xs font-semibold text-slate-500">Total Learning Hours</div>
+                    <div class="text-2xl font-black text-indigo-600 mt-2">${s.totalLearningHours ?? 0}h</div>
+                    <div class="text-[11px] font-medium text-slate-400 mt-0.5">${s.employeesWithLearning || 0} / ${s.totalEmployees || 0} staff logged learning</div>
+                </div>
+                <div class="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
+                    <div class="text-xs font-semibold text-slate-500">Avg Learning / Person</div>
+                    <div class="text-2xl font-black text-slate-900 mt-2">${s.avgLearningHours ?? 0}h</div>
+                    <div class="text-[11px] font-medium text-slate-400 mt-0.5">Benchmark: 2–4h / month</div>
+                </div>
+                <div class="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
+                    <div class="text-xs font-semibold text-slate-500">Avg Skill Breadth</div>
+                    <div class="text-2xl font-black text-purple-600 mt-2">${s.avgSkillBreadth ?? 0}</div>
+                    <div class="text-[11px] font-medium text-slate-400 mt-0.5">Active task categories (&ge;30m)</div>
+                </div>
+                <div class="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
+                    <div class="text-xs font-semibold text-slate-500">First-Time-Right Rate</div>
+                    <div class="text-2xl font-black text-emerald-600 mt-2">${s.avgFirstTimeRightPct !== null && s.avgFirstTimeRightPct !== undefined ? `${s.avgFirstTimeRightPct}%` : 'N/A'}</div>
+                    <div class="text-[11px] font-medium text-slate-400 mt-0.5">Tasks completed without rework</div>
+                </div>
+            </div>`;
+
+        const devTable = table(
+            ['Employee', 'Primary Skill', 'Skill Breadth', 'Learning Hours', 'First-Time-Right', 'QC Score', 'Delivery Score', 'Top Coaching Focus'],
+            dev.rows.map(r => [
+                esc(r.employee),
+                esc(r.primarySkill),
+                r.skillBreadth,
+                `${r.learningHours}h (${r.learningSharePct}%)`,
+                r.firstTimeRightPct !== null ? `${r.firstTimeRightPct}%` : 'N/A',
+                r.qcScore !== null ? `${r.qcScore}%` : 'N/A',
+                r.deliveryScore !== null ? `${r.deliveryScore}%` : 'N/A',
+                esc(r.coachingTips[0] || '—')
+            ]),
+            { right: [2, 3, 4, 5, 6], empty: 'No employee development records in this period.' }
+        );
+
+        const cardsHtml = dev.rows.length ? `
+            <div class="mt-6 grid grid-cols-1 lg:grid-cols-2 gap-4">
+                ${dev.rows.map(r => `
+                    <div class="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
+                        <div class="flex items-center justify-between gap-2 mb-2.5">
+                            <div>
+                                <div class="text-sm font-bold text-slate-900">${esc(r.employee)}</div>
+                                <div class="text-[11px] text-slate-400">${esc(r.role || 'Team Member')} &bull; Primary: ${esc(r.primarySkill)}</div>
+                            </div>
+                            <span class="px-2.5 py-1 rounded-xl text-[11px] font-bold bg-indigo-50 text-indigo-700">${r.learningHours}h Learning</span>
+                        </div>
+                        <div class="flex flex-wrap gap-1.5 mb-3">
+                            ${r.skills.length ? r.skills.map(sk => `<span class="px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-slate-100 text-slate-700">${esc(sk.category)}: ${sk.hours}h (${sk.sharePct}%)</span>`).join('') : '<span class="text-[11px] text-slate-400">No logged skill hours</span>'}
+                        </div>
+                        <div class="space-y-1.5 text-xs text-slate-700">
+                            ${r.coachingTips.map(tip => `<div class="flex items-start gap-2"><span class="text-purple-600 font-bold">&bull;</span><span>${esc(tip)}</span></div>`).join('')}
+                        </div>
+                    </div>`).join('')}
+            </div>` : '';
+
+        return summaryCards + devTable + cardsHtml;
+    }
+
     // ─────────────────────────────────────────────────────────────
     // Charts
     // ─────────────────────────────────────────────────────────────
@@ -985,8 +1162,22 @@
         ['attendance', 'Attendance summary']
     ];
 
-    function renderOverview() {
-        return `<div class="grid grid-cols-1 lg:grid-cols-2 gap-5">${CHARTS.map(([id, title]) => `
+    function renderOverview(m) {
+        const ds = m && m.decisionSupport;
+        const topAlert = ds && ds.alerts && ds.alerts[0];
+        const topRebalance = ds && ds.workloadBalance && ds.workloadBalance.rebalanceSuggestions && ds.workloadBalance.rebalanceSuggestions[0];
+        const decisionStrip = (topAlert || topRebalance) ? `
+            <div class="mb-5 rounded-2xl border border-indigo-200/80 bg-indigo-50/50 px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div class="text-xs text-slate-700 space-y-1">
+                    ${topAlert ? `<div><span class="font-black uppercase text-[10px] tracking-wider text-indigo-700 mr-1.5">Priority Alert:</span><strong>${esc(topAlert.title)}</strong> — ${esc(topAlert.action)}</div>` : ''}
+                    ${topRebalance ? `<div><span class="font-black uppercase text-[10px] tracking-wider text-purple-700 mr-1.5">Rebalance Tip:</span>${esc(topRebalance.recommendation)}</div>` : ''}
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                    <button type="button" onclick="OneReport.switchTab('decisions')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 transition-colors cursor-pointer">Open Decision Support</button>
+                    <button type="button" onclick="OneReport.switchTab('development')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer">Employee Development</button>
+                </div>
+            </div>` : '';
+        return decisionStrip + `<div class="grid grid-cols-1 lg:grid-cols-2 gap-5">${CHARTS.map(([id, title]) => `
             <div class="rounded-2xl border border-slate-100 p-4">
                 <h4 class="text-sm font-bold text-slate-800 mb-3">${title}</h4>
                 <div class="relative h-64"><canvas id="or-chart-${id}"></canvas></div>
@@ -1177,7 +1368,7 @@
 
     async function exportCsv() {
         if (!state.requests || !state.officialLeaves) await ensureLeaveDataLoaded();
-        const m = buildModel() || state.model;
+        const m = buildModel();
         if (!m) return;
         const q = v => {
             let s = v === null || v === undefined ? '' : String(v);
@@ -1205,7 +1396,7 @@
             setBusy('or-btn-xlsx', true, 'Loading leaves…');
             await ensureLeaveDataLoaded();
         }
-        const m = buildModel() || state.model;
+        const m = buildModel();
         if (!m) {
             setBusy('or-btn-xlsx', false);
             return;
@@ -1625,7 +1816,7 @@
         header(wsScorecard, 4, [
             'Employee', 'Email', 'Role', 'Total Assigned', 'Jira Assigned', 'Internal Assigned',
             'Completed', 'Pending', 'In Progress', 'Rework Tasks', 'Rework Loops',
-            'Working Hours (h)', 'Present Days', 'Working Days', 'Absent Days', 'Late Arrivals',
+            'Working Hours (h)', 'Present Days', 'Working Days', 'Unverified Days', 'Late Arrivals',
             'Break Time (h)', 'Avg Break (m/day)', 'QC Score (%)', 'QC Rating', 'Delivery Score (%)'
         ], [24, 28, 28, 13, 13, 15, 11, 10, 11, 13, 13, 16, 12, 13, 12, 12, 14, 16, 13, 11, 15]);
         if (scRows.length) {
@@ -1802,7 +1993,7 @@
             setBusy('or-btn-pdf', true, 'Loading leaves…');
             await ensureLeaveDataLoaded();
         }
-        const m = buildModel() || state.model;
+        const m = buildModel();
         if (!m) {
             setBusy('or-btn-pdf', false);
             return;
@@ -2200,6 +2391,13 @@
         },
         setPeriodValue(key, val) { state.period[key] = val; render(); },
         setFilter(key, val) { state.filters[key] = val; state.logLimit = 200; render(); },
+        openMonthlyReport(email) {
+            const row = state.model?.scorecard?.rows?.find(r => r.email === email);
+            if (!row || !window.MyMonthlyReport || typeof window.switchView !== 'function') return;
+            if (window.MyMonthlyReport.openFromOneReport(email, state.model.period)) {
+                window.switchView('my-monthly-report');
+            }
+        },
         resetFilters() {
             state.period = { mode: 'current_month', month: '', from: '', to: '' };
             state.filters = { employee: 'all', client: 'all', category: 'all', source: 'all' };
@@ -2213,6 +2411,14 @@
         exportPdf,
         exportCsv,
         getModel: () => state.model,
+        getCalendarData: () => {
+            const E = window.OneReportEngine;
+            const scope = E.resolveScope(window.currentUser, E.browserScopeContext());
+            const normalize = e => window.OneDeskReportingEngine?.normalizeEmail(e) || String(e || '').trim().toLowerCase();
+            return { requests: state.requests ? state.requests.filter(r => scope.emails === null || scope.emails.has(normalize(r.userId || r.userEmail || r.email))) : null,
+                officialLeaves: scope.level === 'none' ? null : state.officialLeaves };
+        },
+        loadCalendarData: loadRequests,
         _buildWorkbook: buildWorkbook
     };
 })(window);

@@ -326,7 +326,7 @@ describe('One Report – Full End-to-End Accuracy & Export Verification', () => 
         win.OneReport.setPeriodMode('month');
         win.OneReport.setPeriodValue('month', '2026-11');
 
-        const tabs = ['overview', 'scorecard', 'team', 'leaves', 'clients', 'matrix', 'breakdown', 'timelog', 'performance', 'qc', 'shoots', 'attendance'];
+        const tabs = ['overview', 'scorecard', 'team', 'leaves', 'clients', 'matrix', 'breakdown', 'timelog', 'performance', 'qc', 'shoots', 'attendance', 'decisions', 'development'];
         tabs.forEach(tab => {
             win.OneReport.switchTab(tab);
             const body = win.document.getElementById('or-tab-body')!.innerHTML;
@@ -541,10 +541,10 @@ describe('One Report – Full End-to-End Accuracy & Export Verification', () => 
         expect(s.jiraAssigned).toBe(1);
         expect(s.internalAssigned).toBe(0);
         expect(s.completed).toBe(1);
-        expect(s.deliveryScore).toBe(100);
+        expect(s.deliveryScore).toBeNull(); // No verifiable deadline and completion timestamp.
         expect(s.presentDays).toBe(1);
         expect(s.workingDays).toBe(23);
-        expect(s.absentDays).toBe(22);
+        expect(s.absentDays).toBe(20); // Remaining unverified days exclude approved leave.
         expect(s.breakSec).toBe(1800);
         expect(s.avgDailyBreakMins).toBe(30);
         expect(s.qcReviews).toBe(2);
@@ -591,7 +591,7 @@ describe('One Report – Full End-to-End Accuracy & Export Verification', () => 
         const alexNov = mNov.performance.find((r: any) => r.email === 'alexvilpower@gmail.com');
         // NOV-103 from timeLogs even though not in win.tasks
         expect(alexNov.assigned).toBe(1);
-        expect(alexNov.completed).toBe(1);
+        expect(alexNov.completed).toBe(0); // Logging time doesn't establish completion.
 
         // Switching to December 2026: NOV-102 (open NOV task) must NOT leak into Dec; DEC-201 belongs to Dec!
         win.OneReport.setPeriodValue('month', '2026-12');
@@ -612,5 +612,32 @@ describe('One Report – Full End-to-End Accuracy & Export Verification', () => 
         expect(snippet).toContain("includes('1st')");
         expect(snippet).toContain("includes('second')");
         expect(snippet).toContain("includes('2nd')");
+    });
+
+    it('computes Management Decision Support and Employee Development metrics and reconciles ECTT', async () => {
+        await win.OneReport.reloadLeaves();
+        win.OneReport.setPeriodMode('month');
+        win.OneReport.setPeriodValue('month', '2026-11');
+
+        const m = win.OneReport.getModel();
+        expect(m.decisionSupport).toBeDefined();
+        expect(m.decisionSupport.topQcMistakes[0]).toEqual(expect.objectContaining({ mistake: 'Design: Spacing', count: 1 }));
+        expect(m.decisionSupport.alerts.length).toBeGreaterThan(0);
+
+        expect(m.development).toBeDefined();
+        const karthikaDev = m.development.rows.find((r: any) => r.email === 'karthikavilpower@gmail.com');
+        expect(karthikaDev).toBeDefined();
+        expect(karthikaDev.primarySkill).toBe('Design');
+        expect(karthikaDev.topMistakes[0].mistake).toBe('Design: Spacing');
+        expect(karthikaDev.coachingTips.some((t: string) => t.includes('Design: Spacing'))).toBe(true);
+
+        // Verify employee-client-timing-report.js reconciles with OneReportEngine (excludes break log tl7)
+        const ecttSrc = fs.readFileSync(path.join(ROOT, 'employee-client-timing-report.js'), 'utf8');
+        win.eval(ecttSrc);
+        win.reportDateFrom = '2026-11-01';
+        win.reportDateTo = '2026-11-30';
+        const reconciled = win.getEcttReconciledLogs({ employee: 'all', client: 'all', taskType: 'all', status: 'all' });
+        const ecttTotalSec = reconciled.reduce((s: number, l: any) => s + (l.durationSeconds || 0), 0);
+        expect(ecttTotalSec).toBe(m.kpis.totalSec);
     });
 });

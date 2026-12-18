@@ -44,7 +44,7 @@
     ];
     const CATEGORIES = CATEGORY_RULES.map(r => r[0]).concat(['Other']);
 
-    const ADMIN_ROLES = ['system admin', 'administrator', 'owner', 'super admin'];
+    const ADMIN_ROLES = ['admin', 'system admin', 'administrator', 'owner', 'super admin', 'head of operations'];
 
     // ─────────────────────────────────────────────────────────────
     // Small helpers
@@ -140,8 +140,16 @@
 
     function deriveCategory(desc, task) {
         const text = `${desc || ''} ${(task && (task.issueType || '')) || ''}`.toLowerCase();
+        if (/^\s*\[qc\]/i.test(String(desc || ''))) return 'QC Review';
         if (task && (task.shootPlan || task.shootGroupId)) return 'Shoot';
         if (task && (task.learningSession === true || String(task.id || '').toUpperCase().startsWith('LEARN-'))) return 'Learning';
+        // Prefer an explicit work category over the title heuristic.
+        const aliases = { 'content': 'Content Writing', 'quality check': 'QC Review', 'website design ( alex)': 'SEO & Web' };
+        for (const value of [task && task.category, task && task.taskCategory, task && task.workCategory, task && task.taskType]) {
+            const key = String(value || '').trim().toLowerCase();
+            const category = aliases[key] || CATEGORIES.find(c => c.toLowerCase() === key);
+            if (category && category !== 'Other') return category;
+        }
         for (const [name, re] of CATEGORY_RULES) if (re.test(text)) return name;
         return 'Other';
     }
@@ -154,7 +162,7 @@
     function isBreakLog(raw) {
         const id = String(raw.taskId || '').toLowerCase();
         const d = String(raw.taskDesc || raw.taskName || '').trim().toLowerCase();
-        return id === 'break' || id.startsWith('break-') || raw.isBreak === true ||
+        return id === 'break' || id.startsWith('break-') || raw.isBreak === true || raw.type === 'break' ||
             /^(lunch|tea|coffee|short)?\s*break$/.test(d) || d === 'on break';
     }
 
@@ -218,7 +226,9 @@
     function resolveScope(viewer, ctx) {
         const email = normEmail(viewer && viewer.email);
         if (!email) return { level: 'none', emails: new Set() };
-        const role = String((viewer && viewer.role) || '').trim().toLowerCase();
+        // Do not elevate a caller merely because they supply a privileged role string.
+        const profile = [...(ctx.staff || []), ...(ctx.users || [])].find(u => u && normEmail(u.email) === email);
+        const role = String(profile && (profile.role || profile.designation) || '').trim().toLowerCase();
         const adminEmails = (ctx.adminEmails || []).map(normEmail);
         const managerEmails = (ctx.managerEmails || []).map(normEmail);
 
@@ -239,6 +249,18 @@
         if (!scope) return false;
         if (scope.emails === null) return true;
         return scope.emails.has(normEmail(email));
+    }
+
+    // Both reporting views use the same application-level role policy.
+    function browserScopeContext() {
+        const email = window.currentUser && window.currentUser.email;
+        return {
+            staff: window.USERS || [],
+            users: Array.from(window.allUsersMap?.values?.() || []),
+            adminEmails: [...(window.ADMIN_EMAILS || []), ...(email && typeof window.isAdmin === 'function' && window.isAdmin() ? [email] : [])],
+            managerEmails: [...(window.MANAGER_EMAILS || []), ...(email && typeof window.isManager === 'function' && window.isManager() ? [email] : [])],
+            approvalChains: window.LEAVE_APPROVAL_CHAINS || {}
+        };
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -292,9 +314,9 @@
     // Time log normalisation
     // ─────────────────────────────────────────────────────────────
 
-    function normalizeLogs(ctx, taskMap, dir) {
+    function normalizeLogs(ctx, taskMap, dir, scope) {
         const out = [];
-        const seen = new Set();
+        const seen = new Map();
         let breaksExcluded = 0;
         let undated = 0;
 
@@ -302,10 +324,11 @@
             if (!raw || typeof raw !== 'object') return;
             const email = normEmail(raw.userId || raw.email || raw.userEmail);
             if (!email) return;
+            if (scope && !inScope(scope, email)) return;
             if (isBreakLog(raw)) { breaksExcluded++; return; }
 
-            const start = toTs(raw.startTime || raw.startedAt);
-            const end = toTs(raw.endTime || raw.completedAt);
+            let start = toTs(raw.startTime || raw.startedAt);
+            let end = toTs(raw.endTime || raw.completedAt);
             let dur = num(raw.durationSeconds);
             if (dur === null && num(raw.duration) !== null) {
                 const d = num(raw.duration);
@@ -314,27 +337,29 @@
             if (dur === null && start && end && end > start) dur = (end - start) / 1000;
             if (dur === null && num(raw.hours) !== null) dur = num(raw.hours) * HOUR;
             dur = Math.max(0, Math.floor(dur || 0));
+            if (start && end && end > start) dur = Math.min(dur, Math.floor((end - start) / 1000));
             if (dur === 0) return;
 
             const aggregate = isExplicitAggregate(raw) || (!start && !end);
+            if (!aggregate && !start && end) start = end - dur * 1000;
+            if (!aggregate && start && (!end || end <= start)) end = start + dur * 1000;
             const dateTs = start || end || toTs(raw.date) || toTs(raw.timestamp) ||
                 (raw.month ? toTs(`${raw.month}-01`) : 0);
             if (!dateTs) { undated++; return; }
 
-            const key = raw.id || `${String(raw.taskId || raw.taskDesc || '').trim().toLowerCase()}_${start || dateTs}_${email}`;
-            if (seen.has(key)) return;
-            seen.add(key);
+            const key = `${email}|${raw.id || `${String(raw.taskId || raw.taskDesc || '').trim().toLowerCase()}_${start || dateTs}`}`;
 
             const taskId = String(raw.taskId || '').trim();
             const task = taskId ? taskMap.get(taskId.toLowerCase()) : null;
             const desc = String(raw.taskDesc || raw.taskName || raw.title || (task && (task.desc || task.summary)) || '').trim();
             const client = cleanClient(raw.client || raw.clientName || (task && task.client));
-            const category = deriveCategory(desc, task);
+            const category = raw.isQc === true || String(raw.type || '').toLowerCase() === 'qc' ? 'QC Review' : deriveCategory(desc, { ...task, category: raw.workCategory || raw.category || raw.activity || task?.category });
             const person = dir.get(email);
 
-            out.push({
+            const row = {
                 idx,
-                id: String(key),
+                revisionTs: toTs(raw.updatedAt || raw.modifiedAt),
+                id: String(raw.id || key),
                 email,
                 employee: (person && person.name) || raw.userName || email,
                 dateTs,
@@ -351,8 +376,17 @@
                 description: desc || 'Untitled task',
                 entryType: aggregate ? AGGREGATE_LABEL : 'Session',
                 remarks: aggregate ? AGGREGATE_LABEL + ' (no start/end recorded)' : ''
-            });
+            };
+            // Prefer an explicitly newer revision, then the longest recorded duration.
+            // A stable tie break makes overlapping/duplicate imports independent of fetch order.
+            const previous = seen.get(key);
+            const rank = r => [r.revisionTs, r.rawSeconds, r.end, r.start];
+            const a = rank(row), b = previous ? rank(previous) : [];
+            const firstDiff = a.findIndex((v, i) => v !== b[i]);
+            const tie = r => [r.taskId, r.client, r.category, r.description, r.entryType].join('\u0001');
+            if (!previous || (firstDiff >= 0 ? a[firstDiff] > b[firstDiff] : tie(row) < tie(previous))) seen.set(key, row);
         });
+        out.push(...seen.values());
 
         // Build earliest check-in map & merged disjoint break intervals per user BEFORE overlap sweep
         const checkInByDate = {};
@@ -361,6 +395,7 @@
             if (!e) return;
             const em = normEmail(e.userId || e.email);
             if (!em) return;
+            if (scope && !inScope(scope, em)) return;
             const ts = toTs(e.timestamp);
             if (e.type === 'check_in' && ts) {
                 const d = localDateStr(ts);
@@ -423,42 +458,132 @@
         out.filter(l => l.entryType === 'Session' && l.start).forEach(l => (byUser[l.email] = byUser[l.email] || []).push(l));
         let overlapSecondsRemoved = 0;
         Object.values(byUser).forEach(list => {
-            list.sort((a, b) => a.start - b.start);
+            list.sort((a, b) => a.start - b.start || a.end - b.end || a.id.localeCompare(b.id));
             let cursor = 0;
             list.forEach(l => {
                 const end = l.end && l.end > l.start ? l.end : l.start + l.rawSeconds * 1000;
                 const effStart = cursor ? Math.max(l.start, cursor) : l.start;
-                if (effStart > l.start) {
-                    const overlap = Math.floor((Math.min(end, cursor) - l.start) / 1000);
-                    if (overlap > 0) {
-                        const cut = Math.min(overlap, l.seconds);
-                        l.seconds -= cut;
-                        overlapSecondsRemoved += cut;
-                        const prevRemark = l.remarks ? l.remarks + ' | ' : '';
-                        l.remarks = `${prevRemark}Overlaps another session – ${Math.round(cut / 60)}m not double-counted`;
-                    }
-                }
                 cursor = Math.max(cursor, end);
-
-                if (effStart < end && l.seconds > 0) {
-                    const userBreaks = mergedBreaksByUser[l.email] || [];
-                    let breakOverlapSec = 0;
-                    userBreaks.forEach(b => {
-                        if (b.end > effStart && b.start < end) {
-                            breakOverlapSec += Math.floor((Math.min(end, b.end) - Math.max(effStart, b.start)) / 1000);
-                        }
-                    });
-                    if (breakOverlapSec > 0) {
-                        const bCut = Math.min(breakOverlapSec, l.seconds);
-                        l.seconds = Math.max(0, l.seconds - bCut);
-                        const prevRemark = l.remarks ? l.remarks + ' | ' : '';
-                        l.remarks = `${prevRemark}Break (${Math.round(bCut / 60)}m) deducted`;
-                    }
+                l.effectiveStart = Math.min(end, effStart);
+                l.effectiveEnd = end;
+                l.breakIntervals = (mergedBreaksByUser[l.email] || []).filter(b => b.end > effStart && b.start < end);
+                // Recorded duration can already exclude holds/breaks. Cap by the available
+                // non-overlapping, non-break interval instead of subtracting the same time twice.
+                const availableBeforeBreaks = Math.max(0, Math.floor((end - l.effectiveStart) / 1000));
+                const afterOverlap = Math.min(l.seconds, availableBeforeBreaks);
+                const overlapCut = l.seconds - afterOverlap;
+                if (overlapCut > 0) {
+                    overlapSecondsRemoved += overlapCut;
+                    l.remarks += `${l.remarks ? ' | ' : ''}Overlaps another session - ${Math.round(overlapCut / 60)}m not double-counted`;
                 }
+                const breakMs = l.breakIntervals.reduce((sum, b) => sum + Math.max(0, Math.min(end, b.end) - Math.max(l.effectiveStart, b.start)), 0);
+                const availableSec = Math.max(0, Math.floor((end - l.effectiveStart - breakMs) / 1000));
+                l.seconds = Math.min(afterOverlap, availableSec);
+                const breakCut = afterOverlap - l.seconds;
+                if (breakCut > 0) l.remarks += `${l.remarks ? ' | ' : ''}Break (${Math.round(breakCut / 60)}m) deducted`;
+
             });
         });
 
         return { logs: out, breaksExcluded, undated, overlapSecondsRemoved };
+    }
+
+    // A session crossing midnight/month boundaries contributes only its in-range
+    // portion. Partition using cumulative rounding so adjacent periods reconcile.
+    function entriesForPeriod(logs, fromTs, toTs) {
+        const result = [];
+        const limit = toTs + 1;
+        for (const l of logs) {
+            if (l.entryType !== 'Session' || !l.start) {
+                if (l.dateTs >= fromTs && l.dateTs <= toTs) result.push(l);
+                continue;
+            }
+            const start = l.effectiveStart ?? l.start;
+            const end = l.effectiveEnd ?? (l.end || l.start + l.rawSeconds * 1000);
+            const a = Math.max(start, fromTs), b = Math.min(end, limit);
+            if (b <= a) continue;
+            const seconds = secondsInInterval(l, a, b);
+            result.push({ ...l, allocatedSeconds: l.allocatedSeconds ?? l.seconds, start: a, end: b, dateTs: a, date: localDateStr(a), seconds, remarks: l.remarks + (a !== start || b !== end ? ' | Clipped to report period' : '') });
+        }
+        return result;
+    }
+
+    function secondsInInterval(l, a, b) {
+        const start = l.effectiveStart ?? l.start;
+        const end = l.effectiveEnd ?? l.end;
+        const activeUntil = t => Math.max(0, Math.min(end, t) - start - (l.breakIntervals || []).reduce((sum, br) => sum + Math.max(0, Math.min(t, end, br.end) - Math.max(start, br.start)), 0));
+        const totalActive = activeUntil(end);
+        const allocated = l.allocatedSeconds ?? l.seconds;
+        return totalActive > 0 ? Math.floor(allocated * activeUntil(b) / totalActive) - Math.floor(allocated * activeUntil(a) / totalActive) : 0;
+    }
+
+    function dailyWorkSlices(entries) {
+        const slices = [];
+        entries.forEach(l => {
+            if (l.entryType !== 'Session' || !l.start || !l.end) {
+                slices.push({ ...l, aggregateSeconds: l.seconds });
+                return;
+            }
+            for (let a = l.start; a < l.end;) {
+                const next = new Date(a);
+                next.setHours(24, 0, 0, 0);
+                const b = Math.min(l.end, next.getTime());
+                slices.push({ ...l, dateTs: a, date: localDateStr(a), start: a, end: b, seconds: secondsInInterval(l, a, b), aggregateSeconds: 0 });
+                a = b;
+            }
+        });
+        return slices;
+    }
+
+    const contributionKey = (email, id) => `${normEmail(email)}|${String(id || '-').trim().toLowerCase()}`;
+    function buildTaskDetails(performance, entries) {
+        const rows = new Map();
+        performance.forEach(p => p.taskRows.forEach(t => {
+            const key = contributionKey(p.email, t.id || t.taskId);
+            rows.set(key, { ...t, id: t.id || t.taskId, reportKey: key, reportEmployeeEmail: p.email, reportEmployee: p.employee, reportClient: cleanClient(t.client), reportCounted: true, reportSeconds: 0, reportSessions: 0, reportEntries: [] });
+        }));
+        entries.forEach(l => {
+            const key = contributionKey(l.email, l.taskId);
+            if (!rows.has(key)) rows.set(key, { id: l.taskId, desc: l.description, client: l.client, status: 'Not counted as assigned', reportKey: key, reportEmployeeEmail: l.email, reportEmployee: l.employee, reportClient: l.client, reportInternal: l.source === 'Internal', reportCounted: false, reportCompleted: false, reportReworkCount: 0, reportSeconds: 0, reportSessions: 0, reportEntries: [] });
+            const row = rows.get(key);
+            row.reportSeconds += l.seconds;
+            row.reportSessions += l.entryType === 'Session' ? 1 : 0;
+            row.reportEntries.push(l);
+        });
+        return [...rows.values()];
+    }
+
+    function buildClientDetails(taskDetails) {
+        const clients = new Map();
+        const get = name => {
+            if (!clients.has(name)) clients.set(name, { name, totalSeconds: 0, sessionsCount: 0, aggregateCount: 0, assignedCount: 0, completedCount: 0, tasks: [] });
+            return clients.get(name);
+        };
+        taskDetails.forEach(t => {
+            const parts = new Map();
+            if (t.reportCounted) parts.set(t.reportClient, { seconds: 0, sessions: 0, aggregate: 0 });
+            t.reportEntries.forEach(l => {
+                if (!parts.has(l.client)) parts.set(l.client, { seconds: 0, sessions: 0, aggregate: 0 });
+                const p = parts.get(l.client);
+                p.seconds += l.seconds;
+                p.sessions += l.entryType === 'Session' ? 1 : 0;
+                p.aggregate += l.entryType === 'Session' ? 0 : 1;
+            });
+            parts.forEach((p, name) => {
+                const c = get(name);
+                const counted = t.reportCounted && name === t.reportClient;
+                c.totalSeconds += p.seconds; c.sessionsCount += p.sessions; c.aggregateCount += p.aggregate;
+                c.assignedCount += counted ? 1 : 0;
+                c.completedCount += counted && t.reportCompleted ? 1 : 0;
+                c.tasks.push({ reportKey: t.reportKey, workingTimeSec: p.seconds, workSessionsCount: p.sessions, isCompleted: counted && t.reportCompleted, reportCounted: counted });
+            });
+        });
+        return [...clients.values()].sort((a,b) => b.totalSeconds - a.totalSeconds || a.name.localeCompare(b.name));
+    }
+
+    function normalizePeriodEntries(ctx, fromTs, toTs) {
+        const taskMap = new Map((ctx.tasks || []).filter(t => t && (t.id || t.taskId)).map(t => [String(t.id || t.taskId).trim().toLowerCase(), t]));
+        return entriesForPeriod(normalizeLogs(ctx, taskMap, buildDirectory(ctx)).logs, fromTs, toTs);
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -547,7 +672,7 @@
         const idx = {};
         (requests || []).forEach(r => {
             if (!r) return;
-            const status = String(r.status || '').toLowerCase().trim();
+            const status = String(r.status || '').trim().toLowerCase().trim();
             if (status !== 'approved') return;
             const email = normEmail(r.userId || r.userEmail || r.email);
             if (!email) return;
@@ -630,23 +755,31 @@
         emails.forEach(email => {
             const recs = Object.values(days[email] || {});
             let present = 0, late = 0, breakSec = 0, workSec = 0, missingCheckout = 0;
+            const daily = [];
             recs.forEach(r => {
-                if (!r.ins.length) return;
-                present++;
-                const firstIn = Math.min(...r.ins);
-                const fin = new Date(firstIn);
-                if (fin.getHours() * 60 + fin.getMinutes() > settings.lateAfterMinutes) late++;
-                // Merge overlapping/duplicate break_end intervals on the same day so double-fired events aren't double-counted.
-                const dayBreakSec = (r.breakIntervals.length ? mergedIntervalSeconds(r.breakIntervals) : 0) + r.rawBreakSec;
-                breakSec += dayBreakSec;
+                const intervals = mergeIntervals(r.breakIntervals);
+                const dayBreakSec = intervals.reduce((sum, [s,e]) => sum + Math.floor((e-s)/1000), 0) + r.rawBreakSec;
+                const firstIn = r.ins.length ? Math.min(...r.ins) : 0;
                 const lastOut = r.outs.length ? Math.max(...r.outs) : 0;
-                if (lastOut > firstIn) {
-                    workSec += Math.max(0, Math.floor((lastOut - firstIn) / 1000) - dayBreakSec);
+                const hasCheckout = firstIn > 0 && lastOut > firstIn;
+                const dayWorkSec = hasCheckout ? Math.max(0, Math.floor((lastOut - firstIn) / 1000) - dayBreakSec) : 0;
+                const fin = new Date(firstIn);
+                const isLate = !!firstIn && fin.getHours() * 60 + fin.getMinutes() > settings.lateAfterMinutes;
+                daily.push({ email, date: r.date, firstIn, lastOut, breakSec: firstIn ? dayBreakSec : 0, workSec: dayWorkSec,
+                    breaks: firstIn ? intervals : [], late: isLate, status: !firstIn ? 'Unverified check-in' : !hasCheckout ? (r.date === todayStr ? 'Checked in' : 'Missing check-out') : 'Present' });
+                if (!firstIn) return;
+                present++;
+                if (isLate) late++;
+                // Merge overlapping/duplicate break_end intervals on the same day so double-fired events aren't double-counted.
+                breakSec += dayBreakSec;
+                if (hasCheckout) {
+                    workSec += dayWorkSec;
                 } else if (r.date !== todayStr) {
                     missingCheckout++; // hours not counted – never assumed
                 }
             });
-            result[email] = { present, late, breakSec, workSec, missingCheckout, recordedDays: recs.length };
+            result[email] = { present, late, breakSec, workSec, missingCheckout, recordedDays: recs.length,
+                presentDates: recs.filter(r => r.ins.length).map(r => r.date), daily };
         });
         return result;
     }
@@ -656,6 +789,9 @@
     // ─────────────────────────────────────────────────────────────
 
     function taskMatchesEmail(t, email) {
+        // An explicit assignment takes precedence over legacy display-name aliases.
+        const explicit = [t.assigneeEmail, t.userId, t.email].filter(v => typeof v === 'string' && v.includes('@'));
+        if (explicit.length) return explicit.some(v => normEmail(v) === email);
         const E = engine();
         if (E && typeof E.matchesUser === 'function') {
             try { return E.matchesUser(t, email); } catch (e) { /* fall through */ }
@@ -751,8 +887,8 @@
             if (byId.has(tidKey)) return;
             const existing = taskMap ? taskMap.get(tidKey) : null;
             if (existing) {
-                const hasAssignee = !!(existing.assigneeEmail || existing.userId || existing.email || existing.assignee);
-                if (!hasAssignee && !isCancelled(existing.status) && taskPasses(existing, filters)) {
+                // Work performed by this employee belongs in their report, even on a shared task.
+                if (!isCancelled(existing.status) && taskPasses(existing, filters)) {
                     byId.set(tidKey, existing);
                 }
                 return;
@@ -761,12 +897,12 @@
                 id: l.taskId,
                 desc: l.description || l.taskId,
                 client: l.client,
-                status: 'Done',
+                status: 'Status unknown',
                 assigneeEmail: email,
                 manual: l.source === 'Internal',
                 taskType: l.source === 'Internal' ? 'internal' : 'jira',
                 createdAt: l.dateTs,
-                completedAt: l.dateTs
+                isSyntheticFromLog: true
             };
             if (taskPasses(syn, filters)) byId.set(tidKey, syn);
         });
@@ -777,12 +913,14 @@
             internalAssigned: 0,
             completed: 0,
             onTimeCompleted: 0,
+            deliveryEligible: 0,
             pending: 0,
             inProgress: 0,
             overdue: 0,
             rework: 0,
             reworkLoops: 0,
-            deliveryScore: null
+            deliveryScore: null,
+            taskRows: []
         };
 
         const inRange = v => v >= period.fromTs && v <= period.toTs;
@@ -792,12 +930,14 @@
             const created = deriveTaskCreatedTs(t);
             const updated = toTs(t.updatedAt || t.updated);
             const completed = toTs(t.resolutiondate || t.completedAt || t.lastCompletedDate);
-            const dueStr = String(t.duedate || t.dueDate || '').slice(0, 10);
+            const rawDue = t.duedate || t.dueDate;
+            const dueValue = toTs(rawDue);
+            const dueStr = dueValue ? localDateStr(dueValue) : '';
             const due = toTs(dueStr);
             const post = toTs(t.postDate);
             const touches = inRange(created) || inRange(updated) || inRange(completed) || inRange(due) || inRange(post);
             const hasLogs = loggedTaskIds.has(tidKey);
-            const done = isDone(t.status);
+            const done = isDone(t.status) && (!completed || completed <= Math.min(period.toTs, nowTs));
             const internal = isInternalTaskObj(t, t.id || t.taskId);
 
             // Space-key check for Jira tasks in full-month reports (prevents NOV/OCT/DEC cross-month leakage).
@@ -829,11 +969,10 @@
                 res.completed++;
                 res.assigned++;
                 if (internal) res.internalAssigned++; else res.jiraAssigned++;
-                const compTs = completed || updated;
+                const compTs = completed;
                 if (due > 0 && compTs > 0) {
+                    res.deliveryEligible++;
                     if (compTs <= (due + DAY_MS - 1)) res.onTimeCompleted++;
-                } else {
-                    res.onTimeCompleted++;
                 }
             } else {
                 if (created && created > period.toTs) return;
@@ -852,9 +991,15 @@
                 res.rework++;
                 res.reworkLoops += Math.max(1, Number(t.reworkCount) || qcTotalRounds || 1);
             }
+            res.taskRows.push({ ...t, reportCompleted: done, reportInternal: internal,
+                reportStatus: !done && isDone(t.status) ? 'Not completed as of report date' : t.status,
+                reportInProgress: !done && isProg(t.status), reportOverdue: !done && !!due && dueStr < asOfStr,
+                reportDeliveryEligible: done && due > 0 && completed > 0,
+                reportOnTime: done && due > 0 && completed > 0 && completed <= due + DAY_MS - 1,
+                reportReworkCount: isRework(t.status) || (Number(t.reworkCount) > 0 && touches) || qcPeriodRounds > 0 ? Math.max(1, Number(t.reworkCount) || qcTotalRounds || 1) : 0 });
         });
 
-        res.deliveryScore = res.completed > 0 ? Math.round((res.onTimeCompleted / res.completed) * 100) : null;
+        res.deliveryScore = res.deliveryEligible > 0 ? Math.round((res.onTimeCompleted / res.deliveryEligible) * 100) : null;
         return res;
     }
 
@@ -880,12 +1025,18 @@
     }
 
     function buildQc(ctx, scope, filters, period, taskMap, dir) {
-        const all = (ctx.qcReports || []).filter(Boolean).map(r => ({ ...r, _ts: toTs(r.timestamp || r.date || r.createdAt) }));
+        const dedup = new Map();
+        (ctx.qcReports || []).filter(Boolean).forEach((r, i) => {
+            const row = { ...r, _ts: toTs(r.timestamp || r.date || r.createdAt) };
+            const key = r.id || r.key ? String(r.id || r.key) : `anonymous:${i}`;
+            if (!dedup.has(key) || row._ts > dedup.get(key)._ts) dedup.set(key, row);
+        });
+        const all = [...dedup.values()].filter(r => r._ts > 0 && r._ts <= period.toTs);
         // Rework rounds are counted across all history, then reported for in-period reviews.
         const failsByTask = {};
         all.slice().sort((a, b) => a._ts - b._ts).forEach(r => {
             const tid = String(r.taskId || r.id || '').trim().toLowerCase();
-            if (String(r.status || '').toLowerCase() === 'rework') failsByTask[tid] = (failsByTask[tid] || 0) + 1;
+            if (String(r.status || '').trim().toLowerCase() === 'rework') failsByTask[tid] = (failsByTask[tid] || 0) + 1;
             r._roundsSoFar = failsByTask[tid] || 0;
         });
         const nameOf = e => (dir.get(e) && dir.get(e).name) || e;
@@ -893,7 +1044,7 @@
         const rows = [];
         all.forEach(r => {
             if (r._ts < period.fromTs || r._ts > period.toTs) return;
-            const creator = normEmail(r.assigneeEmail);
+            const creator = normEmail(r.assigneeEmail || taskMap.get(String(r.taskId || '').trim().toLowerCase())?.assigneeEmail);
             const reviewer = normEmail(r.qcEmail);
             if (!inScope(scope, creator) && !inScope(scope, reviewer)) return;
             if (filters.employee !== 'all' && creator !== filters.employee && reviewer !== filters.employee) return;
@@ -905,7 +1056,7 @@
             if (filters.client !== 'all' && client !== filters.client) return;
             if (filters.source !== 'all' && source !== filters.source) return;
             if (filters.category !== 'all' && category !== filters.category) return;
-            const status = String(r.status || '').toLowerCase();
+            const status = String(r.status || '').trim().toLowerCase();
             const passed = status === 'approved' ? true : (status === 'rework' ? false : null);
             const reasons = extractQcMistakeList(r.mistakeItems || r.issues);
             const fallbackNote = [r.notes, r.reworkReason, r.reason, r.feedback, r.remarks, r.comment]
@@ -915,7 +1066,7 @@
                 id: r.id || r.key || '',
                 creator: creator ? nameOf(creator) : (r.assignee || '—'),
                 creatorEmail: creator,
-                reviewer: reviewer ? nameOf(reviewer) : (r.qcUser || '—'),
+                reviewer: reviewer ? nameOf(reviewer) : (r.qcUser || 'Not recorded'),
                 reviewerEmail: reviewer,
                 submissionId: r.taskId || r.id || '—',
                 description: r.taskDesc || (task && task.desc) || '',
@@ -924,6 +1075,7 @@
                 date: localDateStr(r._ts),
                 reviewStatus: r.status || 'Reviewed',
                 result: passed === true ? 'Pass' : (passed === false ? 'Fail' : 'N/A'),
+                mistakes: passed === false ? reasons : [],
                 failureReason: passed === false ? (reasons.join('; ') || fallbackNote || 'Not recorded') : '',
                 reworkRounds: r._roundsSoFar,
                 qcSeconds: Math.max(0, Math.floor(num(r.durationSeconds) || 0)),
@@ -957,19 +1109,22 @@
         if (period.isFullMonth) {
             const pStart = parseDateStr(period.fromStr);
             const prevFrom = new Date(pStart.getFullYear(), pStart.getMonth() - 1, 1);
-            const prevTo = new Date(pStart.getFullYear(), pStart.getMonth(), 0);
+            const prevMonthEnd = new Date(pStart.getFullYear(), pStart.getMonth(), 0);
+            // MTD compares the same elapsed calendar days, not a full prior month.
+            const elapsedDay = period.inProgress && period.capacityToStr ? parseDateStr(period.capacityToStr).getDate() : prevMonthEnd.getDate();
+            const prevTo = new Date(prevFrom.getFullYear(), prevFrom.getMonth(), Math.min(elapsedDay, prevMonthEnd.getDate()));
             const prevFromTs = new Date(prevFrom.getFullYear(), prevFrom.getMonth(), prevFrom.getDate()).getTime();
             const prevToTs = new Date(prevTo.getFullYear(), prevTo.getMonth(), prevTo.getDate(), 23, 59, 59, 999).getTime();
             return {
                 mode: period.mode,
-                isFullMonth: true,
+                isFullMonth: prevTo.getDate() === prevMonthEnd.getDate(),
                 fromTs: prevFromTs,
                 toTs: prevToTs,
                 fromStr: localDateStr(prevFromTs),
                 toStr: localDateStr(prevToTs)
             };
         }
-        const spanMs = Math.max(DAY_MS, period.toTs - period.fromTs + 1);
+        const spanMs = Math.max(DAY_MS, (period.inProgress ? period.capacityToTs : period.toTs) - period.fromTs + 1);
         const prevToTs = period.fromTs - 1;
         const prevFromTs = prevToTs - spanMs + 1;
         return {
@@ -998,78 +1153,89 @@
         return { reviews: list.length, passed, failed, qcScore, qcRating };
     }
 
-    function mergedIntervalSeconds(intervals) {
+    function mergeIntervals(intervals) {
         const list = intervals.filter(i => i[1] > i[0]).sort((a, b) => a[0] - b[0]);
-        let total = 0, curS = null, curE = null;
+        const merged = [];
         list.forEach(([s, e]) => {
-            if (curS === null) { curS = s; curE = e; return; }
-            if (s <= curE) curE = Math.max(curE, e);
-            else { total += curE - curS; curS = s; curE = e; }
+            const last = merged[merged.length - 1];
+            if (last && s <= last[1]) last[1] = Math.max(last[1], e);
+            else merged.push([s, e]);
         });
-        if (curS !== null) total += curE - curS;
-        return Math.floor(total / 1000);
+        return merged;
     }
+
+    function mergedIntervalSeconds(intervals) { return Math.floor(mergeIntervals(intervals).reduce((sum, [s,e]) => sum + e-s, 0) / 1000); }
 
     function buildShoots(ctx, scope, filters, period, logs, dir) {
-        if (filters.source === 'Jira') return { rows: [], productionSeconds: 0 };
         if (filters.category !== 'all' && filters.category !== 'Shoot') return { rows: [], productionSeconds: 0 };
-        const groups = {};
+        const groups = new Map();
+        const groupByTask = new Map();
+        const get = id => {
+            if (!groups.has(id)) groups.set(id, { tasks: [], logs: [] });
+            return groups.get(id);
+        };
+        const isShoot = t => t.shootPlan || t.shootGroupId || deriveCategory(t.desc || t.title || '', t) === 'Shoot';
         (ctx.tasks || []).forEach(t => {
-            if (!t || !(t.shootPlan || t.shootGroupId)) return;
-            const gid = t.shootGroupId || t.id;
-            (groups[gid] = groups[gid] || []).push(t);
+            if (!t || !isShoot(t) || !taskPasses(t, { ...filters, category: 'all' })) return;
+            const id = String(t.id || t.taskId || '').trim();
+            if (!id || groupByTask.has(id.toLowerCase())) return;
+            const gid = String(t.shootGroupId || id);
+            groupByTask.set(id.toLowerCase(), gid);
+            get(gid).tasks.push(t);
         });
-        const logsByTask = {};
         logs.forEach(l => {
-            const tk = String(l.taskId || '').trim().toLowerCase();
-            if (tk) (logsByTask[tk] = logsByTask[tk] || []).push(l);
+            const key = String(l.taskId || '').trim().toLowerCase();
+            const gid = groupByTask.get(key);
+            if (gid) get(gid).logs.push(l);
+            else if (l.category === 'Shoot') get(`logged:${key === '-' ? l.id : key}`).logs.push(l);
         });
-        const rank = s => ['shoot cancelled', 'shoot needed', 'shoot planned', 'shoot in progress', 'shoot completed']
-            .indexOf(String(s || '').toLowerCase());
-
         const rows = [];
-        Object.entries(groups).forEach(([gid, list]) => {
-            const refTask = list.find(t => t.duedate || t.dueDate) || list[0];
-            const dateStr = String(refTask.duedate || refTask.dueDate || '').slice(0, 10);
-            const dTs = toTs(dateStr);
-            if (!dTs || dTs < period.fromTs || dTs > period.toTs) return;
-            const client = cleanClient((list.find(t => t.client) || list[0]).client);
-            if (filters.client !== 'all' && client !== filters.client) return;
-            const emails = [...new Set(list.map(t => normEmail(t.assigneeEmail || t.userId)).filter(Boolean))];
-            const visible = emails.filter(e => inScope(scope, e));
-            if (!visible.length) return;
-            if (filters.employee !== 'all' && !emails.includes(filters.employee)) return;
-
-            const groupLogs = list.flatMap(t => logsByTask[String(t.id || '').trim().toLowerCase()] || []);
-            const sessionLogs = groupLogs.filter(l => l.entryType === 'Session' && l.start);
-            const wallSec = mergedIntervalSeconds(sessionLogs.map(l => [l.start, l.start + l.seconds * 1000]));
-            const personSec = groupLogs.reduce((s, l) => s + l.seconds, 0);
-            const statuses = list.map(t => t.status);
-            const best = statuses.reduce((a, s) => rank(s) > rank(a) ? s : a, statuses[0]);
-            const hidden = emails.length - visible.length;
-
-            rows.push({
-                shootId: gid,
-                title: list[0].desc || '',
-                client,
-                dateTs: dTs,
-                date: dateStr,
-                assignees: visible.map(e => (dir.get(e) && dir.get(e).name) || e).join(', ') + (hidden > 0 ? ` +${hidden} other${hidden > 1 ? 's' : ''}` : ''),
-                assigneeCount: emails.length,
-                shootSeconds: sessionLogs.length ? wallSec : null,
-                productionSeconds: groupLogs.length ? personSec : null,
-                editingSeconds: null, // edit tasks are not linked to shoots in the data
-                status: best || '—'
+        const done = t => /^(shoot completed|completed|done|approved|closed|resolved)$/i.test(String(t.status || ''));
+        groups.forEach(({tasks, logs: groupLogs}, gid) => {
+            const visibleTasks = tasks.filter(t => {
+                const email = normEmail(t.assigneeEmail || t.userId);
+                return inScope(scope, email) && (filters.employee === 'all' || filters.employee === email);
             });
+            const planned = visibleTasks.some(t => {
+                const ts = toTs(t.duedate || t.dueDate || t.createdAt);
+                return ts >= period.fromTs && ts <= period.toTs && !/cancel/i.test(String(t.status || ''));
+            });
+            if (!planned && !groupLogs.length) return;
+            const ref = visibleTasks.find(t=>t.duedate || t.dueDate) || visibleTasks[0];
+            const first = groupLogs[0];
+            const dateTs = toTs(ref?.duedate || ref?.dueDate || ref?.createdAt) || first?.dateTs || period.fromTs;
+            const emails = [...new Set([...visibleTasks.map(t=>normEmail(t.assigneeEmail || t.userId)), ...groupLogs.map(l=>l.email)].filter(Boolean))];
+            const completed = visibleTasks.length > 0 && visibleTasks.every(done);
+            const sessions = groupLogs.filter(l=>l.entryType === 'Session' && l.start && l.end);
+            // Wall duration is only knowable when the credited time fills the effective
+            // intervals excluding breaks. Net durations with unknown hold placement and
+            // historical aggregates are not represented as exact wall-clock duration.
+            const intervals = [];
+            let exact = sessions.length > 0 && sessions.length === groupLogs.length;
+            sessions.forEach(l => {
+                let cursor = l.start;
+                const slices = [];
+                for (const br of l.breakIntervals || []) {
+                    const a = Math.max(cursor, br.start), b = Math.min(l.end, br.end);
+                    if (b <= a) continue;
+                    if (a > cursor) slices.push([cursor,a]);
+                    cursor = Math.max(cursor,b);
+                }
+                if (l.end > cursor) slices.push([cursor,l.end]);
+                if (Math.floor(slices.reduce((s,[a,b])=>s+b-a,0)/1000) !== l.seconds) exact = false;
+                intervals.push(...slices);
+            });
+            rows.push({ shootId: gid, taskIds: [...new Set([...visibleTasks.map(t=>t.id || t.taskId), ...groupLogs.map(l=>l.taskId)])],
+                title: ref?.desc || ref?.title || first?.description || 'Production shoot', client: cleanClient(ref?.client || first?.client),
+                dateTs, date: localDateStr(dateTs), assignees: emails.map(e=>dir.get(e)?.name || e).join(', '), assigneeCount: emails.length,
+                shootSeconds: exact ? mergedIntervalSeconds(intervals) : null, productionSeconds: groupLogs.length ? groupLogs.reduce((s,l)=>s+l.seconds,0) : null,
+                editingSeconds: null, completed, status: completed ? 'Shoot Completed' : visibleTasks.length === 1 ? visibleTasks[0].status || 'Shoot Planned' : visibleTasks.length ? 'Shoot open / mixed status' : 'Status unknown' });
         });
-        rows.sort((a, b) => a.dateTs - b.dateTs);
-        return { rows, productionSeconds: rows.reduce((s, r) => s + (r.productionSeconds || 0), 0) };
+        rows.sort((a,b)=>a.dateTs-b.dateTs || a.shootId.localeCompare(b.shootId));
+        return { rows, productionSeconds: rows.reduce((s,r)=>s+(r.productionSeconds || 0),0) };
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // Main builder
-    // ─────────────────────────────────────────────────────────────
-
+    // Main report builder
     function build(ctx, opts) {
         clientCanon = buildClientCanon(ctx || {});
         try {
@@ -1095,12 +1261,12 @@
         const taskMap = new Map();
         (ctx.tasks || []).forEach(t => { if (t && (t.id || t.taskId)) taskMap.set(String(t.id || t.taskId).trim().toLowerCase(), t); });
 
-        const norm = normalizeLogs(ctx, taskMap, dir);
+        const norm = normalizeLogs(ctx, taskMap, dir, scope);
 
         // 1. Permission scope → 2. period → 3. user filters
         // Ghost filtering & check-in clamping already ran in normalizeLogs before overlap trimming.
         const scopedLogs = norm.logs.filter(l => inScope(scope, l.email));
-        const periodLogs = scopedLogs.filter(l => l.dateTs >= period.fromTs && l.dateTs <= period.toTs);
+        const periodLogs = entriesForPeriod(scopedLogs, period.fromTs, Math.min(period.toTs, nowTs));
         const entries = periodLogs.filter(l =>
             (f.employee === 'all' || l.email === f.employee) &&
             (f.client === 'all' || l.client === f.client) &&
@@ -1113,6 +1279,7 @@
         // (e.g. owners) would otherwise inflate team capacity.
         const trackers = new Set(norm.logs.map(l => l.email));
         const employeeEmails = new Set();
+        if (scope.level === 'employee') scope.emails.forEach(e => employeeEmails.add(e));
         dir.forEach((p, e) => { if (p.catalog && trackers.has(e) && inScope(scope, e)) employeeEmails.add(e); });
         periodLogs.forEach(l => employeeEmails.add(l.email));
         (ctx.attendanceEvents || []).forEach(e => {
@@ -1124,7 +1291,24 @@
                 }
             }
         });
-        if (scope.emails) scope.emails.forEach(e => employeeEmails.add(e));
+        dir.forEach((p, e) => {
+            if (!inScope(scope, e) || employeeEmails.has(e)) return;
+            if (auditTasks(ctx, e, period, { employee: e, client: 'all', category: 'all', source: 'all' }, nowTs, null, [], taskMap).assigned > 0) employeeEmails.add(e);
+        });
+        (ctx.requests || []).forEach(r => {
+            if (!r || String(r.status).toLowerCase() !== 'approved') return;
+            const e = normEmail(r.userId || r.userEmail || r.email);
+            const from = String(r.type === 'saturday' ? r.date : r.fromDate || '').slice(0,10);
+            const to = String(r.type === 'saturday' ? r.date : r.toDate || r.fromDate || '').slice(0,10);
+            if (e && inScope(scope,e) && from && to >= period.fromStr && from <= period.toStr) employeeEmails.add(e);
+        });
+        (ctx.qcReports || []).forEach(r => {
+            if (!r) return;
+            const ts = toTs(r.timestamp || r.date || r.createdAt);
+            if (ts < period.fromTs || ts > Math.min(period.toTs, nowTs)) return;
+            const creator = normEmail(r.assigneeEmail || taskMap.get(String(r.taskId || '').trim().toLowerCase())?.assigneeEmail);
+            if (creator && inScope(scope, creator)) employeeEmails.add(creator);
+        });
         let reportEmails = [...employeeEmails];
         if (f.employee !== 'all') reportEmails = reportEmails.filter(e => e === f.employee);
         const nameOf = e => (dir.get(e) && dir.get(e).name) || e;
@@ -1134,7 +1318,7 @@
         const options = {
             employees: [...employeeEmails].map(e => ({ email: e, name: nameOf(e) })).sort((a, b) => a.name.localeCompare(b.name)),
             clients: [...new Set(periodLogs.map(l => l.client).concat(
-                (ctx.tasks || []).map(t => cleanClient(t && t.client)).filter(c => c && c !== INTERNAL_CLIENT)
+                (ctx.tasks || []).filter(t => t && (scope.emails === null || [...scope.emails].some(e => taskMatchesEmail(t, e)))).map(t => cleanClient(t.client)).filter(c => c && c !== INTERNAL_CLIENT)
             ))].sort((a, b) => a === INTERNAL_CLIENT ? 1 : b === INTERNAL_CLIENT ? -1 : a.localeCompare(b)),
             categories: CATEGORIES.slice(),
             sources: ['Jira', 'Internal']
@@ -1162,6 +1346,17 @@
             const availableSec = Math.max(0, (workingDays - (leaveDays || 0)) * settings.hoursPerDay * HOUR);
             const loggedSec = sumBy(mine, () => true);
             const att = attendance[email];
+            // Work on a Sunday/holiday cannot offset a missing scheduled day.
+            const presentDates = new Set(att ? att.presentDates : []);
+            const unverifiedDays = myDays.reduce((s, d) => s + (presentDates.has(d) ? 0 : 1 - (lv ? lv.leave.get(d) || 0 : 0)), 0);
+            const daily = new Map((att?.daily || []).map(r => [r.date, r]));
+            for (let d = new Date(period.fromTs); d.getTime() <= period.capacityToTs; d.setDate(d.getDate()+1)) {
+                const date = localDateStr(d.getTime());
+                if (daily.has(date)) continue;
+                const leave = lv ? lv.leave.get(date) || 0 : 0;
+                const status = officialCap.dates.has(date) ? 'Official holiday' : !settings.workWeek.includes(d.getDay()) ? 'Weekly off' : lv?.saturdayOff.has(date) ? 'Saturday off' : leave === 1 ? 'Approved leave' : leave === 0.5 ? 'Half-day leave / unverified attendance' : 'Unverified check-in';
+                daily.set(date, { email, date, firstIn: 0, lastOut: 0, breakSec: 0, workSec: 0, breaks: [], late: false, status });
+            }
             return {
                 email,
                 employee: nameOf(email),
@@ -1170,6 +1365,7 @@
                 officialLeaveDays: capOfficialHolidayDays,
                 saturdayOffDays,
                 leaveDays,
+                unverifiedDays,
                 availableSec,
                 loggedSec,
                 clientSec: sumBy(mine, l => l.workType === 'Client'),
@@ -1178,7 +1374,7 @@
                 utilization: availableSec > 0 ? loggedSec / availableSec : null,
                 entries: mine.filter(l => l.entryType === 'Session').length,
                 aggregateEntries: mine.filter(l => l.entryType !== 'Session').length,
-                attendance: att
+                attendance: { ...att, daily: [...daily.values()].sort((a,b) => a.date.localeCompare(b.date)) }
             };
         });
 
@@ -1186,7 +1382,7 @@
         const capacitySec = team.reduce((s, r) => s + r.availableSec, 0);
 
         // ── Client summary
-        const clientMap = {};
+        const clientMap = Object.create(null);
         entries.forEach(l => {
             const c = clientMap[l.client] = clientMap[l.client] || { client: l.client, seconds: 0, emails: new Set(), cats: {} };
             c.seconds += l.seconds;
@@ -1207,7 +1403,7 @@
         // ── Member × Client matrix
         const matrixClients = clients.map(c => c.client);
         const matrix = team.map(r => {
-            const cells = {};
+            const cells = Object.create(null);
             matrixClients.forEach(c => { cells[c] = 0; });
             entries.filter(l => l.email === r.email).forEach(l => { cells[l.client] += l.seconds; });
             return { employee: r.employee, email: r.email, cells, total: r.loggedSec };
@@ -1226,17 +1422,17 @@
         entries.forEach(l => { categoryTotals[l.category] = (categoryTotals[l.category] || 0) + l.seconds; });
 
         // ── QC & shoots
-        const qc = buildQc(ctx, scope, f, period, taskMap, dir);
-        const shoots = buildShoots(ctx, scope, f, period, periodLogs.filter(l => f.employee === 'all' || l.email === f.employee), dir);
+        const qc = buildQc(ctx, scope, f, { ...period, toTs: Math.min(period.toTs, nowTs) }, taskMap, dir);
+        const shoots = buildShoots(ctx, scope, f, period, entries, dir);
 
         // ── Task performance
         const entriesByEmail = {};
         entries.forEach(l => { (entriesByEmail[l.email] = entriesByEmail[l.email] || []).push(l); });
         const performance = reportEmails.map(email => Object.assign({ employee: nameOf(email), email }, auditTasks(ctx, email, period, f, nowTs, qc, entriesByEmail[email] || [], taskMap)));
         const perfTotals = performance.reduce((t, r) => {
-            ['assigned', 'jiraAssigned', 'internalAssigned', 'completed', 'onTimeCompleted', 'pending', 'inProgress', 'overdue', 'rework', 'reworkLoops'].forEach(k => { t[k] += r[k]; });
+            ['assigned', 'jiraAssigned', 'internalAssigned', 'completed', 'onTimeCompleted', 'deliveryEligible', 'pending', 'inProgress', 'overdue', 'rework', 'reworkLoops'].forEach(k => { t[k] += r[k]; });
             return t;
-        }, { assigned: 0, jiraAssigned: 0, internalAssigned: 0, completed: 0, onTimeCompleted: 0, pending: 0, inProgress: 0, overdue: 0, rework: 0, reworkLoops: 0 });
+        }, { assigned: 0, jiraAssigned: 0, internalAssigned: 0, completed: 0, onTimeCompleted: 0, deliveryEligible: 0, pending: 0, inProgress: 0, overdue: 0, rework: 0, reworkLoops: 0 });
 
         // ── Attendance rows
         const attendanceRows = team.map(r => ({
@@ -1251,10 +1447,13 @@
             missingCheckout: r.attendance ? r.attendance.missingCheckout : 0
         }));
         const attendanceHasData = attendanceRows.some(r => r.presentDays > 0);
+        const taskDetails = buildTaskDetails(performance, entries);
+        const clientDetails = buildClientDetails(taskDetails);
+        const dailyWork = dailyWorkSlices(entries);
 
         // ── Employee Scorecard (Monthly Report style summary + per-employee rows)
         const prevPeriod = resolvePrevPeriod(period);
-        const prevPeriodLogs = scopedLogs.filter(l => l.dateTs >= prevPeriod.fromTs && l.dateTs <= prevPeriod.toTs);
+        const prevPeriodLogs = entriesForPeriod(scopedLogs, prevPeriod.fromTs, prevPeriod.toTs);
         const prevEntries = prevPeriodLogs.filter(l =>
             (f.employee === 'all' || l.email === f.employee) &&
             (f.client === 'all' || l.client === f.client) &&
@@ -1281,7 +1480,7 @@
             const p = perfByEmail.get(r.email) || { assigned: 0, jiraAssigned: 0, internalAssigned: 0, completed: 0, onTimeCompleted: 0, pending: 0, inProgress: 0, overdue: 0, rework: 0, reworkLoops: 0, deliveryScore: null };
             const a = attByEmail.get(r.email) || { workingDays: r.workingDays, presentDays: 0, leaveDays: r.leaveDays, lateArrivals: 0, breakSec: 0, workSec: 0, missingCheckout: 0 };
             const empQc = summarizeQcRows(qcByCreator.get(r.email) || []);
-            const absentDays = Math.max(0, (a.workingDays || 0) - (a.presentDays || 0));
+            const absentDays = r.unverifiedDays; // legacy field name; unverified, not confirmed absence
             const avgDailyBreakMins = a.presentDays > 0 ? Math.round(a.breakSec / 60 / a.presentDays) : 0;
             const prevLoggedSec = prevSecByEmail[r.email] || 0;
             const prevAudit = auditTasks(ctx, r.email, prevPeriod, f, nowTs, { failsByTask: qc.failsByTask, periodFailsByTask: {} }, prevEntriesByEmail[r.email] || [], taskMap);
@@ -1295,6 +1494,7 @@
                 internalAssigned: p.internalAssigned,
                 completed: p.completed,
                 onTimeCompleted: p.onTimeCompleted,
+                deliveryEligible: p.deliveryEligible || 0,
                 pending: p.pending,
                 inProgress: p.inProgress,
                 overdue: p.overdue,
@@ -1336,7 +1536,7 @@
             return acc;
         }, { workingDays: 0, presentDays: 0, absentDays: 0, lateArrivals: 0, breakSec: 0, prevLoggedSec: 0, prevCompleted: 0 });
 
-        const summaryQcRows = f.employee === 'all' ? qc.rows : (qcByCreator.get(f.employee) || []);
+        const summaryQcRows = qc.rows.filter(r => r.creatorEmail && inScope(scope, r.creatorEmail) && (f.employee === 'all' || r.creatorEmail === f.employee));
         const summaryQc = summarizeQcRows(summaryQcRows);
         const summaryHasPrev = sumAgg.prevLoggedSec > 0 || sumAgg.prevCompleted > 0;
         const todayStart = new Date(new Date(nowTs).getFullYear(), new Date(nowTs).getMonth(), new Date(nowTs).getDate()).getTime();
@@ -1352,6 +1552,7 @@
                 internalAssigned: perfTotals.internalAssigned,
                 completed: perfTotals.completed,
                 onTimeCompleted: perfTotals.onTimeCompleted,
+                deliveryEligible: perfTotals.deliveryEligible,
                 pending: perfTotals.pending,
                 inProgress: perfTotals.inProgress,
                 overdue: perfTotals.overdue,
@@ -1370,7 +1571,7 @@
                 qcFailed: summaryQc.failed,
                 qcScore: summaryQc.qcScore,
                 qcRating: summaryQc.qcRating,
-                deliveryScore: perfTotals.completed > 0 ? Math.round((perfTotals.onTimeCompleted / perfTotals.completed) * 100) : null,
+                deliveryScore: perfTotals.deliveryEligible > 0 ? Math.round((perfTotals.onTimeCompleted / perfTotals.deliveryEligible) * 100) : null,
                 comparison: {
                     prevLoggedSec: sumAgg.prevLoggedSec,
                     prevCompleted: sumAgg.prevCompleted,
@@ -1398,10 +1599,10 @@
             assigned: perfTotals.assigned,
             completed: perfTotals.completed,
             pending: perfTotals.pending,
-            qcPassed: qc.reviews ? qc.passed : null,
-            qcFailed: qc.reviews ? qc.failed : null,
-            qcPassRate: qc.passRate,
-            reworkCount: qc.reviews ? qc.failed : null
+            qcPassed: summaryQc.passed + summaryQc.failed ? summaryQc.passed : null,
+            qcFailed: summaryQc.passed + summaryQc.failed ? summaryQc.failed : null,
+            qcPassRate: summaryQc.passed + summaryQc.failed ? summaryQc.passed / (summaryQc.passed + summaryQc.failed) : null,
+            reworkCount: perfTotals.rework
         };
 
         // ── Leave Summary (for One Report Leave Summary tab & export)
@@ -1479,12 +1680,290 @@
         if (norm.overlapSecondsRemoved) notes.push(`${round2(hours(norm.overlapSecondsRemoved))}h of overlapping sessions not double-counted.`);
         if (kpis.aggregateEntries) notes.push(`${kpis.aggregateEntries} historical monthly aggregate entr${kpis.aggregateEntries === 1 ? 'y is' : 'ies are'} included in hours but not counted as work sessions.`);
         if (!leaves) notes.push('Leave requests could not be loaded – leave days shown as N/A and capacity is not leave-adjusted.');
+        if (ctx.officialLeaves == null) notes.push('Official holiday data is unavailable; capacity may change once loaded.');
+        notes.push('Days without a check-in and without approved leave are unverified attendance, not confirmed absences.');
+        notes.push('Delivery score excludes completions without a recorded deadline or completion time.');
+        notes.push('Only saved time logs are reported; an active timer is included after its session is saved.');
+        notes.push('Historical task status uses available records; month-end snapshots are not yet available.');
         notes.push(`${periodSundays.length} Sunday${periodSundays.length === 1 ? '' : 's'} excluded (office complete leave).${capOfficialHolidayDays ? ` ${capOfficialHolidayDays} official holiday${capOfficialHolidayDays === 1 ? '' : 's'} excluded from working days.` : ''}`);
         if (period.inProgress) notes.push(`Period in progress – capacity counted up to ${period.capacityToStr}.`);
         if (norm.undated) notes.push(`${norm.undated} time entr${norm.undated === 1 ? 'y' : 'ies'} without any date were skipped.`);
-        notes.push('Task category is derived from the task title.');
+        notes.push('Task category uses structured category data when available, otherwise the task title.');
+        notes.push('Task counts are employee-task contributions; unassigned or cancelled logged work remains in hours, not assignment counts. Historical aggregate hours are attributed to their recorded date, not evidence of daily attendance.');
 
-        return {
+        // ── Management Decision Support
+        const scByEmail = new Map(scorecardRows.map(r => [r.email, r]));
+        const overloaded = [];
+        const balanced = [];
+        const underutilized = [];
+        const noCapacity = [];
+        team.forEach(r => {
+            const scRow = scByEmail.get(r.email) || {};
+            const item = {
+                email: r.email,
+                employee: r.employee,
+                role: r.role,
+                utilization: r.utilization,
+                utilizationPct: r.utilization !== null ? round2(r.utilization * 100) : null,
+                availableHours: round2(hours(r.availableSec)),
+                loggedHours: round2(hours(r.loggedSec)),
+                overdue: scRow.overdue || 0,
+                pending: scRow.pending || 0,
+                reworkLoops: scRow.reworkLoops || 0
+            };
+            if (r.utilization === null || r.availableSec <= 0) noCapacity.push(item);
+            else if (r.utilization >= 0.95 || item.overdue >= 2) overloaded.push(item);
+            else if (r.utilization >= 0.65) balanced.push(item);
+            else underutilized.push(item);
+        });
+        overloaded.sort((a, b) => (b.utilizationPct || 0) - (a.utilizationPct || 0) || b.overdue - a.overdue);
+        underutilized.sort((a, b) => (a.utilizationPct || 0) - (b.utilizationPct || 0));
+
+        const rebalanceSuggestions = [];
+        const pairCount = Math.min(overloaded.length, underutilized.length);
+        for (let i = 0; i < pairCount; i++) {
+            const fromEmp = overloaded[i];
+            const toEmp = underutilized[i];
+            const spareHours = Math.max(0, round2(toEmp.availableHours - toEmp.loggedHours));
+            rebalanceSuggestions.push({
+                fromEmail: fromEmp.email,
+                fromEmployee: fromEmp.employee,
+                fromUtilPct: fromEmp.utilizationPct,
+                fromOverdue: fromEmp.overdue,
+                toEmail: toEmp.email,
+                toEmployee: toEmp.employee,
+                toUtilPct: toEmp.utilizationPct,
+                spareHours,
+                recommendation: `Shift ${fromEmp.pending > 0 ? 'upcoming/pending' : 'new'} workload from ${fromEmp.employee} (${fromEmp.utilizationPct !== null ? fromEmp.utilizationPct + '% util' : 'N/A'}${fromEmp.overdue ? ', ' + fromEmp.overdue + ' overdue' : ''}) to ${toEmp.employee} (${toEmp.utilizationPct !== null ? toEmp.utilizationPct + '% util' : 'N/A'}, ${spareHours}h spare capacity).`
+            });
+        }
+
+        const mistakeCounts = new Map();
+        summaryQcRows.forEach(r => {
+            (r.mistakes || []).forEach(mItem => {
+                const label = String(mItem || '').trim();
+                if (!label) return;
+                mistakeCounts.set(label, (mistakeCounts.get(label) || 0) + 1);
+            });
+        });
+        const totalMistakes = [...mistakeCounts.values()].reduce((a, b) => a + b, 0);
+        const topQcMistakes = [...mistakeCounts.entries()]
+            .map(([mistake, count]) => ({ mistake, count, sharePct: totalMistakes > 0 ? round2((count / totalMistakes) * 100) : 0 }))
+            .sort((a, b) => b.count - a.count || a.mistake.localeCompare(b.mistake))
+            .slice(0, 8);
+
+        const clientReworkMap = new Map();
+        taskDetails.filter(t => t.reportCounted && t.client && t.client !== INTERNAL_CLIENT).forEach(t => {
+            const cur = clientReworkMap.get(t.client) || { reworkLoops: 0, overdue: 0, assigned: 0 };
+            cur.reworkLoops += t.reportReworkCount || 0;
+            cur.overdue += t.reportOverdue ? 1 : 0;
+            cur.assigned += 1;
+            clientReworkMap.set(t.client, cur);
+        });
+        const clientRisks = clients
+            .filter(c => c.client !== INTERNAL_CLIENT)
+            .map(c => {
+                const cr = clientReworkMap.get(c.client) || { reworkLoops: 0, overdue: 0, assigned: 0 };
+                return {
+                    client: c.client,
+                    hours: round2(hours(c.seconds)),
+                    sharePct: c.share !== null ? round2(c.share * 100) : 0,
+                    reworkLoops: cr.reworkLoops,
+                    overdue: cr.overdue,
+                    concentrationRisk: c.share !== null && c.share >= 0.35
+                };
+            })
+            .filter(c => c.concentrationRisk || c.reworkLoops >= 2 || c.overdue >= 2);
+
+        const decisionAlerts = [];
+        if (perfTotals.overdue > 0) {
+            decisionAlerts.push({
+                id: 'overdue-tasks',
+                severity: perfTotals.overdue >= 3 ? 'high' : 'medium',
+                category: 'Delivery Risk',
+                title: `${perfTotals.overdue} overdue deliverable${perfTotals.overdue === 1 ? '' : 's'} detected`,
+                detail: `${perfTotals.overdue} assigned task${perfTotals.overdue === 1 ? ' is' : 's are'} past due date across the scoped period.`,
+                action: 'Review overdue items in Task Performance and reprioritize or reassign blockers.'
+            });
+        }
+        if (summaryQc.qcScore !== null && summaryQc.qcScore < 85) {
+            decisionAlerts.push({
+                id: 'qc-pass-rate',
+                severity: summaryQc.qcScore < 70 ? 'high' : 'medium',
+                category: 'Quality Bottleneck',
+                title: `QC Pass Rate at ${summaryQc.qcScore}% (${summaryQc.failed} failed)`,
+                detail: topQcMistakes.length ? `Top recurring issue: ${topQcMistakes[0].mistake} (${topQcMistakes[0].count}x).` : `${perfTotals.reworkLoops} total rework loops recorded.`,
+                action: 'Conduct a targeted quality briefing on the top recurring QC mistake categories.'
+            });
+        } else if (perfTotals.reworkLoops >= 3) {
+            decisionAlerts.push({
+                id: 'rework-loops',
+                severity: 'medium',
+                category: 'Rework Effort',
+                title: `${perfTotals.reworkLoops} rework loops recorded`,
+                detail: `Multiple revision cycles are consuming team capacity.`,
+                action: 'Clarify creative/client briefs upfront before production starts.'
+            });
+        }
+        if (overloaded.length > 0) {
+            decisionAlerts.push({
+                id: 'overload-risk',
+                severity: 'high',
+                category: 'Capacity Overload',
+                title: `${overloaded.length} team member${overloaded.length === 1 ? '' : 's'} at high load / overdue risk`,
+                detail: overloaded.map(e => `${e.employee} (${e.utilizationPct !== null ? e.utilizationPct + '%' : 'N/A'})`).slice(0, 4).join(', '),
+                action: rebalanceSuggestions.length ? rebalanceSuggestions[0].recommendation : 'Redistribute pending tasks to protect delivery deadlines.'
+            });
+        }
+        if (clientRisks.some(c => c.concentrationRisk)) {
+            const topRisk = clientRisks.find(c => c.concentrationRisk);
+            decisionAlerts.push({
+                id: 'client-concentration',
+                severity: 'info',
+                category: 'Client Concentration',
+                title: `${topRisk.client} accounts for ${topRisk.sharePct}% of total hours`,
+                detail: `${topRisk.hours}h logged on a single client in this period.`,
+                action: 'Verify retainer scope and margin alignment for high-consumption accounts.'
+            });
+        }
+        const missingCheckoutsTotal = attendanceRows.reduce((s, r) => s + (r.missingCheckout || 0), 0);
+        if (missingCheckoutsTotal > 0) {
+            decisionAlerts.push({
+                id: 'missing-checkouts',
+                severity: 'info',
+                category: 'Attendance Hygiene',
+                title: `${missingCheckoutsTotal} missing check-out event${missingCheckoutsTotal === 1 ? '' : 's'}`,
+                detail: 'Some attendance days lack a recorded check-out timestamp, affecting daily active-hour totals.',
+                action: 'Remind staff to log end-of-day check-outs consistently.'
+            });
+        }
+
+        const decisionSupport = {
+            periodDelta: {
+                prevLoggedHours: round2(hours(sumAgg.prevLoggedSec)),
+                currLoggedHours: round2(hours(totalSec)),
+                deltaWorkPct: scorecard.summary.comparison.deltaWorkPct,
+                prevCompleted: sumAgg.prevCompleted,
+                currCompleted: perfTotals.completed,
+                deltaCompleted: scorecard.summary.comparison.deltaCompleted,
+                completionRatePct: perfTotals.assigned > 0 ? Math.round((perfTotals.completed / perfTotals.assigned) * 100) : null,
+                qcScore: summaryQc.qcScore,
+                deliveryScore: scorecard.summary.deliveryScore,
+                hasPrevData: summaryHasPrev
+            },
+            workloadBalance: {
+                overloaded,
+                balanced,
+                underutilized,
+                noCapacity,
+                rebalanceSuggestions
+            },
+            topQcMistakes,
+            clientRisks,
+            alerts: decisionAlerts
+        };
+
+        // ── Employee Development & Coaching
+        const devRows = team.map(r => {
+            const scRow = scByEmail.get(r.email) || {};
+            const empEntries = entries.filter(l => l.email === r.email);
+            const learningSec = empEntries.filter(l => l.category === 'Learning').reduce((s, l) => s + l.seconds, 0);
+            const learningHours = round2(hours(learningSec));
+            const learningSharePct = r.loggedSec > 0 ? round2((learningSec / r.loggedSec) * 100) : 0;
+
+            const catSecMap = new Map();
+            empEntries.forEach(l => {
+                catSecMap.set(l.category, (catSecMap.get(l.category) || 0) + l.seconds);
+            });
+            const skills = [...catSecMap.entries()]
+                .map(([category, sec]) => ({
+                    category,
+                    seconds: sec,
+                    hours: round2(hours(sec)),
+                    sharePct: r.loggedSec > 0 ? round2((sec / r.loggedSec) * 100) : 0
+                }))
+                .sort((a, b) => b.seconds - a.seconds);
+            const skillBreadth = skills.filter(s => s.seconds >= 1800).length;
+            const primarySkill = skills.length ? skills[0].category : '—';
+
+            const empQcRows = summaryQcRows.filter(q => q.creatorEmail === r.email);
+            const empMistakes = new Map();
+            empQcRows.forEach(q => {
+                (q.mistakes || []).forEach(mItem => {
+                    const lbl = String(mItem || '').trim();
+                    if (lbl) empMistakes.set(lbl, (empMistakes.get(lbl) || 0) + 1);
+                });
+            });
+            const topMistakes = [...empMistakes.entries()]
+                .map(([mistake, count]) => ({ mistake, count }))
+                .sort((a, b) => b.count - a.count)
+                .slice(0, 3);
+
+            const totalAssigned = scRow.totalAssigned || 0;
+            const rework = scRow.rework || 0;
+            const firstTimeRightPct = totalAssigned > 0 ? Math.max(0, Math.round(((totalAssigned - rework) / totalAssigned) * 100)) : null;
+
+            const coachingTips = [];
+            if (topMistakes.length > 0) {
+                coachingTips.push(`Quality focus: Address recurring "${topMistakes[0].mistake}" feedback (${topMistakes[0].count}x in QC).`);
+            } else if (scRow.qcScore !== null && scRow.qcScore < 85) {
+                coachingTips.push(`Quality focus: QC pass rate is ${scRow.qcScore}%; use a pre-submission self-checklist.`);
+            }
+            if (scRow.deliveryScore !== null && scRow.deliveryScore < 80) {
+                coachingTips.push(`Deadline management: On-time delivery is ${scRow.deliveryScore}%; flag blockers 24h before due date.`);
+            }
+            if (learningHours < 2 && r.loggedSec > 0) {
+                coachingTips.push(`Upskilling: ${learningHours}h logged in Learning; target at least 2–4h/month on skill growth.`);
+            } else if (learningHours >= 2) {
+                coachingTips.push(`Active learner: ${learningHours}h invested in Learning (${learningSharePct}% of logged time).`);
+            }
+            if ((scRow.qcScore === null || scRow.qcScore >= 90) && (scRow.deliveryScore === null || scRow.deliveryScore >= 90) && (scRow.completed || 0) > 0) {
+                coachingTips.push('High performer: Strong quality & on-time delivery — candidate for peer mentoring or stretch tasks.');
+            }
+            if (coachingTips.length === 0) {
+                coachingTips.push('Maintain steady execution and log learning sessions to track skill progression.');
+            }
+
+            return {
+                email: r.email,
+                employee: r.employee,
+                role: r.role,
+                loggedHours: round2(hours(r.loggedSec)),
+                learningSec,
+                learningHours,
+                learningSharePct,
+                skillBreadth,
+                primarySkill,
+                skills: skills.slice(0, 5),
+                firstTimeRightPct,
+                qcScore: scRow.qcScore,
+                qcRating: scRow.qcRating,
+                deliveryScore: scRow.deliveryScore,
+                completed: scRow.completed || 0,
+                overdue: scRow.overdue || 0,
+                rework,
+                reworkLoops: scRow.reworkLoops || 0,
+                topMistakes,
+                growthDelta: scRow.comparison || { deltaCompleted: null, deltaWorkPct: null, hasPrevData: false },
+                coachingTips
+            };
+        });
+
+        const totalLearningSec = devRows.reduce((s, d) => s + d.learningSec, 0);
+        const ftrList = devRows.filter(d => d.firstTimeRightPct !== null).map(d => d.firstTimeRightPct);
+        const development = {
+            summary: {
+                totalLearningHours: round2(hours(totalLearningSec)),
+                avgLearningHours: devRows.length > 0 ? round2(hours(totalLearningSec) / devRows.length) : 0,
+                avgSkillBreadth: devRows.length > 0 ? round2(devRows.reduce((s, d) => s + d.skillBreadth, 0) / devRows.length) : 0,
+                avgFirstTimeRightPct: ftrList.length > 0 ? Math.round(ftrList.reduce((a, b) => a + b, 0) / ftrList.length) : null,
+                employeesWithLearning: devRows.filter(d => d.learningSec > 0).length,
+                totalEmployees: devRows.length
+            },
+            rows: devRows
+        };
+
+        const model = {
             generatedAt: nowTs,
             period,
             settings,
@@ -1499,20 +1978,65 @@
             categoryTotals,
             entries,
             performance,
+            taskDetails, clientDetails, dailyWork,
             performanceTotals: perfTotals,
-            qc,
+            qc: { ...qc, qualityRows: summaryQcRows, quality: summaryQc },
             shoots,
-            attendance: { rows: attendanceRows, hasData: attendanceHasData },
+            attendance: { rows: attendanceRows, hasData: attendanceHasData, daily: team.flatMap(r => r.attendance.daily || []) },
             leavesSummary,
             scorecard,
+            decisionSupport,
+            development,
             notes
         };
+        model.reconciliation = auditReconciliation(model);
+        if (!model.reconciliation.ok) notes.push('Calculation reconciliation failed: ' + model.reconciliation.issues.join('; ') + '. Review source records before using this report.');
+        return model;
+    }
+
+    function auditReconciliation(m) {
+        const issues = [];
+        const sum = (rows, key) => rows.reduce((s, r) => s + (Number(r[key]) || 0), 0);
+        const eq = (label, actual, expected) => { if (Math.abs(actual - expected) > 1e-7 || !Number.isFinite(actual)) issues.push(`${label}: ${actual} != ${expected}`); };
+        const k = m.kpis, p = m.performanceTotals, s = m.scorecard.summary;
+        for (const [label, rows, key] of [['entries',m.entries,'seconds'],['team',m.team,'loggedSec'],['clients',m.clients,'seconds'],['matrix',m.matrix.rows,'total'],['categories',m.taskBreakdown,'seconds'],['daily work',m.dailyWork,'seconds'],['task detail',m.taskDetails,'reportSeconds'],['client detail',m.clientDetails,'totalSeconds'],['scorecard',m.scorecard.rows,'loggedSec']]) eq(label, sum(rows,key), k.totalSec);
+        eq('work type partition',k.clientSec+k.internalSec+k.bdSec,k.totalSec);
+        eq('capacity',sum(m.team,'availableSec'),k.capacitySec);
+        eq('matrix cells',m.matrix.rows.reduce((a,r)=>a+Object.values(r.cells).reduce((x,y)=>x+y,0),0),k.totalSec);
+        eq('sessions',sum(m.taskDetails,'reportSessions'),k.timeEntries);
+        eq('client sessions',sum(m.clientDetails,'sessionsCount'),k.timeEntries);
+        eq('client aggregate entries',sum(m.clientDetails,'aggregateCount'),k.aggregateEntries);
+        const assigned = m.taskDetails.filter(t=>t.reportCounted);
+        eq('assigned task rows',assigned.length,p.assigned);
+        eq('completed task rows',assigned.filter(t=>t.reportCompleted).length,p.completed);
+        eq('assigned status partition',p.completed+p.pending,p.assigned);
+        eq('assigned source partition',p.jiraAssigned+p.internalAssigned,p.assigned);
+        eq('client assigned',sum(m.clientDetails,'assignedCount'),p.assigned);
+        eq('client completed',sum(m.clientDetails,'completedCount'),p.completed);
+        eq('rework loops',sum(assigned,'reportReworkCount'),p.reworkLoops);
+        eq('in progress task rows',assigned.filter(t=>t.reportInProgress).length,p.inProgress);
+        eq('overdue task rows',assigned.filter(t=>t.reportOverdue).length,p.overdue);
+        eq('delivery eligible task rows',assigned.filter(t=>t.reportDeliveryEligible).length,p.deliveryEligible);
+        eq('on time task rows',assigned.filter(t=>t.reportOnTime).length,p.onTimeCompleted);
+        eq('scorecard assigned',sum(m.scorecard.rows,'totalAssigned'),s.totalAssigned);
+        eq('scorecard completed',sum(m.scorecard.rows,'completed'),s.completed);
+        eq('attendance breaks',sum(m.attendance.daily,'breakSec'),s.breakSec);
+        eq('QC creator reviews',sum(m.scorecard.rows,'qcReviews'),s.qcReviews);
+        eq('QC creator passed',sum(m.scorecard.rows,'qcPassed'),s.qcPassed);
+        eq('QC creator failed',sum(m.scorecard.rows,'qcFailed'),s.qcFailed);
+        if (m.shoots.productionSeconds > k.totalSec) issues.push('shoot production exceeds total work');
+        return { ok: issues.length === 0, issues };
     }
 
     window.OneReportEngine = {
         build,
         resolvePeriod,
         resolveScope,
+        browserScopeContext,
+        resolvePrevPeriod,
+        normalizePeriodEntries,
+        auditReconciliation,
+        contributionKey,
         deriveCategory,
         cleanClient,
         CATEGORIES,

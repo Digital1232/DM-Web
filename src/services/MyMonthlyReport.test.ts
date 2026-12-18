@@ -162,6 +162,8 @@ describe('MyMonthlyReport Module Verification', () => {
         // Load OneDeskReportingEngine
         const engineCode = fs.readFileSync(path.resolve(__dirname, '../../js/reportingEngine.js'), 'utf8');
         new Function('window', engineCode)(mockWindow);
+        const sharedReportCode = fs.readFileSync(path.resolve(__dirname, '../../js/oneReportEngine.js'), 'utf8');
+        new Function('window', sharedReportCode)(mockWindow);
 
         // Load MyMonthlyReport
         const mmrCode = fs.readFileSync(path.resolve(__dirname, '../../js/myMonthlyReport.js'), 'utf8');
@@ -293,15 +295,15 @@ describe('MyMonthlyReport Module Verification', () => {
         const failure = data.qc.failedDetails[0];
         expect(failure.taskId).toBe('NOV-102');
         expect(failure.failureCategory).toBe('Typography');
-        expect(failure.reviewer).toBe('Sneha (QC Incharge)');
+        expect(failure.reviewer).toBe('Not recorded');
     });
 
     it('should calculate attendance, check-ins, check-outs, and break time properly', () => {
         mockWindow.MyMonthlyReport.refresh();
         const data = mockWindow.MyMonthlyReportState.cachedReportData;
 
-        // Present across 3 working days (Nov 2 with explicit check-in + Nov 3 and Nov 4 with task sessions)
-        expect(data.kpis.attendanceDays).toBe(3);
+        // Only the explicit check-in on Nov 2 confirms presence.
+        expect(data.kpis.attendanceDays).toBe(1);
         expect(data.kpis.totalBreakSeconds).toBe(2700); // 45m
         expect(data.kpis.totalBreakFormatted).toBe('0h 45m');
         expect(data.kpis.lateCheckIns).toBe(0); // 9:55 AM is before 10:00 AM
@@ -421,7 +423,7 @@ describe('MyMonthlyReport Module Verification', () => {
 
         // Verify clients exist in tasks and table
         expect(mockDom['mmr-client-timing-tbody'].innerHTML).toContain('SKM');
-        expect(mockDom['mmr-client-timing-tbody'].innerHTML).toContain('Vilpower');
+        expect(mockDom['mmr-client-timing-tbody'].innerHTML).toContain('Internal (VilPower)');
     });
 
     it('should produce identical task counts whether Admin views employee or employee views themselves', () => {

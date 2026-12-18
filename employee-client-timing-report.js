@@ -18,9 +18,31 @@ function handleEcttFilterChange() {
     renderEmployeeClientTimingReport();
 }
 
+function getEcttEngineContext() {
+    const base = window.OneReportEngine.browserScopeContext();
+    const allAvailableTasks = (window.allTasks && window.allTasks.length ? window.allTasks : (window.tasks || []));
+    return Object.assign(base, {
+        tasks: allAvailableTasks,
+        timeLogs: window.allTimeLogs || [],
+        attendanceEvents: window.attendanceEvents || [],
+        qcReports: window.allQcReports || [],
+        requests: window.reportCalendarData?.requests || [],
+        officialLeaves: window.reportCalendarData?.officialLeaves || []
+    });
+}
+
 function populateEcttEmployeeFilter() {
     const select = document.getElementById('ectt-employee-filter');
     if (!select) return;
+    if (window.OneReportEngine) {
+        const model = window.OneReportEngine.build(getEcttEngineContext(), { viewer: window.currentUser, period: getEcttPeriod() });
+        const emps = model.options.employees || [];
+        const cur = select.value;
+        select.innerHTML = (model.scope.level !== 'employee' ? '<option value="all">All Employees</option>' : '') +
+            emps.map(e => `<option value="${escapeHtml(e.email)}">${escapeHtml(e.name)}</option>`).join('');
+        if (cur && [...select.options].some(o => o.value === cur)) select.value = cur;
+        return;
+    }
     const employees = Array.from(new Set((window.allTimeLogs || []).map(log => log.userId || log.userName).filter(Boolean)))
         .sort((a, b) => a.localeCompare(b));
     select.innerHTML = '<option value="all">All Employees</option>' + 
@@ -31,12 +53,107 @@ function populateEcttClientFilter() {
     const select = document.getElementById('ectt-client-filter');
     if (!select) return;
     const cur = select.value || 'all';
+    if (window.OneReportEngine) {
+        const model = window.OneReportEngine.build(getEcttEngineContext(), { viewer: window.currentUser, period: getEcttPeriod() });
+        const clients = model.options.clients || [];
+        select.innerHTML = '<option value="all">All Clients</option>' +
+            clients.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+        if (clients.includes(cur) || cur === 'all') select.value = cur;
+        return;
+    }
     const clients = typeof window.getClientCatalog === 'function'
         ? window.getClientCatalog()
         : Array.from(new Set((window.tasks || []).filter(t => t.client).map(t => t.client))).sort((a, b) => a.localeCompare(b));
     select.innerHTML = '<option value="all">All Clients</option>' + 
         clients.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
     if (clients.includes(cur) || cur === 'all') select.value = cur;
+}
+
+function getEcttPeriod() {
+    if (window.reportDateFrom && window.reportDateTo) {
+        return { mode: 'custom', from: window.reportDateFrom, to: window.reportDateTo };
+    }
+    const pad = n => String(n).padStart(2, '0');
+    const fmt = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const to = new Date();
+    const from = new Date(to.getTime() - 29 * 86400000);
+    return { mode: 'custom', from: fmt(from), to: fmt(to) };
+}
+
+function getEcttReconciledLogs(filters) {
+    const allAvailableTasks = (window.allTasks && window.allTasks.length ? window.allTasks : (window.tasks || []));
+    const taskById = new Map();
+    allAvailableTasks.forEach(t => {
+        if (t && t.id) taskById.set(String(t.id).toLowerCase(), t);
+    });
+
+    if (window.OneReportEngine) {
+        const model = window.OneReportEngine.build(getEcttEngineContext(), {
+            viewer: window.currentUser,
+            period: getEcttPeriod(),
+            filters: {
+                employee: filters.employee || 'all',
+                client: filters.client || 'all'
+            }
+        });
+        return (model.entries || []).map(entry => {
+            const task = taskById.get(String(entry.taskId || '').toLowerCase());
+            return {
+                taskId: entry.taskId,
+                taskDesc: entry.taskDesc,
+                client: entry.client,
+                category: entry.category,
+                userId: entry.email,
+                userName: entry.employee,
+                date: entry.date,
+                startTime: entry.start,
+                endTime: entry.end,
+                durationSeconds: entry.seconds,
+                _task: task
+            };
+        }).filter(log => {
+            if (filters.taskType !== 'all') {
+                const tType = (log._task?.type || log._task?.category || log.category || 'other').toLowerCase();
+                if (tType !== filters.taskType.toLowerCase()) return false;
+            }
+            if (filters.status !== 'all') {
+                const taskStatus = log._task?.status || 'Unknown';
+                if (taskStatus !== filters.status) return false;
+            }
+            return true;
+        });
+    }
+
+    // Fallback if OneReportEngine is not loaded
+    let fromTs, toTs;
+    if (window.reportDateFrom && window.reportDateTo) {
+        const [fy, fm, fd] = window.reportDateFrom.split('-').map(Number);
+        const [ty, tm, td] = window.reportDateTo.split('-').map(Number);
+        fromTs = new Date(fy, fm - 1, fd, 0, 0, 0, 0).getTime();
+        toTs = new Date(ty, tm - 1, td, 23, 59, 59, 999).getTime();
+    } else {
+        const now = Date.now();
+        fromTs = now - (30 * 86400000);
+        toTs = now;
+    }
+    return (window.allTimeLogs || []).filter(log => {
+        const ts = log.endTime || log.startTime || 0;
+        if (ts < fromTs || ts > toTs) return false;
+        const userId = log.userId || log.userName || '';
+        if (filters.employee !== 'all' && userId !== filters.employee) return false;
+        const task = taskById.get(String(log.taskId || '').toLowerCase());
+        const client = log.client || task?.client || 'Other';
+        if (filters.client !== 'all' && client !== filters.client) return false;
+        if (filters.taskType !== 'all') {
+            const taskType = (task?.type || task?.category || 'other').toLowerCase();
+            if (taskType !== filters.taskType.toLowerCase()) return false;
+        }
+        if (filters.status !== 'all') {
+            const taskStatus = task?.status || 'Unknown';
+            if (taskStatus !== filters.status) return false;
+        }
+        return true;
+    });
 }
 
 function getEcttFilters() {
@@ -78,63 +195,12 @@ function renderEmployeeClientTimingReport() {
             return;
         }
         
-        // Get date range from global report filters if set, otherwise use a default (last 30 days)
-        let fromTs, toTs;
-        
-        if (window.reportDateFrom && window.reportDateTo) {
-            // Use global report filters if set
-            fromTs = new Date(window.reportDateFrom).getTime();
-            toTs = new Date(window.reportDateTo).getTime() + 86400000;
-            console.log('✓ Using global date filters:', window.reportDateFrom, 'to', window.reportDateTo);
-        } else {
-            // Use default: last 30 days
-            const now = Date.now();
-            fromTs = now - (30 * 86400000);
-            toTs = now;
-            console.log('✓ Using default 30-day range');
-        }
-
-        console.log('✓ Filters:', filters);
-
-        // Build task-client and task-type maps
+        // Get reconciled logs from OneReportEngine (excludes breaks, trims overlaps, normalizes clients & RBAC)
         const taskClientMap = {};
-        const taskTypeMap = {};
-        (window.tasks || []).forEach(t => { 
-            if (t.client) taskClientMap[t.id] = t.client;
-            if (t.type || t.category) taskTypeMap[t.id] = (t.type || t.category).toLowerCase();
-        });
+        (window.tasks || []).forEach(t => { if (t.client) taskClientMap[t.id] = t.client; });
+        let filteredLogs = getEcttReconciledLogs(filters);
 
-        // Filter time logs with all criteria
-        let filteredLogs = (window.allTimeLogs || []).filter(log => {
-            const ts = log.endTime || log.startTime || 0;
-            if (ts < fromTs || ts >= toTs) return false;
-            
-            // Employee filter
-            const userId = log.userId || log.userName || '';
-            if (filters.employee !== 'all' && userId !== filters.employee) return false;
-            
-            // Client filter
-            const client = log.client || taskClientMap[log.taskId] || 'Other';
-            if (filters.client !== 'all' && client !== filters.client) return false;
-            
-            // Task Type filter
-            if (filters.taskType !== 'all') {
-                const taskType = taskTypeMap[log.taskId] || 'other';
-                if (taskType !== filters.taskType.toLowerCase()) return false;
-            }
-            
-            // Status filter
-            if (filters.status !== 'all') {
-                const allT = (window.allTasks && window.allTasks.length ? window.allTasks : (window.tasks || []));
-                const task = allT.find(t => String(t.id).toLowerCase() === String(log.taskId).toLowerCase());
-                const taskStatus = task?.status || 'Unknown';
-                if (taskStatus !== filters.status) return false;
-            }
-            
-            return true;
-        });
-
-        console.log('✓ Filtered logs:', filteredLogs.length, 'from total:', window.allTimeLogs?.length || 0);
+        console.log('✓ Reconciled logs:', filteredLogs.length, 'from total:', window.allTimeLogs?.length || 0);
 
         // Get employee name from filtered logs
         const selectedEmployee = filteredLogs.length > 0 ? (filteredLogs[0].userName || filteredLogs[0].userId || filters.employee) : filters.employee;
@@ -587,16 +653,7 @@ function exportEmployeeClientTimingReport() {
         return window.toast ? window.toast('Please select a date range', 'error') : alert('Please select a date range');
     }
 
-    const fromTs = new Date(window.reportDateFrom).getTime();
-    const toTs = new Date(window.reportDateTo).getTime() + 86400000;
-
-    let filteredLogs = (window.allTimeLogs || []).filter(log => {
-        const ts = log.endTime || log.startTime || 0;
-        if (ts < fromTs || ts >= toTs) return false;
-        const userId = log.userId || log.userName || '';
-        if (filters.employee !== 'all' && userId !== filters.employee) return false;
-        return true;
-    });
+    let filteredLogs = getEcttReconciledLogs(filters);
 
     if (!filteredLogs.length) {
         return window.toast ? window.toast('No data to export', 'info') : alert('No data to export');
@@ -604,10 +661,15 @@ function exportEmployeeClientTimingReport() {
 
     const taskClientMap = {};
     (window.tasks || []).forEach(t => { if (t.client) taskClientMap[t.id] = t.client; });
+    const safeCsv = v => {
+        let s = String(v == null ? '' : v);
+        if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+        return `"${s.replace(/"/g, '""')}"`;
+    };
 
     const headers = ['Date', 'Employee', 'Client', 'Task ID', 'Task Description', 'Status', 'Time (Hours)', 'Type', 'Priority'];
     const rows = filteredLogs.map(log => {
-        const task = (window.tasks || []).find(t => t.id === log.taskId);
+        const task = log._task || (window.tasks || []).find(t => String(t.id).toLowerCase() === String(log.taskId).toLowerCase());
         const client = log.client || taskClientMap[log.taskId] || 'Other';
         const date = log.date || new Date(log.startTime || 0).toLocalYMD();
         const hours = ((log.durationSeconds || 0) / 3600).toFixed(2);
@@ -620,9 +682,9 @@ function exportEmployeeClientTimingReport() {
             log.taskDesc || task?.desc || '',
             task?.status || '',
             hours,
-            task?.type || task?.category || '',
+            task?.type || task?.category || log.category || '',
             task?.priority || ''
-        ].map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(',');
+        ].map(safeCsv).join(',');
     });
 
     const csv = [headers.map(h => `"${h}"`).join(','), ...rows].join('\n');
