@@ -248,4 +248,57 @@ describe('Idle Task Nudge Logic', () => {
         expect(toasts).toHaveLength(0);
         expect(notifications).toHaveLength(0);
     });
+
+    it('does not nudge when another tab has an active task in localStorage worksync_active_task for today', () => {
+        const { ctx, toasts, notifications } = createHarness({
+            currentUser: { email: 'karthikavilpower@gmail.com', name: 'Karthika K' },
+            storage: {
+                worksync_active_task: JSON.stringify({
+                    taskId: 'DEC-2081',
+                    state: 'working',
+                    updatedAt: new Date('2026-12-02T11:55:00+05:30').getTime()
+                })
+            }
+        });
+
+        ctx.checkIdleTaskNudge();
+        expect(toasts).toHaveLength(0);
+        expect(notifications).toHaveLength(0);
+    });
+
+    it('does not nudge when currentWorkUsers shows the user has a working task today (including alias emails)', () => {
+        const { ctx, toasts, notifications } = createHarness({
+            currentUser: { email: 'immanuelvilpower@gmail.com', name: 'Immanuel Raja S' },
+            currentWorkUsers: [
+                {
+                    email: 'immanuel@vilpower.com',
+                    currentTask: {
+                        taskId: 'DEC-2100',
+                        state: 'working',
+                        updatedAt: new Date('2026-12-02T11:50:00+05:30').getTime()
+                    }
+                }
+            ]
+        });
+
+        ctx.checkIdleTaskNudge();
+        expect(toasts).toHaveLength(0);
+        expect(notifications).toHaveLength(0);
+    });
+
+    it('still nudges when worksync_active_task in localStorage is stale from a previous day', () => {
+        const { ctx, toasts, notifications } = createHarness({
+            storage: {
+                worksync_active_task: JSON.stringify({
+                    taskId: 'DEC-2081',
+                    state: 'working',
+                    updatedAt: new Date('2026-12-01T17:00:00+05:30').getTime()
+                })
+            }
+        });
+
+        ctx.checkIdleTaskNudge();
+        expect(toasts).toHaveLength(1);
+        expect(notifications).toHaveLength(1);
+    });
 });

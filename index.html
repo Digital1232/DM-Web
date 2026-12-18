@@ -12088,6 +12088,7 @@
 
                     <!-- TAB 10: GOALS & ASSESSMENT -->
                     <div id="mmr-tab-goals" class="hidden space-y-6">
+                        <div id="mmr-goals-sync-status" role="status" class="text-xs text-slate-600 bg-slate-50 border border-slate-200 p-3 rounded-xl">Select an employee and a month to load their review.</div>
                         <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
                             <div
                                 class="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex flex-col justify-between">
@@ -12121,7 +12122,7 @@
                             </div>
                         </div>
                         <div class="flex justify-end">
-                            <button onclick="window.saveMonthlyGoalsAndFeedback()"
+                            <button id="mmr-goals-save" onclick="window.saveMonthlyGoalsAndFeedback()"
                                 class="px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs flex items-center gap-2 shadow-sm transition-all">
                                 <iconify-icon icon="solar:disk-bold" width="16"></iconify-icon>
                                 Save Goals & Notes
@@ -24178,10 +24179,42 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 return false;
             }
 
+            function hasActiveTaskInStorageOrBoard() {
+                try {
+                    const raw = localStorage.getItem('worksync_active_task');
+                    if (raw) {
+                        const parsed = JSON.parse(raw);
+                        if (parsed && parsed.taskId) {
+                            const updatedAt = Number(parsed.updatedAt || 0);
+                            const isToday = !updatedAt || new Date(updatedAt).toDateString() === new Date().toDateString();
+                            if (isToday && (parsed.state === 'working' || parsed.state === 'on_hold' || !parsed.state)) {
+                                return true;
+                            }
+                        }
+                    }
+                } catch (e) { }
+
+                if (typeof currentWorkUsers !== 'undefined' && Array.isArray(currentWorkUsers)) {
+                    const myEmails = getIdleTaskNudgeUserEmails();
+                    for (const u of currentWorkUsers) {
+                        if (!u || !u.currentTask || !u.currentTask.taskId) continue;
+                        const uEmail = String(u.email || '').toLowerCase().trim();
+                        if (!myEmails.has(uEmail)) continue;
+                        if (u.currentTask.state === 'working') {
+                            const updatedAt = Number(u.currentTask.updatedAt || 0);
+                            if (!updatedAt || new Date(updatedAt).toDateString() === new Date().toDateString()) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                return false;
+            }
+
             function checkIdleTaskNudge() {
                 const todayKey = (typeof todayIso === 'function') ? todayIso() : new Date().toISOString().slice(0, 10);
                 // Must be checked in, not currently on break, and no regular, QC, or learning task active
-                if (!isCheckedIn || !checkInTime || breakStartTime || activeTaskId || (typeof qcTimerRunning !== 'undefined' && qcTimerRunning) || (typeof qcStartTime !== 'undefined' && qcStartTime) || isUserInLearningTask(todayKey)) {
+                if (!isCheckedIn || !checkInTime || breakStartTime || activeTaskId || hasActiveTaskInStorageOrBoard() || (typeof qcTimerRunning !== 'undefined' && qcTimerRunning) || (typeof qcStartTime !== 'undefined' && qcStartTime) || isUserInLearningTask(todayKey)) {
                     clearIdleTaskNudgeCooldown();
                     return;
                 }
@@ -25199,8 +25232,8 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         }
                     }
 
-                    // Manage Live Board Timers for Admin
-                    if ((view === 'dashboard' || view === 'dailyplan') && isAdmin()) {
+                    // Manage Live Board Timers
+                    if (view === 'dashboard' || view === 'dailyplan' || view === 'tasks') {
                         startLiveBoardTimers();
                     } else {
                         stopLiveBoardTimers();
@@ -36443,15 +36476,30 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 }
             });
             window.addEventListener('storage', (e) => {
-                if (e.key === 'worksync_active_task' && !e.newValue && activeTaskId && (typeof isEndingTask === 'undefined' || !isEndingTask)) {
-                    if (typeof stopTaskTimer === 'function') stopTaskTimer();
-                    activeTaskId = null; taskSeconds = 0; taskOnHold = false; taskStartTime = null;
-                    taskBaseSeconds = 0; activeTimerSessionId = null; activeTaskSnapshot = null;
-                    if (typeof updateSessionStatus === 'function') updateSessionStatus();
-                    if (typeof renderTasks === 'function') renderTasks();
-                    if (typeof isInternalTabActive === 'function' && isInternalTabActive() && typeof renderInternalTasks === 'function') renderInternalTasks();
-                    if (typeof renderActiveTaskCard === 'function') renderActiveTaskCard();
-                    if (typeof renderDailyPlan === 'function') renderDailyPlan();
+                if (e.key === 'worksync_active_task') {
+                    if (!e.newValue && activeTaskId && (typeof isEndingTask === 'undefined' || !isEndingTask)) {
+                        if (typeof stopTaskTimer === 'function') stopTaskTimer();
+                        activeTaskId = null; taskSeconds = 0; taskOnHold = false; taskStartTime = null;
+                        taskBaseSeconds = 0; activeTimerSessionId = null; activeTaskSnapshot = null;
+                        if (typeof updateSessionStatus === 'function') updateSessionStatus();
+                        if (typeof renderTasks === 'function') renderTasks();
+                        if (typeof isInternalTabActive === 'function' && isInternalTabActive() && typeof renderInternalTasks === 'function') renderInternalTasks();
+                        if (typeof renderActiveTaskCard === 'function') renderActiveTaskCard();
+                        if (typeof renderDailyPlan === 'function') renderDailyPlan();
+                    } else if (e.newValue) {
+                        try {
+                            const parsed = JSON.parse(e.newValue);
+                            if (parsed && parsed.taskId && (!isSameTaskId(activeTaskId, parsed.taskId) || (taskOnHold !== (parsed.state === 'on_hold')))) {
+                                if (typeof restoreActiveTaskFromLocal === 'function') restoreActiveTaskFromLocal();
+                                if (typeof clearIdleTaskNudgeCooldown === 'function') clearIdleTaskNudgeCooldown();
+                                if (typeof updateSessionStatus === 'function') updateSessionStatus();
+                                if (typeof renderTasks === 'function') renderTasks();
+                                if (typeof isInternalTabActive === 'function' && isInternalTabActive() && typeof renderInternalTasks === 'function') renderInternalTasks();
+                                if (typeof renderActiveTaskCard === 'function') renderActiveTaskCard();
+                                if (typeof renderDailyPlan === 'function') renderDailyPlan();
+                            }
+                        } catch (err) { }
+                    }
                 }
             });
 
@@ -36459,7 +36507,8 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
             window.addEventListener('beforeunload', () => {
                 if (activeTaskId && currentUser) {
                     try {
-                        const currentSec = (!taskOnHold && taskStartTime) ? Math.floor((Date.now() - taskStartTime) / 1000) : (taskSeconds || 0);
+                        const segSec = (!taskOnHold && taskStartTime) ? Math.max(0, Math.floor((Date.now() - taskStartTime) / 1000)) : 0;
+                        const currentSec = (!taskOnHold && taskStartTime) ? ((taskBaseSeconds || 0) + segSec) : (taskSeconds || taskBaseSeconds || 0);
                         const task = activeTaskDetails();
                         const payload = {
                             taskId: activeTaskId,
@@ -36468,8 +36517,9 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                             client: task.client || '',
                             priority: task.priority || '',
                             state: taskOnHold ? 'on_hold' : 'working',
-                            startedAt: taskStartTime || Date.now(),
+                            startedAt: Date.now() - (currentSec * 1000),
                             currentSeconds: currentSec,
+                            baseSeconds: taskBaseSeconds || 0,
                             workDetails: currentWorkDetails || '',
                             updatedAt: Date.now(),
                             timerSessionId: activeTimerSessionId || ''
@@ -36481,7 +36531,8 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
             window.addEventListener('pagehide', () => {
                 if (activeTaskId && currentUser) {
                     try {
-                        const currentSec = (!taskOnHold && taskStartTime) ? Math.floor((Date.now() - taskStartTime) / 1000) : (taskSeconds || 0);
+                        const segSec = (!taskOnHold && taskStartTime) ? Math.max(0, Math.floor((Date.now() - taskStartTime) / 1000)) : 0;
+                        const currentSec = (!taskOnHold && taskStartTime) ? ((taskBaseSeconds || 0) + segSec) : (taskSeconds || taskBaseSeconds || 0);
                         const task = activeTaskDetails();
                         const payload = {
                             taskId: activeTaskId,
@@ -36490,8 +36541,9 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                             client: task.client || '',
                             priority: task.priority || '',
                             state: taskOnHold ? 'on_hold' : 'working',
-                            startedAt: taskStartTime || Date.now(),
+                            startedAt: Date.now() - (currentSec * 1000),
                             currentSeconds: currentSec,
+                            baseSeconds: taskBaseSeconds || 0,
                             workDetails: currentWorkDetails || '',
                             updatedAt: Date.now(),
                             timerSessionId: activeTimerSessionId || ''
@@ -39910,9 +39962,9 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     const state = el.dataset.state;
                     if (!startedAt || state !== 'working') return;
 
-                    const now = Date.now();
                     const elapsedSeconds = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
-                    el.textContent = formatTime(elapsedSeconds);
+                    const textTarget = el.querySelector('.live-timer-value') || el;
+                    textTarget.textContent = formatTime(elapsedSeconds);
                 });
             }
 
@@ -61403,12 +61455,12 @@ async function openNewGroupModal() {
             }
             window.getDpStatusDotColor = getDpStatusDotColor;
 
-            function updateDpStatusDot(selectEl, taskId) {
+            function updateDpStatusDot(selectEl, taskId, plannedForUser = '') {
                 const dot = selectEl.parentElement?.querySelector('.dp-status-dot');
                 if (dot) {
                     dot.className = `dp-status-dot w-2 h-2 rounded-full shrink-0 ${getDpStatusDotColor(selectEl.value)}`;
                 }
-                updateTaskStatus(taskId, selectEl.value);
+                updateTaskStatus(taskId, selectEl.value, { plannedForUser });
             }
             window.updateDpStatusDot = updateDpStatusDot;
 
@@ -61600,7 +61652,7 @@ async function openNewGroupModal() {
                     const statusSelectHtml = `
                         <div class="inline-flex items-center gap-2 bg-white border border-slate-200/90 rounded-xl px-2.5 py-1.5 shadow-2xs hover:border-slate-300 transition-colors">
                             <span class="dp-status-dot w-2 h-2 rounded-full shrink-0 ${statusDotColor}"></span>
-                            <select onchange="updateDpStatusDot(this, '${t.id}')"
+                            <select onchange="updateDpStatusDot(this, '${t.id}', '${escapeHtml(t.plannedForUser || '')}')"
                                 class="bg-transparent text-xs font-bold text-slate-800 outline-none cursor-pointer pr-1">
                                 ${statusOptions.map(s => `<option value="${s}" ${s.trim().toLowerCase() === currentStatus.toLowerCase() ? 'selected' : ''}>${s}</option>`).join('')}
                             </select>
@@ -61608,12 +61660,17 @@ async function openNewGroupModal() {
                     `;
 
                     const userLive = liveUserByEmail.get((t.plannedForUser || '').toLowerCase());
-                    const isWorkingOnThis = userLive?.currentTask?.taskId === t.id;
-                    const taskState = userLive?.currentTask?.state;
+                    const isLocalActiveForRow = isSameTaskId(activeTaskId, t.id) &&
+                        (!t.plannedForUser || (typeof getIdleTaskNudgeUserEmails === 'function' && getIdleTaskNudgeUserEmails().has(String(t.plannedForUser).toLowerCase().trim())));
+                    const isWorkingOnThis = isLocalActiveForRow || (userLive?.currentTask && isSameTaskId(userLive.currentTask.taskId, t.id));
+                    const taskState = isLocalActiveForRow ? (taskOnHold ? 'on_hold' : 'working') : userLive?.currentTask?.state;
+                    const startedAtMs = isLocalActiveForRow
+                        ? (taskStartTime ? (taskStartTime - ((taskBaseSeconds || 0) * 1000)) : (Date.now() - ((taskSeconds || 0) * 1000)))
+                        : (userLive?.currentTask?.startedAt || Date.now());
                     const liveTimerHtml = isMorningLearningTask(t)
                         ? `<span class="text-[10px] font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-100 inline-flex items-center gap-1 shrink-0"><iconify-icon icon="solar:sun-2-bold" width="10"></iconify-icon> ${escapeHtml(t.timeSlot || getMorningLearningSlot(t.userId || t.assigneeEmail))}</span>`
                         : (isWorkingOnThis && taskState === 'working'
-                            ? `<span class="live-task-timer text-[10px] font-black text-indigo-600 font-mono bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-100 animate-pulse inline-flex items-center gap-1 shrink-0" data-started="${userLive.currentTask.startedAt}" data-state="working"><iconify-icon icon="solar:play-circle-bold" width="10"></iconify-icon> ${formatTime(Math.max(0, Math.floor((Date.now() - userLive.currentTask.startedAt) / 1000)))}</span>`
+                            ? `<span class="live-task-timer text-[10px] font-black text-indigo-600 font-mono bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-100 animate-pulse inline-flex items-center gap-1 shrink-0" data-started="${startedAtMs}" data-state="working"><iconify-icon icon="solar:play-circle-bold" width="10"></iconify-icon> <span class="live-timer-value ${isLocalActiveForRow ? 'task-live-time' : ''}">${formatTime(isLocalActiveForRow ? (taskSeconds || 0) : Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000)))}</span></span>`
                             : (isWorkingOnThis && taskState === 'on_hold' ? `<span class="text-[10px] font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-100 inline-flex items-center gap-1 shrink-0"><iconify-icon icon="solar:pause-circle-bold" width="10"></iconify-icon> ON HOLD</span>` : ''));
 
                     const hasDoc = !!(t.docUrl || t.attachmentUrl || t.designLink);
@@ -64080,7 +64137,7 @@ async function openNewGroupModal() {
                 }
             }
 
-            async function updateTaskStatus(taskId, newStatus) {
+            async function updateTaskStatus(taskId, newStatus, options = {}) {
                 let taskIndex = tasks.findIndex(t => t && t.id && t.id.toLowerCase() === String(taskId).toLowerCase());
                 let task = taskIndex !== -1 ? tasks[taskIndex] : null;
 
@@ -64107,6 +64164,20 @@ async function openNewGroupModal() {
 
                 const oldStatus = task.status || 'To Do';
                 const isInternal = isInternalTask(task);
+                const activeWorkingStatuses = ['in progress', 'design in progress', 'content in progress', 'shoot in progress'];
+                const normNewStatus = String(newStatus || '').toLowerCase().trim();
+                const normOldStatus = String(oldStatus || '').toLowerCase().trim();
+                const myEmails = (typeof getIdleTaskNudgeUserEmails === 'function') ? getIdleTaskNudgeUserEmails() : new Set();
+                const plannedOwner = String(options?.plannedForUser || '').toLowerCase().trim();
+                const isMyTask = (plannedOwner && myEmails.has(plannedOwner)) ||
+                    (typeof assigneeMatches === 'function' && currentUser?.email && assigneeMatches(task, currentUser.email)) ||
+                    [task.assigneeEmail, task.userId, task.plannedForUser].some(e => e && myEmails.has(String(e).toLowerCase().trim()));
+                const shouldAutoStartTimer = isMyTask &&
+                    typeof isCheckedIn !== 'undefined' && isCheckedIn &&
+                    typeof activeTaskId !== 'undefined' && !activeTaskId &&
+                    activeWorkingStatuses.includes(normNewStatus) &&
+                    !activeWorkingStatuses.includes(normOldStatus) &&
+                    typeof toggleActiveTask === 'function';
 
                 if (task.manual || isInternal) {
                     try {
@@ -64183,6 +64254,9 @@ async function openNewGroupModal() {
                         }
 
                         await syncTaskStatusToStrategy(taskId, newStatus);
+                        if (shouldAutoStartTimer) {
+                            toggleActiveTask(taskId).catch(() => {});
+                        }
                         return true;
                     } catch (err) {
                         toast('Failed to update status', 'error');
@@ -64223,6 +64297,9 @@ async function openNewGroupModal() {
                             sendClientSentNotification(task, currentUser?.name || currentUser?.email || 'Unknown', oldStatus);
                         }
                         await syncTaskStatusToStrategy(taskId, newStatus);
+                        if (shouldAutoStartTimer) {
+                            toggleActiveTask(taskId).catch(() => {});
+                        }
                         return true;
                     }
                 }
@@ -77572,8 +77649,8 @@ async function openNewGroupModal() {
     <script src="employee-client-timing-report.js"></script>
     <script src="js/sales-hub.js"></script>
     <script src="js/push-notifications.js"></script>
-    <script src="js/myMonthlyReport.js"></script>
     <script src="js/oneReportEngine.js"></script>
+    <script src="js/myMonthlyReport.js"></script>
     <script src="js/oneReport.js"></script>
     <script src="js/dashboard-redesign.js"></script>
     <script defer src="js/december-snow.js"></script>
