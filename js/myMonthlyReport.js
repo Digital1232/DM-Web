@@ -2983,34 +2983,51 @@
             hour12: true
         });
 
+        if (bar.classList) {
+            bar.classList.remove('md:flex-row', 'md:items-center');
+            bar.classList.add('flex-col');
+        }
+        const notesList = Array.isArray(data.notes) ? data.notes.filter(Boolean) : [];
+        const notesHtml = notesList.length ? `
+            <details class="w-full pt-2 mt-1 border-t border-slate-200/70 text-[11px] text-amber-800">
+                <summary class="cursor-pointer font-semibold text-amber-700 hover:text-amber-900 select-none">
+                    Calculation &amp; Audit Notes (${notesList.length})
+                </summary>
+                <ul class="mt-1.5 pl-4 list-disc space-y-0.5 text-slate-600">
+                    ${notesList.map(n => `<li>${esc(n)}</li>`).join('')}
+                </ul>
+            </details>` : '';
+
         bar.innerHTML = `
-            <div class="flex items-center gap-2.5 flex-wrap">
-                <div class="flex items-center gap-1.5 text-slate-600">
-                    <span class="font-bold text-slate-400 uppercase text-[10px] tracking-wider">Reporting Period:</span>
-                    <strong class="text-slate-800 font-bold">${esc(p.periodLabel)} (${esc(rangeStr)})</strong>
+            <div class="w-full flex flex-col md:flex-row items-start md:items-center justify-between gap-2">
+                <div class="flex items-center gap-2.5 flex-wrap">
+                    <div class="flex items-center gap-1.5 text-slate-600">
+                        <span class="font-bold text-slate-400 uppercase text-[10px] tracking-wider">Reporting Period:</span>
+                        <strong class="text-slate-800 font-bold">${esc(p.periodLabel)} (${esc(rangeStr)})</strong>
+                    </div>
+                    <span class="text-slate-300 hidden sm:inline">|</span>
+                    <div class="flex items-center gap-1.5 text-slate-600">
+                        <span class="font-bold text-slate-400 uppercase text-[10px] tracking-wider">Employee:</span>
+                        <strong class="text-purple-700 font-bold">${esc(empLabel)}</strong>
+                        <span class="text-slate-500 text-[11px]">(${esc(roleLabel)})</span>
+                    </div>
+                    <span class="text-slate-300 hidden sm:inline">|</span>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border ${statusBadgeClass}">
+                        ${esc(p.statusText || 'Reporting Period')}
+                    </span>
                 </div>
-                <span class="text-slate-300 hidden sm:inline">|</span>
-                <div class="flex items-center gap-1.5 text-slate-600">
-                    <span class="font-bold text-slate-400 uppercase text-[10px] tracking-wider">Employee:</span>
-                    <strong class="text-purple-700 font-bold">${esc(empLabel)}</strong>
-                    <span class="text-slate-500 text-[11px]">(${esc(roleLabel)})</span>
+                <div class="flex items-center gap-3 flex-wrap text-slate-500 text-[11px]">
+                    <span class="flex items-center gap-1 font-medium">
+                        <iconify-icon icon="solar:clock-circle-linear" width="13" class="text-slate-400"></iconify-icon>
+                        Last Updated: ${esc(lastUpdatedStr)} (Asia/Kolkata)
+                    </span>
+                    <span class="flex items-center gap-1.5 text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-200/80">
+                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                        Jira Synced: ${esc((typeof window !== 'undefined' && window.JIRA && window.JIRA.projectKey) ? window.JIRA.projectKey : 'NOV')}
+                    </span>
                 </div>
-                <span class="text-slate-300 hidden sm:inline">|</span>
-                <span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border ${statusBadgeClass}">
-                    ${esc(p.statusText || 'Reporting Period')}
-                </span>
             </div>
-            <div class="flex items-center gap-3 flex-wrap text-slate-500 text-[11px]">
-                <span class="flex items-center gap-1 font-medium">
-                    <iconify-icon icon="solar:clock-circle-linear" width="13" class="text-slate-400"></iconify-icon>
-                    Last Updated: ${esc(lastUpdatedStr)} (Asia/Kolkata)
-                </span>
-                <span class="flex items-center gap-1.5 text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-200/80">
-                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                    Jira Synced: ${esc((typeof window !== 'undefined' && window.JIRA && window.JIRA.projectKey) ? window.JIRA.projectKey : 'NOV')}
-                </span>
-            </div>
-            ${(data.notes || []).map(n => `<div class="text-xs text-amber-700">${esc(n)}</div>`).join('')}
+            ${notesHtml}
         `;
     }
 
