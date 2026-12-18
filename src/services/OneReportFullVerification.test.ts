@@ -346,6 +346,12 @@ describe('One Report – Full End-to-End Accuracy & Export Verification', () => 
         // Verify KPI cards reflect engine totals (15.50 h total = 55800s; 30m break deducted from Karthika's overlapping session)
         const kpisText = win.document.getElementById('or-kpis')!.textContent!;
         expect(kpisText).toContain('15.50 h');
+
+        // Verify Detailed Time Log includes Check-In and Check-Out columns
+        win.OneReport.switchTab('timelog');
+        const timelogHtml = win.document.getElementById('or-tab-body')!.textContent!;
+        expect(timelogHtml).toContain('Check-In');
+        expect(timelogHtml).toContain('Check-Out');
     });
 
     it('builds all 14 Excel sheets with reconciled formulas, cached totals, and exact figures', async () => {

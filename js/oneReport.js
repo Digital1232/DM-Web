@@ -919,17 +919,30 @@
             { right: [3, 4], foot: ['Total', '', '', fmtH(m.kpis.totalSec), m.kpis.totalSec ? '100.0%' : 'N/A'] });
     }
 
+    function attendanceByEmailDate(m) {
+        const map = new Map();
+        ((m.attendance && m.attendance.daily) || []).forEach(d => {
+            if (d && d.email && d.date) map.set(`${d.email}|${d.date}`, d);
+        });
+        return map;
+    }
+
     function renderTimeLog(m) {
         const rows = m.entries.slice(0, state.logLimit);
+        const attMap = attendanceByEmailDate(m);
         const more = m.entries.length > rows.length
             ? `<div class="text-center mt-3"><button onclick="OneReport.showMoreLogs()" class="px-4 py-2 rounded-xl text-sm font-semibold border border-slate-200 hover:bg-slate-50">Show more (${rows.length} of ${m.entries.length})</button></div>` : '';
-        return table(['Date', 'Employee', 'Client', 'Task ID', 'Source', 'Category', 'Description', 'Start', 'End', 'Duration', 'Remarks'],
-            rows.map(l => [fmtDate(l.date), esc(l.employee), esc(l.client), `<span class="font-mono text-xs">${esc(l.taskId)}</span>`,
-                `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${l.source === 'Jira' ? 'bg-sky-50 text-sky-700' : 'bg-violet-50 text-violet-700'}">${l.source}</span>`,
-                esc(l.category), `<div class="max-w-[280px] truncate" title="${esc(l.description)}">${esc(l.description)}</div>`,
-                fmtTime(l.start), fmtTime(l.end), fmtH(l.seconds),
-                l.remarks ? `<span class="text-[11px] ${l.entryType === 'Session' ? 'text-amber-600' : 'text-slate-500 italic'}">${esc(l.remarks)}</span>` : '']),
-            { right: [9], foot: ['Total', '', '', '', '', '', `${m.entries.length} entries`, '', '', fmtH(m.kpis.totalSec), ''] }) + more;
+        return table(['Date', 'Employee', 'Client', 'Task ID', 'Source', 'Category', 'Description', 'Check-In', 'Check-Out', 'Start', 'End', 'Duration', 'Remarks'],
+            rows.map(l => {
+                const att = attMap.get(`${l.email}|${l.date}`);
+                return [fmtDate(l.date), esc(l.employee), esc(l.client), `<span class="font-mono text-xs">${esc(l.taskId)}</span>`,
+                    `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${l.source === 'Jira' ? 'bg-sky-50 text-sky-700' : 'bg-violet-50 text-violet-700'}">${l.source}</span>`,
+                    esc(l.category), `<div class="max-w-[280px] truncate" title="${esc(l.description)}">${esc(l.description)}</div>`,
+                    fmtTime(att && att.firstIn), fmtTime(att && att.lastOut),
+                    fmtTime(l.start), fmtTime(l.end), fmtH(l.seconds),
+                    l.remarks ? `<span class="text-[11px] ${l.entryType === 'Session' ? 'text-amber-600' : 'text-slate-500 italic'}">${esc(l.remarks)}</span>` : ''];
+            }),
+            { right: [11], foot: ['Total', '', '', '', '', '', `${m.entries.length} entries`, '', '', '', '', fmtH(m.kpis.totalSec), ''] }) + more;
     }
 
     function renderPerformance(m) {
@@ -1408,13 +1421,18 @@
             if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
             return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
         };
-        const head = ['Date', 'Employee', 'Employee Email', 'Client', 'Task ID', 'Task Source', 'Task Category', 'Work Type', 'Task Description', 'Start Time', 'End Time', 'Duration (h)', 'Duration (hh:mm)', 'Entry Type', 'Remarks'];
+        const attMap = attendanceByEmailDate(m);
+        const head = ['Date', 'Employee', 'Employee Email', 'Client', 'Task ID', 'Task Source', 'Task Category', 'Work Type', 'Task Description', 'Check-In', 'Check-Out', 'Start Time', 'End Time', 'Duration (h)', 'Duration (hh:mm)', 'Entry Type', 'Remarks'];
         const hm = s => `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}`;
-        const lines = [head.map(q).join(',')].concat(m.entries.map(l => [
-            l.date, l.employee, l.email, l.client, l.taskId, l.source, l.category, l.workType, l.description,
-            l.start ? fmtTime(l.start) : '', l.end ? fmtTime(l.end) : '', h2(l.seconds).toFixed(2), hm(l.seconds), l.entryType, l.remarks
-        ].map(q).join(',')));
-        lines.push(['TOTAL', '', '', '', '', '', '', '', '', '', '', h2(m.kpis.totalSec).toFixed(2), hm(m.kpis.totalSec), '', ''].map(q).join(','));
+        const lines = [head.map(q).join(',')].concat(m.entries.map(l => {
+            const att = attMap.get(`${l.email}|${l.date}`);
+            return [
+                l.date, l.employee, l.email, l.client, l.taskId, l.source, l.category, l.workType, l.description,
+                att && att.firstIn ? fmtTime(att.firstIn) : '', att && att.lastOut ? fmtTime(att.lastOut) : '',
+                l.start ? fmtTime(l.start) : '', l.end ? fmtTime(l.end) : '', h2(l.seconds).toFixed(2), hm(l.seconds), l.entryType, l.remarks
+            ].map(q).join(',');
+        }));
+        lines.push(['TOTAL', '', '', '', '', '', '', '', '', '', '', '', '', h2(m.kpis.totalSec).toFixed(2), hm(m.kpis.totalSec), '', ''].map(q).join(','));
         download(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }), `${fileBase(m)}_Time_Log.csv`);
         notify(`CSV exported (${m.entries.length} entries)`, 'success');
     }
@@ -1570,29 +1588,34 @@
         styleBody(wsSetup, empHeaderRow + 1, empHeaderRow + Math.max(1, m.team.length), 7);
 
         // ── Time Log (source data for the summary formulas)
-        title(wsLog, 'Detailed Time Log', subtitle, 14);
+        title(wsLog, 'Detailed Time Log', subtitle, 16);
         const LOG_HEAD = 4;
-        header(wsLog, LOG_HEAD, ['Date', 'Employee', 'Employee Email', 'Client', 'Task ID', 'Task Source', 'Task Category', 'Work Type', 'Task Description', 'Start Time', 'End Time', 'Duration (h)', 'Entry Type', 'Remarks'],
-            [13, 22, 28, 24, 16, 12, 22, 20, 48, 11, 11, 13, 28, 40]);
+        const attMap = attendanceByEmailDate(m);
+        header(wsLog, LOG_HEAD, ['Date', 'Employee', 'Employee Email', 'Client', 'Task ID', 'Task Source', 'Task Category', 'Work Type', 'Task Description', 'Start Time', 'End Time', 'Duration (h)', 'Entry Type', 'Remarks', 'Check-In', 'Check-Out'],
+            [13, 22, 28, 24, 16, 12, 22, 20, 48, 11, 11, 13, 28, 40, 11, 11]);
         m.entries.forEach((l, i) => {
             const row = wsLog.getRow(LOG_HEAD + 1 + i);
+            const att = attMap.get(`${l.email}|${l.date}`);
             row.values = [xlDay(l.date), l.employee, l.email, l.client, l.taskId, l.source, l.category, l.workType, l.description,
-                l.start ? xlDate(l.start) : '', l.end ? xlDate(l.end) : '', hrs(l.seconds), l.entryType, l.remarks];
+                l.start ? xlDate(l.start) : '', l.end ? xlDate(l.end) : '', hrs(l.seconds), l.entryType, l.remarks,
+                att && att.firstIn ? xlDate(att.firstIn) : '', att && att.lastOut ? xlDate(att.lastOut) : ''];
             row.getCell(1).numFmt = 'dd-mmm-yyyy';
             row.getCell(10).numFmt = 'hh:mm AM/PM';
             row.getCell(11).numFmt = 'hh:mm AM/PM';
             row.getCell(12).numFmt = FMT_H;
+            row.getCell(15).numFmt = 'hh:mm AM/PM';
+            row.getCell(16).numFmt = 'hh:mm AM/PM';
             if (l.entryType !== 'Session') row.getCell(13).font = { italic: true, color: { argb: 'FF64748B' } };
         });
         const logFirst = LOG_HEAD + 1;
         const logLast = LOG_HEAD + Math.max(1, m.entries.length);
-        styleBody(wsLog, logFirst, logLast, 14);
-        if (m.entries.length) wsLog.autoFilter = { from: { row: LOG_HEAD, column: 1 }, to: { row: logLast, column: 14 } };
+        styleBody(wsLog, logFirst, logLast, 16);
+        if (m.entries.length) wsLog.autoFilter = { from: { row: LOG_HEAD, column: 1 }, to: { row: logLast, column: 16 } };
         const logTotalRow = logLast + 1;
         wsLog.getCell(logTotalRow, 1).value = 'TOTAL';
         wsLog.getCell(logTotalRow, 12).value = f(`SUBTOTAL(9,L${logFirst}:L${logLast})`, hrs(m.kpis.totalSec));
         wsLog.getCell(logTotalRow, 12).numFmt = FMT_H;
-        totalRow(wsLog, logTotalRow, 14);
+        totalRow(wsLog, logTotalRow, 16);
 
         const R = col => `'Time Log'!$${col}$${logFirst}:$${col}$${logLast}`;
         const HOURS = R('L'), EMAIL = R('C'), CLIENT = R('D'), CAT = R('G'), WTYPE = R('H');
