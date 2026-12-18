@@ -24121,15 +24121,72 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 return latest;
             }
 
+            function isUserInLearningTask(todayKey) {
+                const myEmails = getIdleTaskNudgeUserEmails();
+                const hasLocalStarted = (() => {
+                    try {
+                        return localStorage.getItem('worksync_learning_started_' + todayKey) === 'true';
+                    } catch (e) {
+                        return false;
+                    }
+                })();
+
+                const taskList = (typeof tasks !== 'undefined' && Array.isArray(tasks)) ? tasks : [];
+                let foundAnyMyLearningTask = false;
+                let allMyLearningTasksHandled = true;
+
+                for (const t of taskList) {
+                    if (!t) continue;
+                    const tStatus = String(t.status || '').toLowerCase().trim();
+                    const isLearning = (typeof isMorningLearningTask === 'function' && isMorningLearningTask(t)) ||
+                        (typeof isLearningTask === 'function' && isLearningTask(t)) ||
+                        t.learningSession === true ||
+                        String(t.id || '').toLowerCase().startsWith('learn-') ||
+                        tStatus === 'learnings';
+                    if (!isLearning) continue;
+
+                    const ownerEmails = [t.assigneeEmail, t.userId, t.plannedForUser]
+                        .map(x => String(x || '').toLowerCase().trim())
+                        .filter(Boolean);
+                    const belongsToMe = ownerEmails.some(e => myEmails.has(e)) ||
+                        (typeof assigneeMatches === 'function' && currentUser?.email && assigneeMatches(t, currentUser.email));
+                    if (!belongsToMe) continue;
+
+                    foundAnyMyLearningTask = true;
+                    const isDoneOrHandled = (typeof isInternalDone === 'function' && isInternalDone(t.status)) ||
+                        (typeof isDone === 'function' && isDone(t.status)) ||
+                        ['completed', 'done', 'skipped', 'missed'].includes(tStatus) ||
+                        t.lastCompletedDate === todayKey;
+
+                    if (!isDoneOrHandled) {
+                        allMyLearningTasksHandled = false;
+                        const isStartedOrInProgress = tStatus === 'in progress' ||
+                            tStatus === 'working' ||
+                            tStatus === 'learnings' ||
+                            t.startedToday === todayKey ||
+                            t.lastStartedDate === todayKey;
+                        if (isStartedOrInProgress) {
+                            return true;
+                        }
+                    }
+                }
+
+                if (hasLocalStarted && (!foundAnyMyLearningTask || !allMyLearningTasksHandled)) {
+                    return true;
+                }
+
+                return false;
+            }
+
             function checkIdleTaskNudge() {
-                // Must be checked in, not currently on break, and no regular or QC task timer running
-                if (!isCheckedIn || !checkInTime || breakStartTime || activeTaskId || (typeof qcTimerRunning !== 'undefined' && qcTimerRunning) || (typeof qcStartTime !== 'undefined' && qcStartTime)) {
+                const todayKey = (typeof todayIso === 'function') ? todayIso() : new Date().toISOString().slice(0, 10);
+                // Must be checked in, not currently on break, and no regular, QC, or learning task active
+                if (!isCheckedIn || !checkInTime || breakStartTime || activeTaskId || (typeof qcTimerRunning !== 'undefined' && qcTimerRunning) || (typeof qcStartTime !== 'undefined' && qcStartTime) || isUserInLearningTask(todayKey)) {
                     clearIdleTaskNudgeCooldown();
                     return;
                 }
 
                 // If on approved leave today, do not nudge
-                const todayKey = (typeof todayIso === 'function') ? todayIso() : new Date().toISOString().slice(0, 10);
                 if (typeof myApprovedLeaves !== 'undefined' && Array.isArray(myApprovedLeaves) && myApprovedLeaves.includes(todayKey)) {
                     return;
                 }
@@ -35788,6 +35845,9 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     tasks[idx].status = 'Completed';
                     tasks[idx].lastCompletedDate = today;
                 }
+                if (typeof recordLastTaskActivityTime === 'function' && typeof getIdleTaskNudgeUserEmails === 'function' && getIdleTaskNudgeUserEmails().has(userEmail)) {
+                    recordLastTaskActivityTime(Date.now());
+                }
 
                 // Defer expensive renders to next frame if not skipped
                 if (!skipRender) {
@@ -40144,6 +40204,9 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     tasks[idx].status = 'Skipped';
                     tasks[idx].lastCompletedDate = today;
                     tasks[idx].skipReason = reason;
+                }
+                if (typeof recordLastTaskActivityTime === 'function' && typeof getIdleTaskNudgeUserEmails === 'function' && getIdleTaskNudgeUserEmails().has(userEmail)) {
+                    recordLastTaskActivityTime(Date.now());
                 }
 
                 renderInternalTasks();

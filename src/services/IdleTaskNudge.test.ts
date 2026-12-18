@@ -174,4 +174,78 @@ describe('Idle Task Nudge Logic', () => {
         expect(notifications).toHaveLength(1);
         expect(notifications[0].body).toContain('181 minutes without starting a task');
     });
+
+    it('does not nudge when user has an in-progress learning task even if activeTaskId is null', () => {
+        const fortySixMinsAgo = new Date('2026-12-02T11:15:00+05:30').getTime();
+        const { ctx, toasts, notifications } = createHarness({
+            allTimeLogs: [
+                {
+                    taskId: 'DEC-26-015',
+                    userId: 'palani@vilpower.com',
+                    startTime: new Date('2026-12-02T09:10:00+05:30').getTime(),
+                    endTime: fortySixMinsAgo,
+                    durationSeconds: 7500
+                }
+            ],
+            tasks: [
+                {
+                    id: 'LEARN-palanivilpower_gmail_com',
+                    desc: 'Morning Learning (9:00 AM – 10:00 AM)',
+                    assigneeEmail: 'palanivilpower@gmail.com',
+                    status: 'In Progress',
+                    learningSession: true,
+                    startedToday: '2026-12-02'
+                }
+            ]
+        });
+
+        ctx.checkIdleTaskNudge();
+        expect(toasts).toHaveLength(0);
+        expect(notifications).toHaveLength(0);
+    });
+
+    it('does not nudge when worksync_learning_started_today is set and learning task is not yet completed, and resumes nudging once completed', () => {
+        const storage: Record<string, string> = {
+            'worksync_learning_started_2026-12-02': 'true'
+        };
+        const learningTask = {
+            id: 'LEARN-palani_vilpower_com',
+            desc: 'Morning Learning',
+            userId: 'palani@vilpower.com',
+            status: 'To do',
+            learningSession: true
+        };
+        const { ctx, toasts, notifications } = createHarness({
+            storage,
+            tasks: [learningTask]
+        });
+
+        ctx.checkIdleTaskNudge();
+        expect(toasts).toHaveLength(0);
+        expect(notifications).toHaveLength(0);
+
+        learningTask.status = 'Completed';
+        (learningTask as any).lastCompletedDate = '2026-12-02';
+
+        ctx.checkIdleTaskNudge();
+        expect(toasts).toHaveLength(1);
+        expect(notifications).toHaveLength(1);
+    });
+
+    it('does not nudge when user has a task in Learnings status', () => {
+        const { ctx, toasts, notifications } = createHarness({
+            tasks: [
+                {
+                    id: 'M-501',
+                    desc: 'UI Motion Study',
+                    assigneeEmail: 'palani@vilpower.com',
+                    status: 'Learnings'
+                }
+            ]
+        });
+
+        ctx.checkIdleTaskNudge();
+        expect(toasts).toHaveLength(0);
+        expect(notifications).toHaveLength(0);
+    });
 });
