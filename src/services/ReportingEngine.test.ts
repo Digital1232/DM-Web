@@ -118,4 +118,42 @@ describe('OneDeskReportingEngine Unit & Accuracy Verification', () => {
         expect(insights.bottlenecks).toContain('1 task is currently overdue past the target deadline.');
         expect(insights.recommendations.some((r: string) => r.includes('overdue'))).toBe(true);
     });
+
+    it('unifies reportingModules.js onto OneReportEngine and neutralizes CSV formula injection', () => {
+        const mockWin: any = {
+            currentUser: { email: 'admin@vilpower.com', name: 'Admin', role: 'Admin' },
+            isAdmin: () => true,
+            USERS: [{ email: 'a@vilpower.com', name: 'Alice', role: 'Designer' }],
+            tasks: [{ id: 'T-1', desc: 'Poster', client: '=EvilClient', assigneeEmail: 'a@vilpower.com', status: 'Done' }],
+            allTimeLogs: [
+                { id: 'l1', taskId: 'T-1', userId: 'a@vilpower.com', startTime: new Date(2026, 10, 5, 10, 0).getTime(), endTime: new Date(2026, 10, 5, 12, 0).getTime(), durationSeconds: 7200 },
+                { id: 'b1', taskId: 'BREAK', taskDesc: 'Lunch Break', userId: 'a@vilpower.com', startTime: new Date(2026, 10, 5, 13, 0).getTime(), endTime: new Date(2026, 10, 5, 13, 30).getTime(), durationSeconds: 1800 }
+            ],
+            attendanceEvents: [],
+            allQcReports: [],
+            reportDateFrom: '2026-11-01',
+            reportDateTo: '2026-11-30',
+            reportSelectedUser: 'all',
+            URL: { createObjectURL: () => 'blob:mock' },
+            document: {
+                getElementById: () => null,
+                querySelectorAll: () => [],
+                querySelector: () => null,
+                createElement: () => ({ click: () => {} })
+            }
+        };
+        let capturedCsv = '';
+        (globalThis as any).Blob = class MockBlob {
+            constructor(parts: any[]) { capturedCsv = parts.join(''); }
+        };
+
+        new Function('window', 'document', 'URL', fs.readFileSync(path.resolve(__dirname, '../../js/reportingEngine.js'), 'utf8'))(mockWin, mockWin.document, mockWin.URL);
+        new Function('window', 'document', 'URL', fs.readFileSync(path.resolve(__dirname, '../../js/oneReportEngine.js'), 'utf8'))(mockWin, mockWin.document, mockWin.URL);
+        new Function('window', 'document', 'URL', fs.readFileSync(path.resolve(__dirname, '../../js/reportingModules.js'), 'utf8'))(mockWin, mockWin.document, mockWin.URL);
+
+        mockWin.exportReportsCsv();
+        // 2h worked (break b1 excluded), and =EvilClient neutralized with leading quote
+        expect(capturedCsv).toContain('02:00:00');
+        expect(capturedCsv).toContain("'=EvilClient");
+    });
 });

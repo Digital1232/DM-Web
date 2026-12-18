@@ -1044,6 +1044,14 @@
                 <div class="rounded-xl border border-slate-200/80 bg-white p-3.5 text-xs">
                     <div class="font-bold text-slate-800">${esc(s.fromEmployee)} &rarr; ${esc(s.toEmployee)}</div>
                     <p class="text-slate-600 mt-1">${esc(s.recommendation)}</p>
+                    ${Array.isArray(s.candidateTasks) && s.candidateTasks.length ? `
+                        <div class="mt-2 pt-2 border-t border-slate-100 space-y-1">
+                            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Candidate tasks to reassign:</div>
+                            ${s.candidateTasks.map(ct => `<div class="flex items-center justify-between gap-2 text-[11px]">
+                                <span class="truncate text-slate-700"><strong class="font-mono text-indigo-700">${esc(ct.taskId)}</strong> ${esc(ct.desc)}</span>
+                                ${ct.overdue ? '<span class="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 font-bold text-[10px] shrink-0">Overdue</span>' : ''}
+                            </div>`).join('')}
+                        </div>` : ''}
                 </div>`).join('')}</div>`
             : '<p class="text-xs text-slate-400 py-4 text-center">Workload is balanced across available capacity (no overload + spare-capacity pairs).</p>';
 
@@ -1052,9 +1060,17 @@
             : '<p class="text-xs text-slate-400 py-4 text-center">No QC mistake items recorded in this period.</p>';
 
         const clientRisksHtml = ds.clientRisks.length
-            ? table(['Client', 'Hours', 'Team Share', 'Rework Loops', 'Overdue', 'Risk Flag'],
-                ds.clientRisks.map(c => [esc(c.client), `${c.hours}h`, `${c.sharePct}%`, c.reworkLoops, c.overdue, c.concentrationRisk ? 'High Concentration (>35%)' : 'Elevated Rework / Overdue']),
-                { right: [1, 2, 3, 4] })
+            ? table(['Client', 'Hours', 'Team Share', 'Budget', 'Rework Loops', 'Overdue', 'Risk Flag'],
+                ds.clientRisks.map(c => [
+                    esc(c.client),
+                    `${c.hours}h`,
+                    `${c.sharePct}%`,
+                    c.budgetHours !== null && c.budgetHours !== undefined ? `${c.budgetHours}h (${c.budgetUtilizationPct}%)` : '—',
+                    c.reworkLoops,
+                    c.overdue,
+                    c.budgetExceeded ? 'Over Retainer Budget' : (c.concentrationRisk ? 'High Concentration (>35%)' : 'Elevated Rework / Overdue')
+                ]),
+                { right: [1, 2, 4, 5] })
             : '<p class="text-xs text-slate-400 py-4 text-center">No client concentration or rework risk flags.</p>';
 
         return summaryCards + `
@@ -1144,7 +1160,23 @@
                     </div>`).join('')}
             </div>` : '';
 
-        return summaryCards + devTable + cardsHtml;
+        const trendHtml = Array.isArray(dev.growthTrend) && dev.growthTrend.length ? `
+            <div class="mb-6 rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
+                <h4 class="text-xs font-black uppercase tracking-wider text-slate-500 mb-3">4-Month Growth &amp; Learning Trajectory</h4>
+                ${table(
+                    ['Month', 'Logged Hours', 'Learning Hours', 'QC Reviews', 'QC Pass Rate'],
+                    dev.growthTrend.map(g => [
+                        esc(g.label),
+                        `${g.loggedHours}h`,
+                        `${g.learningHours}h`,
+                        g.qcReviews,
+                        g.qcScore !== null ? `${g.qcScore}%` : 'N/A'
+                    ]),
+                    { right: [1, 2, 3, 4] }
+                )}
+            </div>` : '';
+
+        return summaryCards + trendHtml + devTable + cardsHtml;
     }
 
     // ─────────────────────────────────────────────────────────────

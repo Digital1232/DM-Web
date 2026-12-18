@@ -27,6 +27,107 @@
         return String(val || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     };
 
+    const safeCsvCell = (val) => {
+        let s = String(val == null ? '' : val);
+        if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+        return `"${s.replace(/"/g, '""')}"`;
+    };
+
+    // Unify KPIs onto OneReportEngine when available so legacy Reports match One Report & My Monthly Report
+    function getUnifiedKPIs(fromTs, toTs, selectedUser = 'all') {
+        const legacy = Engine.computeComprehensiveKPIs(fromTs, toTs, selectedUser);
+        if (!window.OneReportEngine) return legacy;
+
+        try {
+            const baseCtx = window.OneReportEngine.browserScopeContext();
+            const ctx = Object.assign(baseCtx, {
+                tasks: (window.allTasks && window.allTasks.length ? window.allTasks : (window.tasks || [])),
+                timeLogs: window.allTimeLogs || [],
+                attendanceEvents: window.attendanceEvents || [],
+                qcReports: window.allQcReports || [],
+                requests: window.reportCalendarData?.requests || [],
+                officialLeaves: window.reportCalendarData?.officialLeaves || []
+            });
+            const fromStr = Engine.formatLocalDate(new Date(fromTs));
+            const toStr = Engine.formatLocalDate(new Date(toTs));
+            const model = window.OneReportEngine.build(ctx, {
+                viewer: window.currentUser,
+                period: { mode: 'custom', from: fromStr, to: toStr },
+                filters: { employee: selectedUser || 'all' }
+            });
+
+            const k = model.kpis || {};
+            const sc = (model.scorecard && model.scorecard.summary) || {};
+            const workedSeconds = k.totalSec || 0;
+            const breakSeconds = sc.breakSec || 0;
+            const utilPct = k.utilization !== null && k.utilization !== undefined
+                ? Math.min(100, Math.round(k.utilization * 100))
+                : legacy.timing.utilizationPct;
+
+            const clientDistribution = {};
+            (model.clients || []).forEach(c => {
+                clientDistribution[c.client] = c.seconds;
+            });
+
+            const assignedCount = k.assigned ?? legacy.tasks.assignedCount;
+            const completedCount = k.completed ?? legacy.tasks.completedCount;
+            const pendingCount = k.pending ?? legacy.tasks.pendingCount;
+            const reworkCount = k.rework ?? legacy.tasks.reworkCount;
+            const overdueCount = k.overdue ?? legacy.tasks.overdueCount;
+            const completionRatePct = assignedCount > 0 ? Math.min(100, Math.round((completedCount / assignedCount) * 100)) : 0;
+            const reworkRatePct = assignedCount > 0 ? Math.min(100, Math.round((reworkCount / assignedCount) * 100)) : 0;
+
+            const qcReviews = sc.qcReviews || 0;
+            const qcScore = sc.qcScore !== null && sc.qcScore !== undefined ? sc.qcScore : null;
+            const unifiedQc = qcReviews > 0 ? {
+                ...legacy.qc,
+                hasData: true,
+                averageScore: qcScore,
+                sampleCount: qcReviews,
+                passCount: sc.qcPassed || 0,
+                failCount: sc.qcFailed || 0,
+                passRatePct: qcScore,
+                displayText: qcScore !== null ? `${qcScore}% (Based on ${qcReviews} reviewed deliverables)` : legacy.qc.displayText
+            } : legacy.qc;
+
+            return {
+                ...legacy,
+                timing: {
+                    ...legacy.timing,
+                    workedSeconds,
+                    breakSeconds,
+                    utilizationPct: utilPct
+                },
+                tasks: {
+                    ...legacy.tasks,
+                    assignedCount,
+                    completedCount,
+                    pendingCount,
+                    reworkCount,
+                    overdueCount,
+                    completionRatePct,
+                    reworkRatePct
+                },
+                qc: unifiedQc,
+                clientDistribution,
+                rawLogs: (model.entries || []).map(e => ({
+                    taskId: e.taskId,
+                    taskDesc: e.taskDesc,
+                    client: e.client,
+                    userId: e.email,
+                    userName: e.employee,
+                    startTime: e.start,
+                    endTime: e.end,
+                    durationSeconds: e.seconds,
+                    dateStr: e.date
+                }))
+            };
+        } catch (err) {
+            console.warn('getUnifiedKPIs fallback to legacy:', err);
+            return legacy;
+        }
+    }
+
     // ─────────────────────────────────────────────────────────────
     // GLOBAL FILTER ENHANCEMENTS
     // ─────────────────────────────────────────────────────────────
@@ -114,9 +215,9 @@
         }
 
         const range = Engine.getDateRange('custom', window.reportDateFrom, window.reportDateTo);
-        const kpis = Engine.computeComprehensiveKPIs(range.fromTs, range.toTs, window.reportSelectedUser);
+        const kpis = getUnifiedKPIs(range.fromTs, range.toTs, window.reportSelectedUser);
         const prevRange = Engine.getPreviousEquivalentRange(range.fromTs, range.toTs);
-        const prevKpis = Engine.computeComprehensiveKPIs(prevRange.fromTs, prevRange.toTs, window.reportSelectedUser);
+        const prevKpis = getUnifiedKPIs(prevRange.fromTs, prevRange.toTs, window.reportSelectedUser);
 
         // Previous period delta calculations
         const deltaWorkedSec = kpis.timing.workedSeconds - prevKpis.timing.workedSeconds;
@@ -308,9 +409,9 @@
         }
 
         const range = Engine.getDateRange('custom', window.reportDateFrom, window.reportDateTo);
-        const kpis = Engine.computeComprehensiveKPIs(range.fromTs, range.toTs, window.reportSelectedUser);
+        const kpis = getUnifiedKPIs(range.fromTs, range.toTs, window.reportSelectedUser);
         const prevRange = Engine.getPreviousEquivalentRange(range.fromTs, range.toTs);
-        const prevKpis = Engine.computeComprehensiveKPIs(prevRange.fromTs, prevRange.toTs, window.reportSelectedUser);
+        const prevKpis = getUnifiedKPIs(prevRange.fromTs, prevRange.toTs, window.reportSelectedUser);
         const insights = Engine.generateManagementInsights(kpis, prevKpis, 'daily');
 
         // Group metrics by local date
@@ -464,14 +565,14 @@
         }
 
         const range = Engine.getDateRange('custom', window.reportDateFrom, window.reportDateTo);
-        const kpis = Engine.computeComprehensiveKPIs(range.fromTs, range.toTs, window.reportSelectedUser);
+        const kpis = getUnifiedKPIs(range.fromTs, range.toTs, window.reportSelectedUser);
         const prevRange = Engine.getPreviousEquivalentRange(range.fromTs, range.toTs);
-        const prevKpis = Engine.computeComprehensiveKPIs(prevRange.fromTs, prevRange.toTs, window.reportSelectedUser);
+        const prevKpis = getUnifiedKPIs(prevRange.fromTs, prevRange.toTs, window.reportSelectedUser);
 
         // Employee rankings across organization if 'all' is selected
         const employees = Engine.getAllEmployees();
         const rankingList = employees.map(emp => {
-            const empKpis = Engine.computeComprehensiveKPIs(range.fromTs, range.toTs, emp.email);
+            const empKpis = getUnifiedKPIs(range.fromTs, range.toTs, emp.email);
             return {
                 emp,
                 workedSec: empKpis.timing.workedSeconds,
@@ -596,7 +697,7 @@
         }
 
         const range = Engine.getDateRange('custom', window.reportDateFrom, window.reportDateTo);
-        const timeLogs = Engine.getConsolidatedTimeLogs(range.fromTs, range.toTs, window.reportSelectedUser);
+        const timeLogs = getUnifiedKPIs(range.fromTs, range.toTs, window.reportSelectedUser).rawLogs || [];
         const attendance = Engine.getAuditedAttendance(range.fromTs, range.toTs, window.reportSelectedUser);
 
         // Build unified chronological event records
@@ -715,8 +816,8 @@
         }
 
         const cardsHtml = employees.map(emp => {
-            const kpis = Engine.computeComprehensiveKPIs(range.fromTs, range.toTs, emp.email);
-            const prevKpis = Engine.computeComprehensiveKPIs(prevRange.fromTs, prevRange.toTs, emp.email);
+            const kpis = getUnifiedKPIs(range.fromTs, range.toTs, emp.email);
+            const prevKpis = getUnifiedKPIs(prevRange.fromTs, prevRange.toTs, emp.email);
 
             const deltaComp = kpis.tasks.completedCount - prevKpis.tasks.completedCount;
             const deltaWorkSec = kpis.timing.workedSeconds - prevKpis.timing.workedSeconds;
@@ -800,9 +901,9 @@
         }
 
         const range = Engine.getDateRange('custom', window.reportDateFrom, window.reportDateTo);
-        const kpis = Engine.computeComprehensiveKPIs(range.fromTs, range.toTs, email);
+        const kpis = getUnifiedKPIs(range.fromTs, range.toTs, email);
         const prevRange = Engine.getPreviousEquivalentRange(range.fromTs, range.toTs);
-        const prevKpis = Engine.computeComprehensiveKPIs(prevRange.fromTs, prevRange.toTs, email);
+        const prevKpis = getUnifiedKPIs(prevRange.fromTs, prevRange.toTs, email);
         const insights = Engine.generateManagementInsights(kpis, prevKpis, 'individual');
 
         container.innerHTML = `
@@ -977,15 +1078,15 @@
         let csv = 'Date,Employee,Event Type,Task Name,Client,Start Time,End Time,Duration,Anomaly\n';
         list.forEach(item => {
             const row = [
-                item.dateStr,
-                `"${(item.userName || '').replace(/"/g, '""')}"`,
-                item.eventType,
-                `"${(item.taskName || '').replace(/"/g, '""')}"`,
-                `"${(item.client || '').replace(/"/g, '""')}"`,
-                item.startTimeStr,
-                item.endTimeStr,
-                item.duration,
-                `"${(item.anomaly || 'Verified').replace(/"/g, '""')}"`
+                safeCsvCell(item.dateStr),
+                safeCsvCell(item.userName || ''),
+                safeCsvCell(item.eventType),
+                safeCsvCell(item.taskName || ''),
+                safeCsvCell(item.client || ''),
+                safeCsvCell(item.startTimeStr),
+                safeCsvCell(item.endTimeStr),
+                safeCsvCell(item.duration),
+                safeCsvCell(item.anomaly || 'Verified')
             ];
             csv += row.join(',') + '\n';
         });
@@ -1004,10 +1105,10 @@
         }
 
         const range = Engine.getDateRange('custom', window.reportDateFrom, window.reportDateTo);
-        const kpis = Engine.computeComprehensiveKPIs(range.fromTs, range.toTs, window.reportSelectedUser);
+        const kpis = getUnifiedKPIs(range.fromTs, range.toTs, window.reportSelectedUser);
 
         let csv = `OneDesk Team Operations Report - ${range.periodLabel}\n\n`;
-        csv += `Employee Scope,${window.reportSelectedUser}\n`;
+        csv += `Employee Scope,${safeCsvCell(window.reportSelectedUser)}\n`;
         csv += `Total Worked Hours,${Engine.formatDurationHMS(kpis.timing.workedSeconds)}\n`;
         csv += `Total Break Duration,${Engine.formatDurationHMS(kpis.timing.breakSeconds)}\n`;
         csv += `Active Utilization Rate,${kpis.timing.utilizationPct}%\n`;
@@ -1019,7 +1120,7 @@
 
         csv += 'Client Breakdown\nClient,Logged Hours\n';
         Object.entries(kpis.clientDistribution).forEach(([c, sec]) => {
-            csv += `"${c.replace(/"/g, '""')}",${Engine.formatDuration(sec)}\n`;
+            csv += `${safeCsvCell(c)},${Engine.formatDuration(sec)}\n`;
         });
 
         const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });

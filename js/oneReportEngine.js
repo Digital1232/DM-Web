@@ -314,6 +314,43 @@
     // Time log normalisation
     // ─────────────────────────────────────────────────────────────
 
+    let _normCache = null;
+
+    function getNormalizedLogsCached(ctx, taskMap, dir, scope) {
+        const logsArr = ctx.timeLogs || [];
+        const tasksArr = ctx.tasks || [];
+        const attArr = ctx.attendanceEvents || [];
+        const staffArr = ctx.staff || [];
+        const usersArr = ctx.users || [];
+        const firstLog = logsArr[0];
+        const lastLog = logsArr[logsArr.length - 1];
+        const firstTs = firstLog ? (firstLog.endTime || firstLog.startTime || firstLog.timestamp || 0) : 0;
+        const lastTs = lastLog ? (lastLog.endTime || lastLog.startTime || lastLog.timestamp || 0) : 0;
+        const scopeKey = scope ? `${scope.level}:${scope.emails ? [...scope.emails].sort().join(',') : '*'}` : 'none';
+        const sig = `${logsArr.length}|${firstTs}|${lastTs}|${tasksArr.length}|${attArr.length}|${staffArr.length}|${usersArr.length}|${scopeKey}`;
+
+        if (_normCache &&
+            _normCache.sig === sig &&
+            _normCache.logsRef === logsArr &&
+            _normCache.tasksRef === tasksArr &&
+            _normCache.attRef === attArr &&
+            _normCache.staffRef === staffArr &&
+            _normCache.usersRef === usersArr) {
+            return _normCache.result;
+        }
+        const result = normalizeLogs(ctx, taskMap, dir, scope);
+        _normCache = {
+            sig,
+            logsRef: logsArr,
+            tasksRef: tasksArr,
+            attRef: attArr,
+            staffRef: staffArr,
+            usersRef: usersArr,
+            result
+        };
+        return result;
+    }
+
     function normalizeLogs(ctx, taskMap, dir, scope) {
         const out = [];
         const seen = new Map();
@@ -353,7 +390,7 @@
             const task = taskId ? taskMap.get(taskId.toLowerCase()) : null;
             const desc = String(raw.taskDesc || raw.taskName || raw.title || (task && (task.desc || task.summary)) || '').trim();
             const client = cleanClient(raw.client || raw.clientName || (task && task.client));
-            const category = raw.isQc === true || String(raw.type || '').toLowerCase() === 'qc' ? 'QC Review' : deriveCategory(desc, { ...task, category: raw.workCategory || raw.category || raw.activity || task?.category });
+            const category = raw.isQc === true || String(raw.type || '').toLowerCase() === 'qc' ? 'QC Review' : deriveCategory(desc, { ...task, id: taskId || (task && task.id), category: raw.workCategory || raw.category || raw.activity || task?.category });
             const person = dir.get(email);
 
             const row = {
@@ -1261,7 +1298,7 @@
         const taskMap = new Map();
         (ctx.tasks || []).forEach(t => { if (t && (t.id || t.taskId)) taskMap.set(String(t.id || t.taskId).trim().toLowerCase(), t); });
 
-        const norm = normalizeLogs(ctx, taskMap, dir, scope);
+        const norm = getNormalizedLogsCached(ctx, taskMap, dir, scope);
 
         // 1. Permission scope → 2. period → 3. user filters
         // Ghost filtering & check-in clamping already ran in normalizeLogs before overlap trimming.
@@ -1725,6 +1762,11 @@
             const fromEmp = overloaded[i];
             const toEmp = underutilized[i];
             const spareHours = Math.max(0, round2(toEmp.availableHours - toEmp.loggedHours));
+            const candidateTasks = taskDetails
+                .filter(t => t.email === fromEmp.email && t.reportCounted && !t.reportCompleted)
+                .sort((a, b) => (b.reportOverdue ? 1 : 0) - (a.reportOverdue ? 1 : 0))
+                .slice(0, 3)
+                .map(t => ({ taskId: t.taskId, desc: t.desc, client: t.client, overdue: !!t.reportOverdue }));
             rebalanceSuggestions.push({
                 fromEmail: fromEmp.email,
                 fromEmployee: fromEmp.employee,
@@ -1734,6 +1776,7 @@
                 toEmployee: toEmp.employee,
                 toUtilPct: toEmp.utilizationPct,
                 spareHours,
+                candidateTasks,
                 recommendation: `Shift ${fromEmp.pending > 0 ? 'upcoming/pending' : 'new'} workload from ${fromEmp.employee} (${fromEmp.utilizationPct !== null ? fromEmp.utilizationPct + '% util' : 'N/A'}${fromEmp.overdue ? ', ' + fromEmp.overdue + ' overdue' : ''}) to ${toEmp.employee} (${toEmp.utilizationPct !== null ? toEmp.utilizationPct + '% util' : 'N/A'}, ${spareHours}h spare capacity).`
             });
         }
@@ -1760,20 +1803,33 @@
             cur.assigned += 1;
             clientReworkMap.set(t.client, cur);
         });
+        const rawBudgets = ctx.clientBudgets || (typeof window !== 'undefined' && (window.CLIENT_BUDGETS || window.clientBudgets)) || {};
+        const canonBudgets = new Map();
+        Object.entries(rawBudgets).forEach(([k, v]) => {
+            const b = num(v);
+            if (b !== null && b > 0) canonBudgets.set(cleanClient(k), b);
+        });
         const clientRisks = clients
             .filter(c => c.client !== INTERNAL_CLIENT)
             .map(c => {
                 const cr = clientReworkMap.get(c.client) || { reworkLoops: 0, overdue: 0, assigned: 0 };
+                const hrsLogged = round2(hours(c.seconds));
+                const budgetHours = canonBudgets.get(c.client) ?? null;
+                const budgetUtilizationPct = budgetHours ? Math.round((hrsLogged / budgetHours) * 100) : null;
+                const budgetExceeded = budgetHours !== null && hrsLogged > budgetHours;
                 return {
                     client: c.client,
-                    hours: round2(hours(c.seconds)),
+                    hours: hrsLogged,
                     sharePct: c.share !== null ? round2(c.share * 100) : 0,
                     reworkLoops: cr.reworkLoops,
                     overdue: cr.overdue,
+                    budgetHours,
+                    budgetUtilizationPct,
+                    budgetExceeded,
                     concentrationRisk: c.share !== null && c.share >= 0.35
                 };
             })
-            .filter(c => c.concentrationRisk || c.reworkLoops >= 2 || c.overdue >= 2);
+            .filter(c => c.concentrationRisk || c.reworkLoops >= 2 || c.overdue >= 2 || c.budgetExceeded);
 
         const decisionAlerts = [];
         if (perfTotals.overdue > 0) {
@@ -1813,6 +1869,17 @@
                 title: `${overloaded.length} team member${overloaded.length === 1 ? '' : 's'} at high load / overdue risk`,
                 detail: overloaded.map(e => `${e.employee} (${e.utilizationPct !== null ? e.utilizationPct + '%' : 'N/A'})`).slice(0, 4).join(', '),
                 action: rebalanceSuggestions.length ? rebalanceSuggestions[0].recommendation : 'Redistribute pending tasks to protect delivery deadlines.'
+            });
+        }
+        if (clientRisks.some(c => c.budgetExceeded)) {
+            const overBudget = clientRisks.filter(c => c.budgetExceeded).sort((a, b) => (b.budgetUtilizationPct || 0) - (a.budgetUtilizationPct || 0))[0];
+            decisionAlerts.push({
+                id: 'client-budget',
+                severity: 'high',
+                category: 'Retainer Over-Servicing',
+                title: `${overBudget.client} exceeded monthly budget (${overBudget.hours}h / ${overBudget.budgetHours}h — ${overBudget.budgetUtilizationPct}%)`,
+                detail: `Logged hours are ${round2(overBudget.hours - overBudget.budgetHours)}h over the configured retainer cap.`,
+                action: 'Review scope creep or billable add-ons with the account lead.'
             });
         }
         if (clientRisks.some(c => c.concentrationRisk)) {
@@ -1949,6 +2016,35 @@
             };
         });
 
+        // ── Multi-Month Growth Trajectory (last 4 months up to period end)
+        const endDateObj = new Date(period.toTs);
+        const growthTrend = [];
+        for (let offset = 3; offset >= 0; offset--) {
+            const md = new Date(endDateObj.getFullYear(), endDateObj.getMonth() - offset, 1);
+            const mKey = `${md.getFullYear()}-${String(md.getMonth() + 1).padStart(2, '0')}`;
+            const mFrom = new Date(md.getFullYear(), md.getMonth(), 1).getTime();
+            const mTo = Math.min(new Date(md.getFullYear(), md.getMonth() + 1, 0, 23, 59, 59, 999).getTime(), nowTs);
+            const mLogs = entriesForPeriod(scopedLogs, mFrom, mTo).filter(l =>
+                (f.employee === 'all' || l.email === f.employee) &&
+                (f.client === 'all' || l.client === f.client) &&
+                (f.category === 'all' || l.category === f.category) &&
+                (f.source === 'all' || l.source === f.source)
+            );
+            const mLoggedSec = mLogs.reduce((s, l) => s + l.seconds, 0);
+            const mLearnSec = mLogs.filter(l => l.category === 'Learning').reduce((s, l) => s + l.seconds, 0);
+            const mQc = buildQc(ctx, scope, f, { fromTs: mFrom, toTs: mTo }, taskMap, dir);
+            const mQcRows = mQc.rows.filter(r => r.creatorEmail && inScope(scope, r.creatorEmail) && (f.employee === 'all' || r.creatorEmail === f.employee));
+            const mQcSum = summarizeQcRows(mQcRows);
+            growthTrend.push({
+                month: mKey,
+                label: md.toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
+                loggedHours: round2(hours(mLoggedSec)),
+                learningHours: round2(hours(mLearnSec)),
+                qcReviews: mQcSum.reviews,
+                qcScore: mQcSum.qcScore
+            });
+        }
+
         const totalLearningSec = devRows.reduce((s, d) => s + d.learningSec, 0);
         const ftrList = devRows.filter(d => d.firstTimeRightPct !== null).map(d => d.firstTimeRightPct);
         const development = {
@@ -1960,8 +2056,42 @@
                 employeesWithLearning: devRows.filter(d => d.learningSec > 0).length,
                 totalEmployees: devRows.length
             },
+            growthTrend,
             rows: devRows
         };
+
+        // ── Pre-aggregated Daily Rollups (per-employee, per-day)
+        const attBreakByEmpDate = new Map();
+        team.forEach(r => {
+            (r.attendance?.daily || []).forEach(d => {
+                attBreakByEmpDate.set(`${r.email}|${d.date}`, d.breakSec || 0);
+            });
+        });
+        const rollupMap = new Map();
+        entries.forEach(l => {
+            const key = `${l.date}|${l.email}`;
+            let row = rollupMap.get(key);
+            if (!row) {
+                row = {
+                    date: l.date,
+                    email: l.email,
+                    employee: l.employee,
+                    workSec: 0,
+                    clientSec: 0,
+                    internalSec: 0,
+                    bdSec: 0,
+                    sessions: 0,
+                    breakSec: attBreakByEmpDate.get(key) || 0
+                };
+                rollupMap.set(key, row);
+            }
+            row.workSec += l.seconds;
+            if (l.workType === 'Client') row.clientSec += l.seconds;
+            else if (l.workType === 'Business Development') row.bdSec += l.seconds;
+            else row.internalSec += l.seconds;
+            if (l.entryType === 'Session') row.sessions += 1;
+        });
+        const dailyRollups = [...rollupMap.values()].sort((a, b) => a.date.localeCompare(b.date) || a.employee.localeCompare(b.employee));
 
         const model = {
             generatedAt: nowTs,
@@ -1978,7 +2108,7 @@
             categoryTotals,
             entries,
             performance,
-            taskDetails, clientDetails, dailyWork,
+            taskDetails, clientDetails, dailyWork, dailyRollups,
             performanceTotals: perfTotals,
             qc: { ...qc, qualityRows: summaryQcRows, quality: summaryQc },
             shoots,
@@ -1999,7 +2129,7 @@
         const sum = (rows, key) => rows.reduce((s, r) => s + (Number(r[key]) || 0), 0);
         const eq = (label, actual, expected) => { if (Math.abs(actual - expected) > 1e-7 || !Number.isFinite(actual)) issues.push(`${label}: ${actual} != ${expected}`); };
         const k = m.kpis, p = m.performanceTotals, s = m.scorecard.summary;
-        for (const [label, rows, key] of [['entries',m.entries,'seconds'],['team',m.team,'loggedSec'],['clients',m.clients,'seconds'],['matrix',m.matrix.rows,'total'],['categories',m.taskBreakdown,'seconds'],['daily work',m.dailyWork,'seconds'],['task detail',m.taskDetails,'reportSeconds'],['client detail',m.clientDetails,'totalSeconds'],['scorecard',m.scorecard.rows,'loggedSec']]) eq(label, sum(rows,key), k.totalSec);
+        for (const [label, rows, key] of [['entries',m.entries,'seconds'],['team',m.team,'loggedSec'],['clients',m.clients,'seconds'],['matrix',m.matrix.rows,'total'],['categories',m.taskBreakdown,'seconds'],['daily work',m.dailyWork,'seconds'],['daily rollups',m.dailyRollups,'workSec'],['task detail',m.taskDetails,'reportSeconds'],['client detail',m.clientDetails,'totalSeconds'],['scorecard',m.scorecard.rows,'loggedSec']]) eq(label, sum(rows,key), k.totalSec);
         eq('work type partition',k.clientSec+k.internalSec+k.bdSec,k.totalSec);
         eq('capacity',sum(m.team,'availableSec'),k.capacitySec);
         eq('matrix cells',m.matrix.rows.reduce((a,r)=>a+Object.values(r.cells).reduce((x,y)=>x+y,0),0),k.totalSec);
@@ -2039,6 +2169,7 @@
         contributionKey,
         deriveCategory,
         cleanClient,
+        clearCache: () => { _normCache = null; },
         CATEGORIES,
         INTERNAL_CLIENT,
         AGGREGATE_LABEL,

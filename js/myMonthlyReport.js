@@ -848,6 +848,19 @@
                     message: `Flagged ${devRow.topMistakes[0].count} time${devRow.topMistakes[0].count === 1 ? '' : 's'} in QC reviews this period. Focusing a pre-submission check on this item will directly boost your first-time-right rate.`
                 });
             }
+            if (Array.isArray(dev.growthTrend) && dev.growthTrend.length >= 2) {
+                const activeMonths = dev.growthTrend.filter(g => g.loggedHours > 0 || g.qcReviews > 0);
+                if (activeMonths.length >= 2) {
+                    const first = activeMonths[0];
+                    const last = activeMonths[activeMonths.length - 1];
+                    insights.push({
+                        type: 'info',
+                        category: 'Multi-Month Trajectory',
+                        title: `4-Month Growth (${first.label} → ${last.label})`,
+                        message: `Learning hours moved from ${first.learningHours}h to ${last.learningHours}h${first.qcScore !== null && last.qcScore !== null ? `, and QC pass rate shifted from ${first.qcScore}% to ${last.qcScore}%` : ''}.`
+                    });
+                }
+            }
         }
 
         return insights;

@@ -195,4 +195,52 @@ describe('OneReportEngine', () => {
         expect(row.productionSeconds).toBe(21600);
         expect(row.editingSeconds).toBeNull();
     });
+
+    it('computes reconciled dailyRollups and invalidates normCache on in-place log mutations', () => {
+        const ctx = baseCtx({
+            timeLogs: [
+                { id: 'l1', taskId: 'J1', taskDesc: 'Poster', client: 'Acme', userId: 'amy@x.com', startTime: at(5, 10), endTime: at(5, 12), durationSeconds: 7200 },
+                { id: 'l2', taskId: 'INT-1', taskDesc: 'Team meeting', client: 'Internal', userId: 'amy@x.com', startTime: at(5, 14), endTime: at(5, 15), durationSeconds: 3600 }
+            ]
+        });
+        const m1 = run(ctx);
+        expect(m1.reconciliation.ok).toBe(true);
+        expect(m1.dailyRollups).toHaveLength(1);
+        expect(m1.dailyRollups[0]).toEqual(expect.objectContaining({
+            date: '2026-10-05',
+            email: 'amy@x.com',
+            workSec: 10800,
+            clientSec: 7200,
+            internalSec: 3600,
+            sessions: 2
+        }));
+
+        // In-place push must invalidate normCache and reflect new log immediately
+        ctx.timeLogs.push({ id: 'l3', taskId: 'J2', taskDesc: 'Banner', client: 'Acme', userId: 'bob@x.com', startTime: at(6, 10), endTime: at(6, 11), durationSeconds: 3600 });
+        const m2 = run(ctx);
+        expect(m2.kpis.totalSec).toBe(14400);
+        expect(m2.dailyRollups).toHaveLength(2);
+    });
+
+    it('tracks 4-month growthTrend and flags client retainer budget over-servicing', () => {
+        const ctx = baseCtx({
+            clientBudgets: { Acme: 2 },
+            timeLogs: [
+                { id: 'l1', taskId: 'J1', taskDesc: 'Poster', client: 'Acme', userId: 'amy@x.com', startTime: at(5, 10), endTime: at(5, 13), durationSeconds: 10800 },
+                { id: 'l2', taskId: 'LEARN-1', taskDesc: 'Figma course', client: 'Internal', userId: 'amy@x.com', startTime: at(6, 10), endTime: at(6, 12), durationSeconds: 7200 }
+            ]
+        });
+        const m = run(ctx);
+        expect(m.development.growthTrend).toHaveLength(4);
+        const oct = m.development.growthTrend[3];
+        expect(oct.month).toBe('2026-10');
+        expect(oct.learningHours).toBe(2);
+        expect(m.decisionSupport.clientRisks[0]).toEqual(expect.objectContaining({
+            client: 'Acme',
+            budgetHours: 2,
+            budgetExceeded: true,
+            budgetUtilizationPct: 150
+        }));
+        expect(m.decisionSupport.alerts.some((a: any) => a.id === 'client-budget')).toBe(true);
+    });
 });
