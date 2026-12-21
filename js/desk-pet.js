@@ -123,7 +123,9 @@
         saveTimer: null,
         initialized: false,
         authPollTimer: null,
-        suppressClick: false
+        suppressClick: false,
+        lastHoverIdx: -1,
+        lastHoverAt: 0
     };
 
     function escapeHtml(str) {
@@ -539,12 +541,7 @@
             '.odp-pet-btn{position:relative;width:78px;height:74px;padding:0;border:none;background:transparent;cursor:grab;filter:drop-shadow(0 6px 12px rgba(15,23,42,0.18));transition:transform .24s cubic-bezier(.34,1.56,.64,1),filter .28s ease;z-index:1;}',
             '.odp-pet-btn:hover{transform:translateY(-5px) scale(1.08);}',
             '.odp-pet-btn:active{transform:scale(0.95);}',
-            /* Dark mode glowing hover aura */
-            '.odp-glow-ring{position:absolute;inset:-8px;border-radius:999px;pointer-events:none;opacity:0;background:radial-gradient(circle,var(--odp-glow) 0%,rgba(255,255,255,0) 70%);filter:blur(10px);transition:opacity .28s ease,transform .28s ease;transform:scale(0.75);z-index:0;}',
-            '.dark .odp-pet-btn:hover .odp-glow-ring,.dark .odp-stage:hover .odp-glow-ring{opacity:0.9;transform:scale(1.18);animation:odpGlowPulse 1.6s ease-in-out infinite;}',
-            '.dark .odp-pet-btn:hover{filter:drop-shadow(0 0 10px var(--odp-glow)) drop-shadow(0 0 22px var(--odp-glow)) brightness(1.08);}',
-            '.dark .odp-stage:hover .odp-name-pill{border-color:rgba(224,55,155,0.72);box-shadow:0 0 0 1px rgba(155,92,255,0.45),-4px -4px 16px -6px rgba(224,55,155,0.7),4px 4px 18px -6px rgba(124,58,237,0.75);}',
-            '.dark .odp-panel:hover{border-color:transparent;background:linear-gradient(135deg,#220d26 0%,#130b1e 50%,#20133a 100%) padding-box,linear-gradient(135deg,rgba(255,143,208,0.88),rgba(224,55,155,0.6),rgba(155,92,255,0.72),rgba(226,184,255,0.92)) border-box;box-shadow:0 0 0 1px rgba(224,55,155,0.35),-8px -8px 28px -14px rgba(224,55,155,0.68),8px 8px 30px -12px rgba(124,58,237,0.78);}',
+            /* Clean hover lift (no glow aura) */
             '.odp-svg{position:relative;z-index:1;width:100%;height:100%;display:block;overflow:visible;}',
             '.odp-float{animation:odpFloat 3.4s ease-in-out infinite;}',
             '.odp-eyes-track{transform:translate(var(--odp-eye-x,0px),var(--odp-eye-y,0px));transition:transform .08s linear;}',
@@ -553,6 +550,13 @@
             '.odp-antenna-dot{animation:odpPulse 2s ease-in-out infinite;}',
             '.odp-anim-bounce{animation:odpBounce .65s cubic-bezier(.34,1.56,.64,1) !important;}',
             '.odp-anim-wiggle{animation:odpWiggle .55s ease-in-out !important;}',
+            '.odp-hover-tilt{animation:odpHoverTilt .75s ease-in-out !important;}',
+            '.odp-hover-hop{animation:odpHoverHop .7s cubic-bezier(.34,1.56,.64,1) !important;}',
+            '.odp-hover-hop .odp-tail{animation:odpWag .28s ease-in-out infinite !important;}',
+            '.odp-hover-happy{animation:odpHoverHappy .7s ease-in-out !important;}',
+            '.odp-hover-happy .odp-eyes{transform:scaleY(0.28) !important;transition:transform .12s ease;}',
+            '.odp-hover-wave{animation:odpHoverWave .8s ease-in-out !important;}',
+            '.odp-hover-peek{animation:odpHoverPeek .8s cubic-bezier(.34,1.56,.64,1) !important;}',
             '.odp-name-pill{margin-top:-6px;padding:2px 9px;border-radius:999px;font-size:10px;font-weight:800;letter-spacing:.02em;background:rgba(255,255,255,0.92);color:#0f172a;border:1px solid rgba(15,23,42,0.1);box-shadow:0 2px 8px rgba(15,23,42,0.1);display:flex;align-items:center;gap:5px;backdrop-filter:blur(8px);cursor:grab;transition:border-color .25s ease,box-shadow .25s ease;}',
             '.dark .odp-name-pill{background:rgba(15,23,42,0.88);color:#f1f5f9;border-color:rgba(148,163,184,0.22);}',
             '.odp-gear-btn{border:none;background:transparent;padding:0;cursor:pointer;font-size:11px;line-height:1;opacity:.65;transition:opacity .15s,transform .2s;color:inherit;}',
@@ -605,6 +609,11 @@
             '@keyframes odpGlowPulse{0%,100%{opacity:.65;transform:scale(1.06)}50%{opacity:1;transform:scale(1.24)}}',
             '@keyframes odpBounce{0%{transform:translateY(0) scale(1)}30%{transform:translateY(-16px) scale(1.1)}55%{transform:translateY(0) scale(.94)}75%{transform:translateY(-6px) scale(1.03)}100%{transform:translateY(0) scale(1)}}',
             '@keyframes odpWiggle{0%,100%{transform:rotate(0)}25%{transform:rotate(-8deg)}50%{transform:rotate(8deg)}75%{transform:rotate(-5deg)}}',
+            '@keyframes odpHoverTilt{0%{transform:rotate(0) translateY(0)}30%{transform:rotate(-9deg) translateY(-5px)}65%{transform:rotate(6deg) translateY(-3px)}100%{transform:rotate(0) translateY(0)}}',
+            '@keyframes odpHoverHop{0%{transform:translateY(0) scale(1,1)}18%{transform:translateY(3px) scale(1.12,.88)}45%{transform:translateY(-15px) scale(.92,1.1)}70%{transform:translateY(0) scale(1.06,.94)}100%{transform:translateY(0) scale(1,1)}}',
+            '@keyframes odpHoverHappy{0%,100%{transform:scale(1) translateY(0)}40%{transform:scale(1.09) translateY(-6px)}70%{transform:scale(1.04) translateY(-2px)}}',
+            '@keyframes odpHoverWave{0%,100%{transform:rotate(0) translateY(0)}20%{transform:rotate(-11deg) translateY(-4px)}40%{transform:rotate(11deg) translateY(-4px)}60%{transform:rotate(-8deg) translateY(-2px)}80%{transform:rotate(8deg) translateY(-2px)}}',
+            '@keyframes odpHoverPeek{0%{transform:translateY(0) scale(1)}30%{transform:translateY(14px) scale(.92)}62%{transform:translateY(-9px) scale(1.08)}100%{transform:translateY(0) scale(1)}}',
             '@keyframes odpPop{from{opacity:0;transform:translateY(6px) scale(.96)}to{opacity:1;transform:translateY(0) scale(1)}}',
             '@keyframes odpHeart{0%{opacity:1;transform:translate(-50%,0) scale(.8)}100%{opacity:0;transform:translate(-50%,-36px) scale(1.3)}}',
             '@media print{#' + ROOT_ID + '{display:none!important;}}',
@@ -754,7 +763,7 @@
             '<span class="odp-panel-title">🐾 Customize Desk Pet</span>' +
             '<button type="button" class="odp-close-btn" data-odp-close aria-label="Close">×</button>' +
             '</div>' +
-            '<p class="odp-hint">Tip: Drag your pet anywhere on screen!</p>' +
+            '<p class="odp-hint">Tip: Double-click for settings • Drag anywhere!</p>' +
             '<label class="odp-label" for="odp-name-input">Pet Name</label>' +
             '<input id="odp-name-input" class="odp-input" type="text" maxlength="18" value="' + escapeHtml(c.name) + '" placeholder="e.g. Mochi"/>' +
             '<span class="odp-label">Companion (' + SPECIES.length + ')</span>' +
@@ -778,14 +787,73 @@
 
     function bindEvents(root) {
         const petBtn = root.querySelector('[data-odp-pet]');
-        if (petBtn) petBtn.addEventListener('click', patPet);
+        if (petBtn) {
+            let clickTimer = null;
+            petBtn.addEventListener('click', function () {
+                if (state.suppressClick) {
+                    state.suppressClick = false;
+                    return;
+                }
+                if (clickTimer) clearTimeout(clickTimer);
+                clickTimer = setTimeout(function () {
+                    clickTimer = null;
+                    patPet();
+                }, 220);
+            });
+            petBtn.addEventListener('dblclick', function (e) {
+                e.stopPropagation();
+                if (clickTimer) {
+                    clearTimeout(clickTimer);
+                    clickTimer = null;
+                }
+                state.modalOpen = !state.modalOpen;
+                render();
+            });
+            petBtn.addEventListener('pointerenter', function (e) {
+                if (e.pointerType === 'touch') return;
+                if (state.modalOpen) return;
+                const now = Date.now();
+                if (now - state.lastHoverAt < 650) return;
+                state.lastHoverAt = now;
 
-        const gearBtn = root.querySelector('[data-odp-gear]');
-        if (gearBtn) gearBtn.addEventListener('click', function (e) {
-            e.stopPropagation();
-            state.modalOpen = !state.modalOpen;
-            render();
-        });
+                const hoverActions = [
+                    { cls: 'odp-hover-tilt', emoji: Math.random() < 0.5 ? '❓' : '♪' },
+                    { cls: 'odp-hover-hop', emoji: '✨' },
+                    { cls: 'odp-hover-happy', emoji: '😊' },
+                    { cls: 'odp-hover-wave', msg: ['Pat me?', 'You got this!', 'Hydrate! 💧', 'Double-click to dress me!'] },
+                    { cls: 'odp-hover-peek', emoji: '👀' }
+                ];
+                let idx = Math.floor(Math.random() * hoverActions.length);
+                if (idx === state.lastHoverIdx) idx = (idx + 1) % hoverActions.length;
+                state.lastHoverIdx = idx;
+                const act = hoverActions[idx];
+
+                petBtn.classList.remove('odp-float', 'odp-hover-tilt', 'odp-hover-hop', 'odp-hover-happy', 'odp-hover-wave', 'odp-hover-peek');
+                void petBtn.offsetWidth; // restart animation cleanly
+                petBtn.classList.add(act.cls);
+
+                if (act.emoji) spawnHeart(act.emoji);
+                if (act.msg && !state.bubbleText) {
+                    const line = act.msg[Math.floor(Math.random() * act.msg.length)];
+                    const stage = root.querySelector('.odp-stage');
+                    if (stage) {
+                        const existing = stage.querySelector('.odp-bubble');
+                        if (!existing) {
+                            const b = document.createElement('div');
+                            b.className = 'odp-bubble odp-hover-bubble';
+                            b.textContent = line;
+                            stage.appendChild(b);
+                            setTimeout(function () { if (b.parentNode) b.parentNode.removeChild(b); }, 1800);
+                        }
+                    }
+                }
+
+                setTimeout(function () {
+                    petBtn.classList.remove(act.cls);
+                    if (!state.animClass) petBtn.classList.add('odp-float');
+                }, 820);
+            });
+        }
 
         const restoreBtn = root.querySelector('[data-odp-restore]');
         if (restoreBtn) restoreBtn.addEventListener('click', function () {
@@ -901,14 +969,9 @@
             '<div class="odp-stage">' +
             panelHtml +
             bubbleHtml +
-            '<button type="button" class="odp-pet-btn ' + (state.animClass || 'odp-float') + '" data-odp-pet title="Pat or drag ' + escapeHtml(state.config.name) + '">' +
-            '<span class="odp-glow-ring" aria-hidden="true"></span>' +
+            '<button type="button" class="odp-pet-btn ' + (state.animClass || 'odp-float') + '" data-odp-pet title="' + escapeHtml(state.config.name || 'Pet') + ' — Click to pat • Double-click for settings • Drag to move">' +
             buildPetSvg(state.config.species, state.config.palette, state.config.accessory) +
             '</button>' +
-            '<div class="odp-name-pill" title="Drag to move">' +
-            '<span class="odp-name-text">' + escapeHtml(state.config.name || 'Pet') + '</span>' +
-            '<button type="button" class="odp-gear-btn" data-odp-gear title="Customize pet" aria-label="Customize pet">⚙️</button>' +
-            '</div>' +
             '</div>';
 
         updatePanelAlignment(root);
