@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="theme-color" content="#e11d48" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#0f172a" media="(prefers-color-scheme: dark)">
+    <title>Shoot Mode - One Desk</title>
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" type="image/png" sizes="64x64" href="img/favicon-64.png">
+    <link rel="icon" type="image/jpeg" sizes="192x192" href="img/app-icon-192.jpg">
+    <link rel="apple-touch-icon" href="img/app-icon-192.jpg">
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <script defer src="https://code.iconify.design/iconify-icon/1.0.7/iconify-icon.min.js"></script>
+
+    <link rel="stylesheet" href="dist/output.css">
+    <link rel="stylesheet" href="mobile-app.css">
+    <link rel="stylesheet" href="app-realistic-ui.css">
+
+    <style>
+        * { font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif; }
+        body { background-color: #f8fafc; color: #0f172a; min-height: 100dvh; }
+        html.dark body { background-color: #0b0f19; color: #f1f5f9; }
+    </style>
+
+    <script>
+        (function () {
+            try {
+                if (localStorage.getItem('theme') === 'dark') {
+                    document.documentElement.classList.add('dark');
+                }
+            } catch (e) { }
+        })();
+    </script>
+</head>
+
+<body class="min-h-screen flex flex-col">
+    <!-- Top App Header -->
+    <header class="sticky top-0 z-40 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 py-3">
+        <div class="w-full flex items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5 min-w-0">
+                <div class="w-9 h-9 rounded-xl bg-rose-600 text-white flex items-center justify-center shadow-sm shrink-0">
+                    <iconify-icon icon="solar:camera-bold-duotone" width="20"></iconify-icon>
+                </div>
+                <div class="min-w-0">
+                    <h1 class="text-sm font-black tracking-tight truncate">OneDesk Shoot Mode</h1>
+                    <p id="shoot-header-user" class="text-[11px] text-slate-500 dark:text-slate-400 font-semibold truncate">Connecting...</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-2">
+                <button type="button" onclick="toggleShootDarkMode()" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300" title="Toggle Dark Mode">
+                    <iconify-icon id="shoot-dark-icon" icon="solar:moon-bold-duotone" width="18"></iconify-icon>
+                </button>
+                <a href="index.html" class="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-extrabold text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700">
+                    Full App
+                </a>
+            </div>
+        </div>
+    </header>
+
+    <!-- Login Card (shown only when signed out) -->
+    <section id="shoot-login-section" class="hidden flex-1 flex items-center justify-center p-4">
+        <form id="shoot-login-form" class="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-xl space-y-4">
+            <div class="text-center space-y-1">
+                <div class="w-12 h-12 rounded-2xl bg-rose-50 dark:bg-rose-950/50 text-rose-600 mx-auto flex items-center justify-center">
+                    <iconify-icon icon="solar:camera-bold-duotone" width="26"></iconify-icon>
+                </div>
+                <h2 class="text-lg font-black">Sign in to Shoot Mode</h2>
+                <p class="text-xs text-slate-500 dark:text-slate-400">Use your OneDesk credentials to manage outdoor shoots.</p>
+            </div>
+            <div id="shoot-login-error" class="hidden text-xs font-bold text-rose-600 bg-rose-50 dark:bg-rose-950/40 p-2.5 rounded-xl"></div>
+            <div>
+                <label class="block text-[10px] font-black uppercase text-slate-400 mb-1">Email</label>
+                <input id="shoot-login-email" type="email" required placeholder="you@vilpower.com" class="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2.5 text-sm font-semibold outline-none">
+            </div>
+            <div>
+                <label class="block text-[10px] font-black uppercase text-slate-400 mb-1">Password</label>
+                <input id="shoot-login-pass" type="password" required placeholder="••••••••" class="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2.5 text-sm font-semibold outline-none">
+            </div>
+            <button id="shoot-login-btn" type="submit" class="w-full py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-black shadow-lg shadow-rose-600/20">
+                Sign In
+            </button>
+        </form>
+    </section>
+
+    <!-- Main Shoot Mode Container -->
+    <main id="shoot-main-section" class="hidden flex-1 p-3 sm:p-5">
+        <div id="shoot-mode-root"></div>
+    </main>
+
+    <script src="js/shoot-mode.js?v=2"></script>
+    <script type="module">
+        import { FB_CONFIG, USERS, ADMIN_EMAILS, ADMIN_ROLES, CLIENTS, knownUserByEmail } from './config.js';
+        import { initializeApp } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-app.js';
+        import { getAuth, onAuthStateChanged, signInWithEmailAndPassword } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-auth.js';
+        import { getDatabase, ref, onValue, get, set, push, update, remove } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-database.js';
+
+        const app = initializeApp(FB_CONFIG);
+        const auth = getAuth(app);
+        const db = getDatabase(app);
+
+        let currentUser = null;
+        const usersMap = new Map();
+        (USERS || []).forEach(u => {
+            if (u && u.email) usersMap.set(u.email.toLowerCase(), u);
+        });
+        let customClients = [...(CLIENTS || [])];
+
+        function eKey(email) {
+            return String(email || '').toLowerCase().trim().replace(/[@.]/g, '_');
+        }
+
+        function isAdmin() {
+            if (!currentUser) return false;
+            const em = String(currentUser.email || '').toLowerCase();
+            return ADMIN_EMAILS.some(a => a.toLowerCase() === em) || ADMIN_ROLES.includes(currentUser.role);
+        }
+
+        function toast(msg, type = 'info') {
+            const el = document.createElement('div');
+            const bg = type === 'error' ? 'bg-rose-600' : (type === 'success' ? 'bg-emerald-600' : 'bg-indigo-600');
+            el.className = `fixed bottom-5 right-5 z-[120] px-4 py-2.5 rounded-2xl text-xs font-extrabold text-white shadow-xl transition-opacity ${bg}`;
+            el.textContent = msg;
+            document.body.appendChild(el);
+            setTimeout(() => {
+                el.style.opacity = '0';
+                setTimeout(() => el.remove(), 250);
+            }, 2600);
+        }
+        window.toast = toast;
+
+        window.toggleShootDarkMode = function () {
+            const isDark = document.documentElement.classList.toggle('dark');
+            try { localStorage.setItem('theme', isDark ? 'dark' : 'light'); } catch (e) { }
+            const icon = document.getElementById('shoot-dark-icon');
+            if (icon) icon.setAttribute('icon', isDark ? 'solar:sun-bold-duotone' : 'solar:moon-bold-duotone');
+        };
+
+        const loginForm = document.getElementById('shoot-login-form');
+        if (loginForm) {
+            loginForm.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const email = document.getElementById('shoot-login-email').value.trim();
+                const pass = document.getElementById('shoot-login-pass').value;
+                const errEl = document.getElementById('shoot-login-error');
+                const btn = document.getElementById('shoot-login-btn');
+                errEl.classList.add('hidden');
+                btn.disabled = true;
+                btn.textContent = 'Signing in...';
+                try {
+                    await signInWithEmailAndPassword(auth, email, pass);
+                } catch (err) {
+                    errEl.textContent = err?.message || 'Sign in failed';
+                    errEl.classList.remove('hidden');
+                } finally {
+                    btn.disabled = false;
+                    btn.textContent = 'Sign In';
+                }
+            });
+        }
+
+        onAuthStateChanged(auth, async (fbUser) => {
+            const loginSec = document.getElementById('shoot-login-section');
+            const mainSec = document.getElementById('shoot-main-section');
+            const headerUser = document.getElementById('shoot-header-user');
+
+            if (!fbUser || !fbUser.email) {
+                currentUser = null;
+                if (window.OneDeskShootMode) window.OneDeskShootMode.teardown();
+                loginSec.classList.remove('hidden');
+                mainSec.classList.add('hidden');
+                headerUser.textContent = 'Sign in required';
+                return;
+            }
+
+            let profile = {};
+            try {
+                const snap = await get(ref(db, `worksync/users/${eKey(fbUser.email)}`));
+                if (snap.exists()) profile = snap.val() || {};
+            } catch (e) { }
+
+            const hardcoded = knownUserByEmail(fbUser.email) || {};
+            currentUser = {
+                ...profile,
+                ...hardcoded,
+                uid: fbUser.uid,
+                email: fbUser.email.toLowerCase(),
+                name: profile.name || hardcoded.name || fbUser.displayName || fbUser.email.split('@')[0],
+                role: profile.role || hardcoded.role || 'Team Member'
+            };
+
+            headerUser.textContent = `${currentUser.name} · ${currentUser.role}`;
+            loginSec.classList.add('hidden');
+            mainSec.classList.remove('hidden');
+
+            // Keep users & clients synchronized from Firebase
+            onValue(ref(db, 'worksync/users'), snap => {
+                const data = snap.val() || {};
+                Object.values(data).forEach(u => {
+                    if (u && u.email) usersMap.set(u.email.toLowerCase(), u);
+                });
+            });
+            onValue(ref(db, 'worksync/settings/custom_clients'), snap => {
+                const list = snap.val();
+                if (Array.isArray(list) && list.length) {
+                    customClients = [...new Set([...list, ...(CLIENTS || [])])];
+                }
+            });
+
+            window.OneDeskShootMode.init({
+                containerId: 'shoot-mode-root',
+                db, ref, onValue, get, set, push, update, remove,
+                getCurrentUser: () => currentUser,
+                getUsersMap: () => usersMap,
+                getClients: () => customClients,
+                eKey,
+                isAdmin,
+                toast
+            });
+        });
+    </script>
+</body>
+
+</html>
