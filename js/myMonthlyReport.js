@@ -497,7 +497,7 @@
         const qcTotalCount = userQcSubmissions.length;
         const decidedQcCount = qcPassed.length + qcFailed.length;
         const qcPassPct = decidedQcCount ? Math.round(qcPassed.length / decidedQcCount * 100) : null;
-        const qcFailPct = decidedQcCount ? Math.round(qcFailed.length / decidedQcCount * 100) : null;
+        const qcFailPct = decidedQcCount ? 100 - qcPassPct : null;
         const avgQcScore = shared.qcScore;
         const avgQcRating = shared.qcRating === null ? null : Number(shared.qcRating).toFixed(1);
 
@@ -523,10 +523,10 @@
                 taskId: f.taskId || '—',
                 taskName: f.taskDesc || f.taskTitle || 'Deliverable Review',
                 submissionDate: formatDateStr(f.timestamp),
-                reviewer: f.qcUser || 'Sneha (QC Incharge)',
-                failureReason: f.notes || 'Revisions requested on visual checklist',
+                reviewer: f.qcUser || 'Not recorded',
+                failureReason: f.notes || 'Not recorded',
                 failureCategory: cat,
-                reviewerComments: f.notes || 'Please adjust elements per guidelines',
+                reviewerComments: f.notes || 'Not recorded',
                 requiredCorrections: Array.isArray(f.mistakeItems) && f.mistakeItems.length > 0 ? f.mistakeItems.join('; ') : (f.notes || 'General revisions'),
                 qcScore: f.qcScore ?? null,
                 rating: f.rating ?? null,
@@ -761,7 +761,7 @@
                     type: 'win',
                     category: 'Quality Excellence',
                     title: 'High Recorded QC Pass Rate',
-                    message: `Your QC pass rate was ${data.qc.passPct}% across ${data.qc.totalSubmissions} evaluated deliverables with an average rating of ${data.qc.avgRating}/5.0.`
+                    message: `Your QC pass rate was ${data.qc.passPct}% across ${data.qc.totalSubmissions} evaluated deliverables with an average rating of ${data.qc.avgRating === null ? 'not recorded' : data.qc.avgRating + '/5.0'}.`
                 });
             } else {
                 const counts = data.qc.failedDetails.reduce((acc, f) => (acc[f.failureCategory] = (acc[f.failureCategory] || 0) + 1, acc), {});
@@ -1701,7 +1701,7 @@
                     <span class="text-[10px] text-emerald-700 mt-1">${shoot.totalShoots > 0 ? Math.round((shoot.completedShoots / shoot.totalShoots) * 100) : 100}% wrap rate</span>
                 </div>
                 <div class="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm flex flex-col justify-between">
-                    <span class="text-xs font-semibold text-purple-600">Total Shoot Hours</span>
+                    <span class="text-xs font-semibold text-purple-600">Total Shoot Hours (person-hours)</span>
                     <div class="text-2xl font-black text-purple-700 mt-1">${shoot.totalShootHours}h</div>
                     <span class="text-[10px] text-purple-600 mt-1">Logged shooting & set focus</span>
                 </div>
@@ -2320,8 +2320,8 @@
                 <!-- KPI 11 -->
                 <div class="p-3 bg-white border border-slate-200 rounded-xl shadow-xs">
                     <span class="text-[9px] font-bold text-violet-500 uppercase tracking-wider block">QC Quality Score</span>
-                    <div class="text-xl font-black text-violet-700 mt-0.5">${k.qcScore !== null ? `${k.qcScore}%` : '100%'}</div>
-                    <span class="text-[9px] font-medium text-slate-500">Avg rating ${data.qc.avgRating || '5.0'}/5.0</span>
+                    <div class="text-xl font-black text-violet-700 mt-0.5">${k.qcScore !== null ? `${k.qcScore}%` : 'N/A'}</div>
+                    <span class="text-[9px] font-medium text-slate-500">Avg rating ${data.qc.avgRating === null ? 'N/A' : data.qc.avgRating + '/5.0'}</span>
                 </div>
                 <!-- KPI 12 -->
                 <div class="p-3 bg-white border border-slate-200 rounded-xl shadow-xs">
@@ -2354,7 +2354,7 @@
                         <span class="text-[11px] font-black text-slate-800">Quality Benchmark</span>
                     </div>
                     <p class="text-[10px] text-slate-600 leading-relaxed">
-                        Maintained a <strong>${k.qcScore !== null ? `${k.qcScore}%` : '100%'}</strong> checklist review score across <strong>${data.qc.totalSubmissions}</strong> formal inspections, upholding quality standards.
+                        Recorded QC score: <strong>${k.qcScore !== null ? `${k.qcScore}%` : 'N/A'}</strong> across <strong>${data.qc.totalSubmissions}</strong> formal inspections.
                     </p>
                 </div>
                 <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl">
@@ -2496,7 +2496,7 @@
             </div>
             <div class="flex items-center gap-2">
                 <span class="px-2.5 py-1 text-xs font-black rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-100">
-                    ${clientSummary.clients.length} Active Clients
+                    ${data.activeClients} Active Clients
                 </span>
                 <span class="px-2.5 py-1 text-xs font-black rounded-lg bg-purple-50 text-purple-700 border border-purple-100">
                     ${formatDurationHM(clientSummary.totalSeconds)} Total Logged
@@ -2623,11 +2623,11 @@
             <div class="grid grid-cols-4 gap-2 mb-3">
                 <div class="p-2.5 bg-violet-50/50 border border-violet-100 rounded-lg text-center">
                     <span class="text-[8px] font-bold text-violet-500 uppercase block">Overall QC Score</span>
-                    <span class="text-xl font-black text-violet-700">${k.qcScore !== null ? `${k.qcScore}%` : '100%'}</span>
+                    <span class="text-xl font-black text-violet-700">${k.qcScore !== null ? `${k.qcScore}%` : 'N/A'}</span>
                 </div>
                 <div class="p-2.5 bg-emerald-50/50 border border-emerald-100 rounded-lg text-center">
                     <span class="text-[8px] font-bold text-emerald-500 uppercase block">First-Pass Rate</span>
-                    <span class="text-xl font-black text-emerald-700">${data.qc.passPct !== null ? `${data.qc.passPct}%` : '100%'}</span>
+                    <span class="text-xl font-black text-emerald-700">${data.qc.passPct !== null ? `${data.qc.passPct}%` : 'N/A'}</span>
                 </div>
                 <div class="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-center">
                     <span class="text-[8px] font-bold text-slate-500 uppercase block">Total Submissions</span>
@@ -2635,7 +2635,7 @@
                 </div>
                 <div class="p-2.5 bg-indigo-50/50 border border-indigo-100 rounded-lg text-center">
                     <span class="text-[8px] font-bold text-indigo-500 uppercase block">Reviewer Rating</span>
-                    <span class="text-xl font-black text-indigo-700">${data.qc.avgRating || '5.0'} / 5.0</span>
+                    <span class="text-xl font-black text-indigo-700">${data.qc.avgRating === null ? 'N/A' : data.qc.avgRating + ' / 5.0'}</span>
                 </div>
             </div>
 
@@ -2862,7 +2862,7 @@
                 <div class="p-3 bg-slate-50 border border-slate-200 rounded-lg">
                     <div class="font-black text-slate-800 uppercase text-[9px] mb-1 text-indigo-700">Quality & Skill Development</div>
                     <p class="text-slate-600 leading-relaxed">
-                        Logged <strong>${k.internalAssigned}</strong> skill acquisition and internal assignments with zero critical defects. First-pass QC score registered at <strong>${data.qc.passPct || 100}%</strong>.
+                        Logged <strong>${k.internalAssigned}</strong> internal assignments. QC pass rate: <strong>${data.qc.passPct === null ? 'N/A' : data.qc.passPct + '%'}</strong>.
                     </p>
                 </div>
             </div>
@@ -2939,7 +2939,7 @@
         const data = MMR.cachedReportData;
         if (!data || !canViewMonthlyEmail(data.employee.email)) return;
         const rows = [['Task ID','Source','Task Type','Title','Client','Priority','Status','Created Date','Due Date','Working Time (HMS)','Working Seconds','Work Sessions','Rework Count']];
-        data.allTasks.forEach(t => rows.push([t.id, t.reportInternal ? 'Internal' : 'Jira', taskWorkTypes(t).join(' + '), t.desc || t.title, t.client, t.priority, t.status, t.createdAt || t.created, t.dueDate || t.duedate, formatDurationHMS(t.workingTimeSec), t.workingTimeSec, t.workSessionsCount, t.reworkCount || 0]));
+        [...data.allTasks, ...(data.timeOnlyTasks || [])].forEach(t => rows.push([t.id, t.reportInternal ? 'Internal' : 'Jira', taskWorkTypes(t).join(' + '), t.desc || t.title, t.client, t.priority, t.status, t.createdAt || t.created, t.dueDate || t.duedate, formatDurationHMS(t.workingTimeSec), t.workingTimeSec, t.workSessionsCount, t.reworkCount || 0]));
         downloadReportCsv(data, 'Tasks', rows);
     }
 
@@ -3320,7 +3320,7 @@
         }
 
         const badgeEl = getEl('mmr-client-total-badge');
-        if (badgeEl) badgeEl.textContent = `${totalClients} Client${totalClients === 1 ? '' : 's'}`;
+        if (badgeEl) badgeEl.textContent = `${clientsList.length} Group${clientsList.length === 1 ? '' : 's'}`;
 
         // 3. Table rows with inline accordion for deliverables
         const tbody = getEl('mmr-client-timing-tbody');

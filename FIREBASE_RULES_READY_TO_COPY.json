@@ -1,5 +1,30 @@
 {
   "rules": {
+    "report_reviews": {
+      "$uid": {
+        "$month": {
+          ".read": "auth != null && (auth.uid == $uid || auth.token.reportAdmin == true || auth.token.reportManager == true || (auth.token.email_verified == true && (auth.token.email == 'digitalmarketing@vilpower.com' || auth.token.email == 'nanjil@vilpower.com' || auth.token.email == 'nanjilvilpower@gmail.com' || auth.token.email == 'murugeshvilpower@gmail.com' || auth.token.email == 'murugesh@vilpower.com')))",
+          "employee": {
+            ".write": "auth != null && auth.uid == $uid && $month.matches(/^[0-9]{4}-[0-9]{2}$/) && newData.exists()",
+            ".validate": "newData.hasChildren(['goals', 'selfAssessment', 'updatedAt', 'updatedBy'])",
+            "goals": { ".validate": "newData.isString() && newData.val().length <= 12000" },
+            "selfAssessment": { ".validate": "newData.isString() && newData.val().length <= 12000" },
+            "updatedAt": { ".validate": "newData.isNumber()" },
+            "updatedBy": { ".validate": "newData.isString() && newData.val() == auth.uid" },
+            "$other": { ".validate": false }
+          },
+          "manager": {
+            ".write": "auth != null && $month.matches(/^[0-9]{4}-[0-9]{2}$/) && auth.uid != $uid && newData.exists() && (auth.token.reportAdmin == true || auth.token.reportManager == true || (auth.token.email_verified == true && (auth.token.email == 'digitalmarketing@vilpower.com' || auth.token.email == 'nanjil@vilpower.com' || auth.token.email == 'nanjilvilpower@gmail.com' || auth.token.email == 'murugeshvilpower@gmail.com' || auth.token.email == 'murugesh@vilpower.com')))",
+            ".validate": "newData.hasChildren(['feedback', 'updatedAt', 'updatedBy'])",
+            "feedback": { ".validate": "newData.isString() && newData.val().length <= 12000" },
+            "updatedAt": { ".validate": "newData.isNumber()" },
+            "updatedBy": { ".validate": "newData.isString() && newData.val() == auth.uid" },
+            "$other": { ".validate": false }
+          },
+          "$other": { ".validate": false }
+        }
+      }
+    },
     "worksync": {
       ".read": "auth != null",
       ".write": "auth != null",

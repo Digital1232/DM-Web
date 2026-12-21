@@ -452,7 +452,7 @@
 
     function renderKpis(m) {
         const k = m.kpis;
-        const qcSub = k.qcPassRate === null ? 'No QC reviews' : `${fmtPct(k.qcPassRate)} pass rate`;
+        const qcSub = k.qcPassRate === null ? 'No decided creator QC outcomes' : `${fmtPct(k.qcPassRate)} creator pass rate`;
         $('or-kpis').innerHTML = [
             kpiCard('Total logged', fmtH(k.totalSec), `${k.timeEntries} sessions`, 'solar:clock-circle-bold-duotone', 'text-indigo-500'),
             kpiCard('Client delivery', fmtH(k.clientSec), fmtPct(k.totalSec ? k.clientSec / k.totalSec : null) + ' of total', 'solar:case-round-bold-duotone', 'text-sky-500'),
@@ -467,7 +467,7 @@
             kpiCard('Completed', fmtNum(k.completed), null, 'solar:check-circle-bold-duotone', 'text-emerald-500'),
             kpiCard('Pending', fmtNum(k.pending), null, 'solar:hourglass-bold-duotone', 'text-amber-500'),
             kpiCard('QC pass / fail', k.qcPassed === null ? 'N/A' : `${k.qcPassed} / ${k.qcFailed}`, qcSub, 'solar:shield-check-bold-duotone', 'text-emerald-500'),
-            kpiCard('Rework count', fmtNum(k.reworkCount), 'QC rejections', 'solar:restart-bold-duotone', 'text-rose-500')
+            kpiCard('Rework count', fmtNum(k.reworkCount), 'Tasks needing rework', 'solar:restart-bold-duotone', 'text-rose-500')
         ].join('');
     }
 
@@ -1183,7 +1183,7 @@
                         `${g.loggedHours}h`,
                         `${g.learningHours}h`,
                         g.qcReviews,
-                        g.qcScore !== null ? `${g.qcScore}%` : 'N/A'
+                        g.qcPassRate !== null ? fmtPct(g.qcPassRate) : 'N/A'
                     ]),
                     { right: [1, 2, 3, 4] }
                 )}
@@ -1275,9 +1275,9 @@
                 data: { labels: ['Completed', 'Pending'], datasets: [{ data: [k.completed, k.pending], backgroundColor: ['#10B981', '#F59E0B'] }] },
                 options: base
             },
-            qc: m.qc.reviews > 0 && {
+            qc: m.qc.quality.reviews > 0 && {
                 type: 'doughnut',
-                data: { labels: ['Pass', 'Fail'], datasets: [{ data: [m.qc.passed, m.qc.failed], backgroundColor: ['#10B981', '#EF4444'] }] },
+                data: { labels: ['Pass', 'Fail'], datasets: [{ data: [m.qc.quality.passed, m.qc.quality.failed], backgroundColor: ['#10B981', '#EF4444'] }] },
                 options: base
             },
             shoot: (shootSec + editSec) > 0 && {
@@ -1952,10 +1952,10 @@
             ['Assigned tasks', kp.assigned, null, 'See Task Performance'],
             ['Completed tasks', kp.completed, null, ''],
             ['Pending tasks', kp.pending, null, ''],
-            ['QC passed', kp.qcPassed === null ? 'N/A' : kp.qcPassed, null, 'See QC Report'],
+            ['QC passed', kp.qcPassed === null ? 'N/A' : kp.qcPassed, null, 'Creator outcomes; QC detail also includes reviewer activity'],
             ['QC failed', kp.qcFailed === null ? 'N/A' : kp.qcFailed, null, ''],
             ['QC pass rate', kp.qcPassRate === null ? 'N/A' : kp.qcPassRate, FMT_PCT, ''],
-            ['Rework count', kp.reworkCount === null ? 'N/A' : kp.reworkCount, null, 'QC rejections sent to rework']
+            ['Rework count', kp.reworkCount === null ? 'N/A' : kp.reworkCount, null, 'Employee-task contributions needing rework']
         ];
         const kFirst = r;
         kpiRows.forEach(([label, val, fmt, note]) => {
@@ -2213,7 +2213,7 @@
                     ['QC reviews', k.qcPassed === null ? 'N/A' : fmtNum(k.qcPassed + k.qcFailed), 'in this period'],
                     ['Passed', fmtNum(k.qcPassed), 'first or later round'],
                     ['Pass rate', fmtPct(k.qcPassRate), 'passed ÷ reviewed'],
-                    ['Rework', fmtNum(k.reworkCount), 'sent back by QC']]]
+                    ['Rework', fmtNum(k.reworkCount), 'tasks needing rework']]]
             ];
             const gap = 8, cardW = (CW - gap * 3) / 4, cardH = 52;
             groups.forEach(([g, cards]) => {

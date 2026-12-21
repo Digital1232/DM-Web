@@ -48,7 +48,7 @@ try {
 } finally { $pass = $null }
 
 New-Item -ItemType Directory -Force -Path $Dir | Out-Null
-foreach ($f in 'agent.ps1', 'launcher.vbs', 'uninstall.ps1', 'uninstall.cmd') {
+foreach ($f in 'agent.ps1', 'launcher.vbs', 'uninstall.ps1', 'uninstall.cmd', 'tray.ps1', 'TrayWindows.cs', 'widget.ps1', 'widget.xaml', 'attendance-action.ps1') {
     Copy-Item (Join-Path $Src $f) (Join-Path $Dir $f) -Force
     Unblock-File (Join-Path $Dir $f) -ErrorAction SilentlyContinue
 }
@@ -65,10 +65,19 @@ $lnk.WorkingDirectory = $Dir
 $lnk.Description = 'One Desk App Usage Tracker'
 $lnk.Save()
 
+try {
+    & (Join-Path $Dir 'tray.ps1') -Register
+} catch {
+    Write-Warning "One Desk notification registration failed: $($_.Exception.Message)"
+}
+
+& (Join-Path $Dir 'tray.ps1') -Stop
+
 Start-Process -FilePath (Join-Path $env:WINDIR 'System32\wscript.exe') -ArgumentList ('"' + (Join-Path $Dir 'launcher.vbs') + '"')
 
 Write-Host ''
 Write-Host "  Installed for $($r.email). The tracker runs in the background and starts" -ForegroundColor Green
 Write-Host '  with Windows. Usage appears in One Desk > App Usage within a minute or two.' -ForegroundColor Green
+Write-Host '  The One Desk desktop widget opens automatically. Drag its title to move it.'
 Write-Host "  To remove it later run: $Dir\uninstall.cmd"
 Write-Host ''

@@ -19,6 +19,26 @@ WHAT IS RECORDED
 NEVER RECORDED
   Window titles, page addresses, keystrokes, screenshots, files, messages.
 
+DESKTOP WIDGET AND LOCK-SCREEN REMINDERS
+  The floating One Desk card opens at sign-in. Drag the title to move it.
+  Options includes Always on top, Light theme, and Compact size.
+  The card remembers its position and options. Start break and Resume update
+  your One Desk attendance directly. The relevant button becomes available
+  when the card receives your current check-in or break state.
+  Use Hide to dismiss the card and open One Desk from Start to restore it.
+  Look for One Desk in the Windows notification area, including hidden icons.
+  Double-click it to restore the desktop widget.
+  The tray asks Windows to show one reminder after five minutes of being locked.
+  Select Open One Desk, unlock Windows, and use the dashboard's attendance controls.
+  The reminder contains no employee, task, or attendance details.
+  Right-click the tray icon to turn reminders off or send a test reminder.
+  Lock-screen delivery depends on Windows notification settings and device policy.
+  In Settings > System > Notifications, allow notifications from One Desk and
+  enable notifications on the lock screen. To test delivery, press Win+L and
+  leave the PC awake for five minutes.
+  Exit tray closes the shortcut and reminders until the next sign-in or until
+  you open One Desk from the Start menu. The usage tracker continues separately.
+
 REMOVE
   Run %LOCALAPPDATA%\OneDeskTracker\uninstall.cmd
 

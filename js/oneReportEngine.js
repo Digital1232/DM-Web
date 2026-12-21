@@ -134,7 +134,7 @@
         (ctx.qcReports || []).forEach(r => r && add(r.client));
         const canon = new Map();
         // Most frequent spelling wins; ties go to the first seen.
-        counts.forEach((m, k) => canon.set(k, [...m.entries()].sort((a, b) => b[1] - a[1])[0][0]));
+        counts.forEach((m, k) => canon.set(k, [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0][0]));
         return canon;
     }
 
@@ -196,6 +196,7 @@
             from = new Date(today.getFullYear(), today.getMonth(), 1);
             to = new Date(today.getFullYear(), today.getMonth() + 1, 0);
         }
+        if (!from || !to || !Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime())) throw new Error("Invalid report period");
         const fromTs = new Date(from.getFullYear(), from.getMonth(), from.getDate()).getTime();
         const toTs = new Date(to.getFullYear(), to.getMonth(), to.getDate(), 23, 59, 59, 999).getTime();
         const isFullMonth = from.getDate() === 1 && to.getDate() === new Date(to.getFullYear(), to.getMonth() + 1, 0).getDate() &&
@@ -322,12 +323,10 @@
         const attArr = ctx.attendanceEvents || [];
         const staffArr = ctx.staff || [];
         const usersArr = ctx.users || [];
-        const firstLog = logsArr[0];
-        const lastLog = logsArr[logsArr.length - 1];
-        const firstTs = firstLog ? (firstLog.endTime || firstLog.startTime || firstLog.timestamp || 0) : 0;
-        const lastTs = lastLog ? (lastLog.endTime || lastLog.startTime || lastLog.timestamp || 0) : 0;
         const scopeKey = scope ? `${scope.level}:${scope.emails ? [...scope.emails].sort().join(',') : '*'}` : 'none';
-        const sig = `${logsArr.length}|${firstTs}|${lastTs}|${tasksArr.length}|${attArr.length}|${staffArr.length}|${usersArr.length}|${scopeKey}`;
+        // Firebase/Jira may correct a record in place without changing array length or dates.
+        // Source-content signature also captures client spelling and staff profile amendments.
+        const sig = JSON.stringify([scopeKey, logsArr, tasksArr, attArr, staffArr, usersArr, ctx.qcReports || []]);
 
         if (_normCache &&
             _normCache.sig === sig &&
@@ -388,7 +387,7 @@
 
             const taskId = String(raw.taskId || '').trim();
             const task = taskId ? taskMap.get(taskId.toLowerCase()) : null;
-            const desc = String(raw.taskDesc || raw.taskName || raw.title || (task && (task.desc || task.summary)) || '').trim();
+            const desc = String(raw.taskDesc || raw.taskName || raw.taskTitle || raw.title || (task && (task.desc || task.summary)) || '').trim();
             const client = cleanClient(raw.client || raw.clientName || (task && task.client));
             const category = raw.isQc === true || String(raw.type || '').toLowerCase() === 'qc' ? 'QC Review' : deriveCategory(desc, { ...task, id: taskId || (task && task.id), category: raw.workCategory || raw.category || raw.activity || task?.category });
             const person = dir.get(email);
@@ -565,7 +564,7 @@
                 const next = new Date(a);
                 next.setHours(24, 0, 0, 0);
                 const b = Math.min(l.end, next.getTime());
-                slices.push({ ...l, dateTs: a, date: localDateStr(a), start: a, end: b, seconds: secondsInInterval(l, a, b), aggregateSeconds: 0 });
+                slices.push({ ...l, dateTs: a, date: localDateStr(a), start: a, end: b, seconds: secondsInInterval(l, a, b), aggregateSeconds: 0, firstSlice: a === l.start });
                 a = b;
             }
         });
@@ -768,7 +767,7 @@
             const email = normEmail(e.userId || e.email);
             if (!emails.has(email)) return;
             const ts = toTs(e.timestamp);
-            if (!ts) return;
+            if (!ts || ts > nowTs) return;
             const parsedDate = e.date ? parseDateStr(e.date) : null;
             const date = parsedDate ? localDateStr(parsedDate.getTime()) : localDateStr(ts);
             const dTs = toTs(date);
@@ -884,8 +883,6 @@
         const isRework = s => E ? E.isReworkStatus(s) : /rework|revision|correction/i.test(String(s || ''));
         const isCancelled = s => /cancel/i.test(String(s || ''));
 
-        const qcFailsByTask = (qcMeta && qcMeta.failsByTask) || {};
-        const qcPeriodFailsByTask = (qcMeta && qcMeta.periodFailsByTask) || {};
         const spaceKeyMap = buildSpaceKeyMonthMap(ctx);
 
         let repMonth = 0, repYear = 0;
@@ -1022,8 +1019,8 @@
                 if (due && dueStr < asOfStr) res.overdue++;
             }
 
-            const qcPeriodRounds = qcPeriodFailsByTask[tidKey] || 0;
-            const qcTotalRounds = qcFailsByTask[tidKey] || 0;
+            const qcPeriodRounds = qcMeta?.periodFailsByContribution?.[contributionKey(email, tidKey)] || 0;
+            const qcTotalRounds = qcMeta?.failsByContribution?.[contributionKey(email, tidKey)] || 0;
             if (isRework(t.status) || (Number(t.reworkCount) > 0 && touches) || qcPeriodRounds > 0) {
                 res.rework++;
                 res.reworkLoops += Math.max(1, Number(t.reworkCount) || qcTotalRounds || 1);
@@ -1070,10 +1067,15 @@
         });
         const all = [...dedup.values()].filter(r => r._ts > 0 && r._ts <= period.toTs);
         // Rework rounds are counted across all history, then reported for in-period reviews.
-        const failsByTask = {};
+        const failsByTask = Object.create(null);
+        const failsByContribution = Object.create(null);
         all.slice().sort((a, b) => a._ts - b._ts).forEach(r => {
             const tid = String(r.taskId || r.id || '').trim().toLowerCase();
-            if (String(r.status || '').trim().toLowerCase() === 'rework') failsByTask[tid] = (failsByTask[tid] || 0) + 1;
+            if (String(r.status || '').trim().toLowerCase() === 'rework') {
+                failsByTask[tid] = (failsByTask[tid] || 0) + 1;
+                const creator = normEmail(r.assigneeEmail || taskMap.get(tid)?.assigneeEmail);
+                if (creator) { const key = contributionKey(creator, tid); failsByContribution[key] = (failsByContribution[key] || 0) + 1; }
+            }
             r._roundsSoFar = failsByTask[tid] || 0;
         });
         const nameOf = e => (dir.get(e) && dir.get(e).name) || e;
@@ -1114,6 +1116,7 @@
                 result: passed === true ? 'Pass' : (passed === false ? 'Fail' : 'N/A'),
                 mistakes: passed === false ? reasons : [],
                 failureReason: passed === false ? (reasons.join('; ') || fallbackNote || 'Not recorded') : '',
+                mistakes: passed === false ? reasons : [],
                 reworkRounds: r._roundsSoFar,
                 qcSeconds: Math.max(0, Math.floor(num(r.durationSeconds) || 0)),
                 score: num(r.qcScore),
@@ -1123,11 +1126,15 @@
         rows.sort((a, b) => a.dateTs - b.dateTs);
         const passed = rows.filter(r => r.result === 'Pass').length;
         const failed = rows.filter(r => r.result === 'Fail').length;
-        const periodFailsByTask = {};
+        const periodFailsByTask = Object.create(null);
+        const periodFailsByContribution = Object.create(null);
         rows.forEach(r => {
             if (r.result === 'Fail') {
                 const tk = String(r.submissionId || '').trim().toLowerCase();
-                if (tk && tk !== '—') periodFailsByTask[tk] = (periodFailsByTask[tk] || 0) + 1;
+                if (tk && tk !== '-' && tk !== '—') {
+                    periodFailsByTask[tk] = (periodFailsByTask[tk] || 0) + 1;
+                    if (r.creatorEmail) { const key = contributionKey(r.creatorEmail, tk); periodFailsByContribution[key] = (periodFailsByContribution[key] || 0) + 1; }
+                }
             }
         });
         return {
@@ -1137,8 +1144,8 @@
             failed,
             passRate: (passed + failed) > 0 ? passed / (passed + failed) : null,
             qcSeconds: rows.reduce((s, r) => s + r.qcSeconds, 0),
-            failsByTask,
-            periodFailsByTask
+            failsByTask, failsByContribution,
+            periodFailsByTask, periodFailsByContribution
         };
     }
 
@@ -1179,15 +1186,15 @@
         const passed = list.filter(r => r.result === 'Pass').length;
         const failed = list.filter(r => r.result === 'Fail').length;
         const passRate = (passed + failed) > 0 ? passed / (passed + failed) : null;
-        const scored = list.filter(r => r.score !== null && isFinite(r.score));
+        const scored = list.filter(r => r.score !== null && isFinite(r.score) && r.score >= 0 && r.score <= 100);
         const qcScore = scored.length
             ? Math.round(scored.reduce((s, r) => s + r.score, 0) / scored.length)
-            : (passRate !== null ? Math.round(passRate * 100) : null);
-        const rated = list.filter(r => r.rating !== null && r.rating > 0);
+            : null;
+        const rated = list.filter(r => r.rating !== null && r.rating > 0 && r.rating <= 5);
         const qcRating = rated.length
             ? Math.round((rated.reduce((s, r) => s + r.rating, 0) / rated.length) * 10) / 10
             : null;
-        return { reviews: list.length, passed, failed, qcScore, qcRating };
+        return { reviews: list.length, passed, failed, passRate, qcScore, qcRating };
     }
 
     function mergeIntervals(intervals) {
@@ -1316,14 +1323,13 @@
         // (e.g. owners) would otherwise inflate team capacity.
         const trackers = new Set(norm.logs.map(l => l.email));
         const employeeEmails = new Set();
-        if (scope.level === 'employee') scope.emails.forEach(e => employeeEmails.add(e));
         dir.forEach((p, e) => { if (p.catalog && trackers.has(e) && inScope(scope, e)) employeeEmails.add(e); });
         periodLogs.forEach(l => employeeEmails.add(l.email));
         (ctx.attendanceEvents || []).forEach(e => {
             const em = normEmail(e && (e.userId || e.email));
             if (em && inScope(scope, em)) {
                 const ts = toTs(e.timestamp);
-                if (ts && ts >= period.fromTs && ts <= period.toTs) {
+                if (ts && ts >= period.fromTs && ts <= Math.min(nowTs, period.toTs)) {
                     employeeEmails.add(em);
                 }
             }
@@ -1353,7 +1359,7 @@
 
         // Options for filter dropdowns (scoped, period-independent where sensible)
         const options = {
-            employees: [...employeeEmails].map(e => ({ email: e, name: nameOf(e) })).sort((a, b) => a.name.localeCompare(b.name)),
+            employees: [...new Set([...employeeEmails, ...(scope.emails || [])])].map(e => ({ email: e, name: nameOf(e) })).sort((a, b) => a.name.localeCompare(b.name)),
             clients: [...new Set(periodLogs.map(l => l.client).concat(
                 (ctx.tasks || []).filter(t => t && (scope.emails === null || [...scope.emails].some(e => taskMatchesEmail(t, e)))).map(t => cleanClient(t.client)).filter(c => c && c !== INTERNAL_CLIENT)
             ))].sort((a, b) => a === INTERNAL_CLIENT ? 1 : b === INTERNAL_CLIENT ? -1 : a.localeCompare(b)),
@@ -1725,7 +1731,7 @@
         notes.push(`${periodSundays.length} Sunday${periodSundays.length === 1 ? '' : 's'} excluded (office complete leave).${capOfficialHolidayDays ? ` ${capOfficialHolidayDays} official holiday${capOfficialHolidayDays === 1 ? '' : 's'} excluded from working days.` : ''}`);
         if (period.inProgress) notes.push(`Period in progress – capacity counted up to ${period.capacityToStr}.`);
         if (norm.undated) notes.push(`${norm.undated} time entr${norm.undated === 1 ? 'y' : 'ies'} without any date were skipped.`);
-        notes.push('Task category uses structured category data when available, otherwise the task title.');
+        notes.push('Task category uses structured category data when available, otherwise the task title. QC score uses recorded numeric scores only; creator pass rate and reviewer activity are separate metrics.');
         notes.push('Task counts are employee-task contributions; unassigned or cancelled logged work remains in hours, not assignment counts. Historical aggregate hours are attributed to their recorded date, not evidence of daily attendance.');
 
         // ── Management Decision Support
@@ -1763,10 +1769,10 @@
             const toEmp = underutilized[i];
             const spareHours = Math.max(0, round2(toEmp.availableHours - toEmp.loggedHours));
             const candidateTasks = taskDetails
-                .filter(t => t.email === fromEmp.email && t.reportCounted && !t.reportCompleted)
+                .filter(t => t.reportEmployeeEmail === fromEmp.email && t.reportCounted && !t.reportCompleted)
                 .sort((a, b) => (b.reportOverdue ? 1 : 0) - (a.reportOverdue ? 1 : 0))
                 .slice(0, 3)
-                .map(t => ({ taskId: t.taskId, desc: t.desc, client: t.client, overdue: !!t.reportOverdue }));
+                .map(t => ({ taskId: t.id, desc: t.desc, client: t.reportClient, overdue: !!t.reportOverdue }));
             rebalanceSuggestions.push({
                 fromEmail: fromEmp.email,
                 fromEmployee: fromEmp.employee,
@@ -1796,12 +1802,12 @@
             .slice(0, 8);
 
         const clientReworkMap = new Map();
-        taskDetails.filter(t => t.reportCounted && t.client && t.client !== INTERNAL_CLIENT).forEach(t => {
-            const cur = clientReworkMap.get(t.client) || { reworkLoops: 0, overdue: 0, assigned: 0 };
+        taskDetails.filter(t => t.reportCounted && t.reportClient && t.reportClient !== INTERNAL_CLIENT).forEach(t => {
+            const cur = clientReworkMap.get(t.reportClient) || { reworkLoops: 0, overdue: 0, assigned: 0 };
             cur.reworkLoops += t.reportReworkCount || 0;
             cur.overdue += t.reportOverdue ? 1 : 0;
             cur.assigned += 1;
-            clientReworkMap.set(t.client, cur);
+            clientReworkMap.set(t.reportClient, cur);
         });
         const rawBudgets = ctx.clientBudgets || (typeof window !== 'undefined' && (window.CLIENT_BUDGETS || window.clientBudgets)) || {};
         const canonBudgets = new Map();
@@ -1847,7 +1853,7 @@
                 id: 'qc-pass-rate',
                 severity: summaryQc.qcScore < 70 ? 'high' : 'medium',
                 category: 'Quality Bottleneck',
-                title: `QC Pass Rate at ${summaryQc.qcScore}% (${summaryQc.failed} failed)`,
+                title: `QC Score at ${summaryQc.qcScore}% (${summaryQc.failed} failed)`,
                 detail: topQcMistakes.length ? `Top recurring issue: ${topQcMistakes[0].mistake} (${topQcMistakes[0].count}x).` : `${perfTotals.reworkLoops} total rework loops recorded.`,
                 action: 'Conduct a targeted quality briefing on the top recurring QC mistake categories.'
             });
@@ -1974,7 +1980,7 @@
             if (topMistakes.length > 0) {
                 coachingTips.push(`Quality focus: Address recurring "${topMistakes[0].mistake}" feedback (${topMistakes[0].count}x in QC).`);
             } else if (scRow.qcScore !== null && scRow.qcScore < 85) {
-                coachingTips.push(`Quality focus: QC pass rate is ${scRow.qcScore}%; use a pre-submission self-checklist.`);
+                coachingTips.push(`Quality focus: QC score is ${scRow.qcScore}%; use a pre-submission self-checklist.`);
             }
             if (scRow.deliveryScore !== null && scRow.deliveryScore < 80) {
                 coachingTips.push(`Deadline management: On-time delivery is ${scRow.deliveryScore}%; flag blockers 24h before due date.`);
@@ -1984,7 +1990,7 @@
             } else if (learningHours >= 2) {
                 coachingTips.push(`Active learner: ${learningHours}h invested in Learning (${learningSharePct}% of logged time).`);
             }
-            if ((scRow.qcScore === null || scRow.qcScore >= 90) && (scRow.deliveryScore === null || scRow.deliveryScore >= 90) && (scRow.completed || 0) > 0) {
+            if ((scRow.qcScore !== null && scRow.qcScore >= 90) && (scRow.deliveryScore !== null && scRow.deliveryScore >= 90) && (scRow.completed || 0) > 0) {
                 coachingTips.push('High performer: Strong quality & on-time delivery — candidate for peer mentoring or stretch tasks.');
             }
             if (coachingTips.length === 0) {
@@ -2041,7 +2047,7 @@
                 loggedHours: round2(hours(mLoggedSec)),
                 learningHours: round2(hours(mLearnSec)),
                 qcReviews: mQcSum.reviews,
-                qcScore: mQcSum.qcScore
+                qcScore: mQcSum.qcScore, qcPassRate: mQcSum.passRate
             });
         }
 
@@ -2068,7 +2074,7 @@
             });
         });
         const rollupMap = new Map();
-        entries.forEach(l => {
+        dailyWork.forEach(l => {
             const key = `${l.date}|${l.email}`;
             let row = rollupMap.get(key);
             if (!row) {
@@ -2089,7 +2095,8 @@
             if (l.workType === 'Client') row.clientSec += l.seconds;
             else if (l.workType === 'Business Development') row.bdSec += l.seconds;
             else row.internalSec += l.seconds;
-            if (l.entryType === 'Session') row.sessions += 1;
+            // A cross-day session is counted once, on its first in-period slice.
+            if (l.entryType === 'Session' && l.firstSlice !== false) row.sessions += 1;
         });
         const dailyRollups = [...rollupMap.values()].sort((a, b) => a.date.localeCompare(b.date) || a.employee.localeCompare(b.employee));
 
@@ -2135,6 +2142,7 @@
         eq('matrix cells',m.matrix.rows.reduce((a,r)=>a+Object.values(r.cells).reduce((x,y)=>x+y,0),0),k.totalSec);
         eq('sessions',sum(m.taskDetails,'reportSessions'),k.timeEntries);
         eq('client sessions',sum(m.clientDetails,'sessionsCount'),k.timeEntries);
+        eq('daily rollup sessions',sum(m.dailyRollups,'sessions'),k.timeEntries);
         eq('client aggregate entries',sum(m.clientDetails,'aggregateCount'),k.aggregateEntries);
         const assigned = m.taskDetails.filter(t=>t.reportCounted);
         eq('assigned task rows',assigned.length,p.assigned);

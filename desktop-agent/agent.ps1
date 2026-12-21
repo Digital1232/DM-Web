@@ -25,6 +25,9 @@ $IdleThresholdSeconds = 120 # no mouse/keyboard input for this long = Idle
 $Dir = Join-Path $env:LOCALAPPDATA 'OneDeskTracker'
 $ConfigPath = Join-Path $Dir 'config.json'
 $StatePath = Join-Path $Dir 'state.json'
+$WidgetAttendancePath = Join-Path $Dir 'widget-attendance.json'
+$WidgetRequestPath = Join-Path $Dir 'widget-action.json'
+$WidgetResultPath = Join-Path $Dir 'widget-action-result.json'
 $LogPath = Join-Path $Dir 'agent.log'
 $PidPath = Join-Path $Dir 'agent.pid'
 
@@ -251,10 +254,31 @@ function Update-Session {
         Write-Log "Session check failed: $($_.Exception.Message)"
         # Offline for more than 5 minutes: stop counting rather than guess.
         if (((Get-Date) - $script:SessionOkAt).TotalMinutes -gt 5) { $script:SessionRunning = $false; $script:SessionState = 'offline' }
+        return
+    }
+
+    # Share only the current timer fields with the local desktop widget.
+    try {
+        $pending = "$WidgetAttendancePath.tmp"
+        @{
+            state = $state
+            checkInTime = $s.checkInTime
+            breakStartTime = $s.breakStartTime
+            totalBreakDuration = $s.totalBreakDuration
+            observedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        } | ConvertTo-Json -Compress | Set-Content -LiteralPath $pending -Encoding UTF8
+        if ([IO.File]::Exists($WidgetAttendancePath)) {
+            [IO.File]::Replace($pending, $WidgetAttendancePath, [NullString]::Value)
+        } else {
+            [IO.File]::Move($pending, $WidgetAttendancePath)
+        }
+    } catch {
+        Write-Log "Widget status update failed: $($_.Exception.Message)"
     }
 }
 
 # ---------------------------------------------------------------- main loop
+. (Join-Path $PSScriptRoot 'attendance-action.ps1')
 Write-Log "Agent $AgentVersion started for $($cfg.email) on $Machine (pid $PID)"
 Load-LocalState
 $CurrentApp = ''
@@ -272,6 +296,9 @@ while ($true) {
         if ($delta -gt ($SampleSeconds * 3)) { $delta = 0 }
 
         if (((Get-Date) - $SessionCheckedAt).TotalSeconds -ge $SessionCheckSeconds) { Update-Session }
+        try { Invoke-WidgetAttendanceAction } catch {
+            Write-Log "Widget attendance request is pending ($($_.Exception.GetType().Name))."
+        }
 
         if ($SessionRunning -and $delta -gt 0) {
             $app = if ([OneDeskWin32]::IdleSeconds() -ge $IdleThresholdSeconds) { @{ n = 'Idle'; c = 'Idle' } } else { Get-ForegroundApp }

@@ -13,37 +13,71 @@
 //   FIREBASE_DB_URL     optional, defaults to the WorkSync database
 //   FIREBASE_DB_SECRET  optional, only if the database needs auth for REST reads
 //   REPORT_RECIPIENTS   optional, comma-separated; overrides REPORT_DEFAULTS.recipients below
-//   REPORT_HOUR         optional, hour of day (0-23, script time zone) for the daily send, default 19
 //
 // Setup (once):
 //   1. Run listProjectTriggers() and delete the trigger that sends the old "WorkSync Daily Report".
 //   2. Run sendDailyReportNow() to send a test email.
-//   3. Run setupDailyReportTrigger() to schedule it every day.
+//   3. Run setupDailyReportTrigger() to schedule both reports.
 // The in-app "Automatic daily reports" switch (worksync/settings/email_reports_enabled)
 // still controls the scheduled send: when it is off, the trigger skips sending.
 
 var REPORT_DEFAULTS = {
   dbUrl: 'https://worksync-vilpower-default-rtdb.firebaseio.com',
   recipients: 'vildigitalseo@gmail.com, palanivilpower@gmail.com, nanjil@vilpower.com',
-  hour: 19,
+  scheduleZone: 'Asia/Kolkata',
+  scheduledRecipient: 'vildigitalseo@gmail.com',
   senderName: 'One Desk Reports'
 };
 
 /** Trigger handler: sends only when the in-app switch is on. */
 function sendDailyReport() {
-  if (!isDailyReportEnabled_()) {
-    Logger.log('Automatic daily reports are switched off in the app. Not sending.');
-    return;
+  var now = new Date();
+  var tz = REPORT_DEFAULTS.scheduleZone;
+  var time = Utilities.formatDate(now, tz, 'HHmm');
+  if (time < '1755' || time >= '1830' || Utilities.formatDate(now, tz, 'u') === '7') return;
+
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) return;
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var dayKey = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
+    var dailyKey = 'LAST_SCHEDULED_DAILY_REPORT';
+    var weeklyKey = 'LAST_SCHEDULED_WEEKLY_REPORT';
+    if (props.getProperty(weeklyKey) === dayKey ||
+        props.getProperty('LAST_REPORT_CHECK') === dayKey || !isDailyReportEnabled_()) return;
+
+    var holidays = fbGet_('worksync/official_leaves') || {};
+    var week = reportWorkWeek_(now, holidays, tz);
+    var last = week[week.length - 1];
+    if (!week.some(function (day) { return day.key === dayKey; })) {
+      props.setProperty('LAST_REPORT_CHECK', dayKey);
+      return;
+    }
+
+    var daily;
+    if (props.getProperty(dailyKey) !== dayKey) {
+      daily = buildDailyReportData_(now, tz);
+      sendReportEmail_(dailyReportMessage_(daily), REPORT_DEFAULTS.scheduledRecipient);
+      props.setProperty(dailyKey, dayKey);
+    }
+    if (last.key === dayKey) {
+      sendReportEmail_(buildWeeklyReport_(now, week, daily), REPORT_DEFAULTS.scheduledRecipient);
+      props.setProperty(weeklyKey, dayKey);
+    }
+    props.setProperty('LAST_REPORT_CHECK', dayKey);
+  } finally {
+    lock.releaseLock();
   }
-  sendDailyReportNow();
 }
 
 /** Sends today's report immediately (manual run, or from the web app). */
 function sendDailyReportNow() {
   var props = PropertiesService.getScriptProperties();
   var recipients = props.getProperty('REPORT_RECIPIENTS') || REPORT_DEFAULTS.recipients;
-  var report = buildDailyReport_(new Date());
+  return sendReportEmail_(buildDailyReport_(new Date()), recipients);
+}
 
+function sendReportEmail_(report, recipients) {
   MailApp.sendEmail({
     to: recipients,
     subject: report.subject,
@@ -63,16 +97,14 @@ function previewDailyReport() {
   Logger.log(report.text);
 }
 
-/** Installs (or replaces) the daily trigger for sendDailyReport. */
+/** Checks every five minutes and starts sending at or shortly after 5:55 p.m. IST. */
 function setupDailyReportTrigger() {
-  ScriptApp.getProjectTriggers().forEach(function (t) {
-    if (t.getHandlerFunction() === 'sendDailyReport') ScriptApp.deleteTrigger(t);
+  var previous = ScriptApp.getProjectTriggers().filter(function (t) {
+    return t.getHandlerFunction() === 'sendDailyReport';
   });
-  var hour = parseInt(PropertiesService.getScriptProperties().getProperty('REPORT_HOUR'), 10);
-  if (isNaN(hour) || hour < 0 || hour > 23) hour = REPORT_DEFAULTS.hour;
-
-  ScriptApp.newTrigger('sendDailyReport').timeBased().everyDays(1).atHour(hour).create();
-  Logger.log('Daily report trigger installed (around %s:00, %s).', hour, Session.getScriptTimeZone());
+  var trigger = ScriptApp.newTrigger('sendDailyReport').timeBased().everyMinutes(5).create();
+  previous.forEach(function (t) { ScriptApp.deleteTrigger(t); });
+  return { triggerId: trigger.getUniqueId(), targetTime: '17:55 IST' };
 }
 
 /** Logs every trigger in this project, to find and remove the old report sender. */
@@ -234,7 +266,10 @@ function fetchLeaveEmails_(dayKey) {
 // ── Report ──────────────────────────────────────────────────────────────────
 
 function buildDailyReport_(now) {
-  var tz = Session.getScriptTimeZone();
+  return dailyReportMessage_(buildDailyReportData_(now, Session.getScriptTimeZone()));
+}
+
+function buildDailyReportData_(now, tz, historical) {
   var dayKey = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
   var dayStart = Utilities.parseDate(dayKey + ' 00:00:00', tz, 'yyyy-MM-dd HH:mm:ss').getTime();
   var dayEnd = dayStart + 86400000;
@@ -407,7 +442,7 @@ function buildDailyReport_(now) {
   Object.keys(people).forEach(function (email) {
     var p  = people[email];
     var ct = p.currentTask;
-    if (!ct || !ct.taskId) return;
+    if (historical || !ct || !ct.taskId) return;
     var startedAt = Number(ct.startedAt || 0);
     if (ct.state === 'on_hold') return; // on-hold time was already logged
     if (ct.state === 'on_hold') return;
@@ -504,17 +539,96 @@ function buildDailyReport_(now) {
   var totalBreak = available.reduce(function (s, p) { return s + p.breakSeconds; }, 0);
   var totalTasks = worked.reduce(function (s, p) { return s + Object.keys(p.tasks).length; }, 0);
 
-  var data = {
+  return {
     dateLabel: dateLabel, sentAt: sentAt, tz: tz,
     totalSeconds: totalSeconds, totalBreak: totalBreak, totalTasks: totalTasks,
     worked: worked, noTime: noTime, leaveList: leaveList, staleTimers: staleTimers,
     availableCount: available.length
   };
+}
 
+function dailyReportMessage_(data) {
   return {
-    subject: 'One Desk Daily Report - ' + dateLabel,
+    subject: 'One Desk Daily Report - ' + data.dateLabel,
     html: renderReportHtml_(data),
     text: renderReportText_(data)
+  };
+}
+
+function reportWorkWeek_(now, holidays, tz) {
+  var weekday = Number(Utilities.formatDate(now, tz, 'u'));
+  var week = [];
+  for (var offset = 1 - weekday; offset <= 6 - weekday; offset++) {
+    var date = new Date(now.getTime() + offset * 86400000);
+    var key = Utilities.formatDate(date, tz, 'yyyy-MM-dd');
+    var isHoliday = Object.keys(holidays).some(function (id) {
+      var holiday = holidays[id] || {};
+      var start = String(holiday.date || holiday.fromDate || '').slice(0, 10);
+      var end = String(holiday.endDate || holiday.toDate || start).slice(0, 10);
+      return start && start <= key && key <= end;
+    });
+    if (!isHoliday) week.push({ key: key, date: date });
+  }
+  return week;
+}
+
+function buildWeeklyReport_(now, week, today) {
+  var tz = REPORT_DEFAULTS.scheduleZone;
+  var end = week[week.length - 1];
+  var dateLabel = Utilities.formatDate(week[0].date, tz, 'd MMM yyyy') + ' – ' +
+    Utilities.formatDate(end.date, tz, 'd MMM yyyy');
+  var totalSeconds = 0;
+  var totalBreak = 0;
+  var people = Object.create(null);
+  var rows = week.map(function (day) {
+    var data = day === end && today ? today : buildDailyReportData_(
+      day === end ? now : Utilities.parseDate(day.key + ' 23:59:59', tz, 'yyyy-MM-dd HH:mm:ss'),
+      tz, day !== end
+    );
+    totalSeconds += data.totalSeconds;
+    totalBreak += data.totalBreak;
+    data.worked.forEach(function (person) { people[person.email] = true; });
+    return {
+      day: Utilities.formatDate(day.date, tz, 'EEE, d MMM'),
+      seconds: data.totalSeconds,
+      values: [fmtDuration_(data.totalSeconds), fmtDuration_(data.totalBreak), data.totalTasks]
+    };
+  });
+  var metrics = [
+    ['Work time', fmtDuration_(totalSeconds)], ['Break time', fmtDuration_(totalBreak)],
+    ['Working days', week.length], ['People who worked', Object.keys(people).length]
+  ];
+  var peak = Math.max.apply(null, rows.map(function (row) { return row.seconds; }));
+  var bars = rows.map(function (row, index) {
+    var height = peak ? Math.round(66 * row.seconds / peak) : 0;
+    return '<td align="center" valign="bottom" style="padding:0 3px;font-size:11px;color:#475569;">' +
+      esc_(row.values[0]) + '<div style="margin:5px auto;width:65%;height:' + Math.max(height, 2) +
+      'px;background:' + ['#a5b9fc', '#b6a7f1', '#e3a9e5', '#f1a6c8', '#c6aff4', '#8fa9fb'][index] +
+      ';border-radius:7px 7px 2px 2px;"></div>' + esc_(row.day.split(',')[0]) + '</td>';
+  }).join('');
+  var chart = '<table role="presentation" aria-hidden="true" width="100%" cellpadding="0" cellspacing="0">' +
+    '<tr>' + bars + '</tr></table>';
+  var labels = ['Day', 'Work time', 'Break time', 'Tasks'];
+  var table = '<table width="100%" cellpadding="0" cellspacing="0"><tr>' + labels.map(function (label) {
+    return '<th scope="col" style="text-align:left;padding:10px 4px;color:#475569;font-size:12px;">' +
+      esc_(label) + '</th>';
+  }).join('') + '</tr>' + rows.map(function (row) {
+    return '<tr>' + [row.day].concat(row.values).map(function (value) {
+      return '<td style="padding:10px 4px;border-top:1px solid #e5e7f8;font-size:14px;">' +
+        esc_(value) + '</td>';
+    }).join('') + '</tr>';
+  }).join('') + '</table>';
+  return {
+    subject: 'One Desk Weekly Report - ' + dateLabel,
+    html: renderReportShell_('Weekly Report', dateLabel, metrics, chart,
+      sectionTitle_('Activity by working day') + table,
+      'Task counts are per day. Times shown in India Standard Time.'),
+    text: ['One Desk Weekly Report - ' + dateLabel].concat(metrics.map(function (metric) {
+      return metric.join(': ');
+    }), rows.map(function (row) {
+      return row.day + ' | ' + row.values[0] + ' work | ' + row.values[1] +
+        ' break | ' + row.values[2] + ' tasks';
+    })).join('\n')
   };
 }
 
@@ -572,9 +686,9 @@ var C_ = {
 var FONT_ = 'font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;';
 
 function kpiTile_(label, value, note) {
-  return '<td width="25%" valign="top" style="padding:0 5px;">' +
-    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:' + C_.tile + ';border-radius:10px;">' +
-    '<tr><td style="padding:14px 16px;">' +
+  return '<td width="50%" valign="top" style="padding:4px;">' +
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid #e4defb;border-radius:14px;">' +
+    '<tr><td style="padding:12px 14px;">' +
     '<div style="font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:' + C_.muted + ';font-weight:600;">' + esc_(label) + '</div>' +
     '<div style="font-size:24px;font-weight:700;color:' + C_.text + ';padding-top:4px;">' + esc_(value) + '</div>' +
     (note ? '<div style="font-size:12px;color:' + C_.muted + ';padding-top:2px;">' + esc_(note) + '</div>' : '') +
@@ -584,6 +698,32 @@ function kpiTile_(label, value, note) {
 function sectionTitle_(text) {
   return '<div style="font-size:16px;font-weight:700;color:' + C_.text + ';padding:28px 0 10px;border-bottom:1px solid ' +
     C_.line + ';margin-bottom:4px;">' + esc_(text) + '</div>';
+}
+
+function renderReportShell_(title, date, metrics, chart, content, footer) {
+  var cards = metrics.map(function (metric) {
+    return kpiTile_(metric[0], metric[1], metric[2]);
+  });
+  return '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1"></head>' +
+    '<body style="margin:0;padding:0;background:#f3f4fc;color:' + C_.text + ';">' +
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f4fc;' + FONT_ + '">' +
+    '<tr><td align="center" style="padding:24px 12px;">' +
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:640px;background:#fff;border:1px solid #e2e4f7;border-radius:22px;">' +
+    '<tr><td align="center" bgcolor="#e7e3fb" style="padding:29px 14px 18px;border-radius:21px 21px 0 0;' +
+    'background-image:linear-gradient(90deg,rgba(92,101,173,.09) 1px,transparent 1px),' +
+    'linear-gradient(rgba(92,101,173,.09) 1px,transparent 1px),linear-gradient(145deg,#fbfcff,#dce6ff 52%,#f0dafa);' +
+    'background-size:36px 36px,36px 36px,100% 100%;">' +
+    '<div style="font-size:18px;font-weight:800;color:#2849bf;">One Desk</div>' +
+    '<h1 style="margin:10px 0 5px;font-size:38px;line-height:1.1;letter-spacing:-1px;color:#121830;">' + esc_(title) + '</h1>' +
+    '<p style="margin:0 0 16px;font-size:14px;color:#475569;">' + esc_(date) + '</p>' +
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:440px;"><tr>' +
+    cards[0] + cards[1] + '</tr><tr>' + cards[2] + cards[3] + '</tr></table>' +
+    (chart ? '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:432px;margin-top:10px;background:#f7f5ff;border:1px solid #fff;border-radius:16px;">' +
+      '<tr><td style="padding:12px;">' + chart + '</td></tr></table>' : '') +
+    '</td></tr><tr><td style="padding:0 20px 24px;' + FONT_ + '">' + content +
+    '<div style="font-size:12px;color:' + C_.muted + ';padding-top:24px;">' + esc_(footer) + '</div>' +
+    '</td></tr></table></td></tr></table></body></html>';
 }
 
 function renderReportHtml_(d) {
@@ -649,30 +789,22 @@ function renderReportHtml_(d) {
   }
 
   var teamTable = d.worked.length
-    ? '<table role="presentation" width="100%" cellpadding="0" cellspacing="0">' +
+    ? '<table width="100%" cellpadding="0" cellspacing="0">' +
       '<tr><th ' + th + '>Employee</th><th ' + th + '>Work time</th><th ' + th + '>Break time</th><th ' + th + '>Tasks</th></tr>' +
       teamRows + '</table>'
     : '<p style="font-size:14px;color:' + C_.muted + ';">Nobody has logged time today yet.</p>';
 
-  return '<!doctype html><html><body style="margin:0;padding:0;background:' + C_.soft + ';">' +
-    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:' + C_.soft + ';' + FONT_ + '">' +
-    '<tr><td align="center" style="padding:24px 12px;">' +
-    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:680px;background:#ffffff;border-radius:14px;">' +
-    '<tr><td style="padding:28px 28px 32px;' + FONT_ + '">' +
-    '<div style="font-size:22px;font-weight:800;color:' + C_.text + ';">One Desk Daily Report</div>' +
-    '<div style="font-size:14px;color:' + C_.muted + ';padding:4px 0 20px;">' + esc_(d.dateLabel) + ' · sent at ' + esc_(d.sentAt) + '</div>' +
-    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 -6px;"><tr>' +
-    kpiTile_('Work time', fmtDuration_(d.totalSeconds), d.worked.length ? 'avg ' + fmtDuration_(d.totalSeconds / d.worked.length) + ' per person' : '') +
-    kpiTile_('Break time', fmtDuration_(d.totalBreak), d.worked.length ? 'avg ' + fmtDuration_(d.totalBreak / d.worked.length) + ' per person' : '') +
-    kpiTile_('Tasks', String(d.totalTasks), '') +
-    kpiTile_('People who worked', d.worked.length + ' of ' + d.availableCount,
-      d.leaveList.length ? d.leaveList.length + ' on leave' : '') +
-    '</tr></table>' +
+  var metrics = [
+    ['Work time', fmtDuration_(d.totalSeconds), d.worked.length ? 'avg ' + fmtDuration_(d.totalSeconds / d.worked.length) + ' per person' : ''],
+    ['Break time', fmtDuration_(d.totalBreak), d.worked.length ? 'avg ' + fmtDuration_(d.totalBreak / d.worked.length) + ' per person' : ''],
+    ['Tasks', d.totalTasks],
+    ['People who worked', d.worked.length + ' of ' + d.availableCount,
+      d.leaveList.length ? d.leaveList.length + ' on leave' : '']
+  ];
+  return renderReportShell_('Daily Report', d.dateLabel + ' · sent at ' + d.sentAt, metrics, '',
     sectionTitle_('Team summary') + teamTable + extras +
-    (d.worked.length ? sectionTitle_('What each person worked on') + details : '') +
-    '<div style="font-size:12px;color:' + C_.muted + ';padding-top:24px;">Time includes timers still running when this email was sent. ' +
-    'Times shown in ' + esc_(d.tz) + '.</div>' +
-    '</td></tr></table></td></tr></table></body></html>';
+    (d.worked.length ? sectionTitle_('What each person worked on') + details : ''),
+    'Time includes timers still running when this email was sent. Times shown in ' + d.tz + '.');
 }
 
 function renderReportText_(d) {

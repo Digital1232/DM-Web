@@ -82,7 +82,7 @@ const build = (ctx: any, viewer = 'boss@x.com', filters: any = {}, period: any =
 
 // ── Oracle: seconds per user that fall in the period ─────────
 // Sessions: time is credited to the session that first covers it, in start order.
-// Equivalent to |union of intervals starting <= TO| − |union of intervals starting < FROM|.
+// Count only the intersection of the union with the report period.
 function unionSeconds(intervals: number[][]) {
     const l = intervals.slice().sort((a, b) => a[0] - b[0]);
     let tot = 0, s = -1, e = -1;
@@ -110,9 +110,8 @@ function oracle(raw: any[]) {
         (sessions[r.userId] = sessions[r.userId] || []).push([r.startTime, r.endTime]);
     }
     for (const [u, iv] of Object.entries(sessions)) {
-        const upto = unionSeconds(iv.filter(i => day(i[0]) <= TO));
-        const before = unionSeconds(iv.filter(i => day(i[0]) < FROM));
-        per[u] = (per[u] || 0) + Math.round(upto - before);
+        const clipped = iv.map(([s,e]) => [Math.max(s, FROM), Math.min(e, TO+1)]).filter(([s,e]) => e > s);
+        per[u] = (per[u] || 0) + Math.round(unionSeconds(clipped));
     }
     return per;
 }
@@ -137,6 +136,7 @@ describe('One Report – deep property tests', () => {
         fc.assert(fc.property(logsArb, raw => {
             const m = build({ timeLogs: raw });
             const t = m.kpis.totalSec;
+            expect(m.reconciliation).toEqual({ ok: true, issues: [] });
             expect(sum(m.team.map((r: any) => r.loggedSec))).toBe(t);
             expect(sum(m.clients.map((r: any) => r.seconds))).toBe(t);
             expect(sum(m.taskBreakdown.map((r: any) => r.seconds))).toBe(t);
@@ -184,6 +184,7 @@ describe('One Report – deep property tests', () => {
             expect(mine.options.employees.map((e: any) => e.email)).toEqual([me]);
             const adminRow = admin.team.find((r: any) => r.email === me);
             expect(mine.kpis.totalSec).toBe(adminRow ? adminRow.loggedSec : 0);
+            expect(mine.kpis.capacitySec).toBe(adminRow ? adminRow.availableSec : 0);
 
             const lead = build({ timeLogs: raw }, 'lead@x.com');
             expect(lead.scope.level).toBe('lead');
@@ -304,12 +305,12 @@ describe('One Report – edge cases', () => {
                 log({ startTime: new Date(2026, 9, 1, 0, 0).getTime(), endTime: new Date(2026, 9, 1, 0, 30).getTime(), durationSeconds: 1800 })
             ]
         });
-        expect(m.kpis.totalSec).toBe(600 + 1800);
+        expect(m.kpis.totalSec).toBe(60 + 1800);
     });
 
-    it('a session that crosses midnight is credited to its start date', () => {
+    it('a session that crosses midnight credits only the in-period portion', () => {
         const m = build({ timeLogs: [log({ startTime: new Date(2026, 8, 30, 23, 0).getTime(), endTime: new Date(2026, 9, 1, 1, 0).getTime(), durationSeconds: 7200 })] });
-        expect(m.kpis.totalSec).toBe(0);
+        expect(m.kpis.totalSec).toBe(3600);
     });
 
     it('accepts string timestamps and string durations', () => {

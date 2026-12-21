@@ -554,7 +554,8 @@ describe('One Report – Full End-to-End Accuracy & Export Verification', () => 
         expect(s.breakSec).toBe(1800);
         expect(s.avgDailyBreakMins).toBe(30);
         expect(s.qcReviews).toBe(2);
-        expect(s.qcScore).toBe(50);
+        expect(s.qcScore).toBeNull(); // Outcome pass rate is not a recorded numeric QC score.
+        expect(m.kpis.qcPassRate).toBe(0.5);
         expect(s.rework).toBe(1);
         expect(s.reworkLoops).toBe(1);
 
