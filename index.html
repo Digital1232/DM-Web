@@ -19411,6 +19411,9 @@
                             push(ref(db, 'worksync/timelogs'), timeLog)
                         ]);
                         toast(action === 'approve' ? 'QC Approved & Task Moved to Design Completed!' : 'QC Rejected & Task Sent to Rework!', 'success');
+                        if (action === 'approve' && window.OneDeskPet && typeof window.OneDeskPet.react === 'function') {
+                            window.OneDeskPet.react('qc_pass');
+                        }
                         stopQcTimer(true);
                         document.getElementById('qc-task-select').value = '';
                         loadQcTaskDetails('');
@@ -20721,8 +20724,8 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         if (isReworkStatus(newStatusCategory) || isQcStatus(newStatusCategory)) {
                             sendReworkOrQcNotification(task, newStatusCategory, currentUser?.name || currentUser?.email || 'Unknown');
                         }
-                        if (newStatusCategory === 'Quality Check') {
-                            sendAutomaticAnnouncement('Task Ready for QC', `Task ${taskId} (${task.desc}) moved to Quality Check.`);
+                        if (/completed|done|posted|approved/i.test(String(newStatusCategory || '')) && window.OneDeskPet && typeof window.OneDeskPet.react === 'function') {
+                            window.OneDeskPet.react('task_complete');
                         }
                     } catch (err) {
                         console.error('✗ Drag & Drop: Firebase update failed:', err);
@@ -61866,6 +61869,22 @@ async function openNewGroupModal() {
                     s === 'quality assurance';
             }
 
+            const QC_NOTIFICATION_RECIPIENTS = [
+                'snehavilpower@gmail.com',
+                'murugeshvilpower@gmail.com',
+                'murugesh@vilpower.com',
+                'murugeshkumar@vilpower.com',
+                'digitalmarketing@vilpower.com',
+                'palanivilpower@gmail.com',
+                'palani@vilpower.com',
+                'palanirajan@vilpower.com'
+            ];
+
+            function isQcNotificationRecipient(email) {
+                const e = String(email || '').toLowerCase().trim();
+                return !!e && QC_NOTIFICATION_RECIPIENTS.includes(e);
+            }
+
             async function sendReworkOrQcNotification(task, newStatus, changedBy) {
                 if (!db || !task) return;
                 const isRework = isReworkStatus(newStatus);
@@ -61904,10 +61923,7 @@ async function openNewGroupModal() {
                     body = `Task "${task.desc || task.summary || task.id}" (${task.client || 'Client'}) has been sent for rework/corrections.`;
                 } else if (isQc) {
                     type = 'qc';
-                    targetEmails.push('snehavilpower@gmail.com');
-                    if (taskAssigneeEmail && taskAssigneeEmail !== 'snehavilpower@gmail.com') {
-                        targetEmails.push(taskAssigneeEmail);
-                    }
+                    targetEmails = [...QC_NOTIFICATION_RECIPIENTS];
                     title = '🔎 New Task Ready for QC';
                     body = `Task "${task.desc || task.summary || task.id}" (${task.client || 'Client'}) is waiting for Quality Check.`;
                 }
@@ -62032,12 +62048,12 @@ async function openNewGroupModal() {
                     return;
                 }
 
-                // Target restriction: Only show QC modal to Sneha or targeted recipients, and Rework modal to the assigned recipient
-                if (data.notifyEmails && Array.isArray(data.notifyEmails) && data.notifyEmails.length > 0) {
+                // Target restriction: QC modal is strictly for Sneha, Murugesh, and Palani only; Rework modal is for the assigned recipient
+                if (isQc) {
+                    if (!isQcNotificationRecipient(myEmail)) return;
+                } else if (data.notifyEmails && Array.isArray(data.notifyEmails) && data.notifyEmails.length > 0) {
                     const targets = data.notifyEmails.map(e => String(e).toLowerCase());
                     if (!targets.includes(myEmail)) return;
-                } else if (isQc) {
-                    if (typeof isSnehaUser === 'function' && !isSnehaUser()) return;
                 } else if (isRework) {
                     // When no notifyEmails, only show rework modal to the task's actual assignee
                     const reworkTaskObj = liveTaskObj || tasks.find(t => t.id === taskId);
@@ -62557,8 +62573,8 @@ async function openNewGroupModal() {
                 if (!currentUser || !tasks || tasks.length === 0) return;
                 const myEmail = currentUser.email.toLowerCase();
 
-                // 1. If QC user (Sneha), check for tasks in QC status
-                if (typeof isSnehaUser === 'function' && isSnehaUser()) {
+                // 1. If QC notification recipient (Sneha, Murugesh, Palani), check for tasks in QC status
+                if (isQcNotificationRecipient(myEmail)) {
                     const qcTask = tasks.find(t => (typeof isPendingQcTask === 'function' ? isPendingQcTask(t) : isQcStatus(t.status)) && !poppedAlertTaskIds.has(t.id));
                     if (qcTask) {
                         dismissReworkQcModal(qcTask.id);
@@ -62634,12 +62650,15 @@ async function openNewGroupModal() {
                         const rawTargets = notif.notifyEmails || [];
                         const targets = (Array.isArray(rawTargets) ? rawTargets : Object.values(rawTargets)).map(e => String(e || '').toLowerCase().trim()).filter(Boolean);
                         const isDiscussionNotif = notif.type === 'discussion' || String(notif.title || '').toLowerCase().includes('discussion');
-                        const isReworkOrQcNotif = notif.type === 'rework' || notif.type === 'qc' || isReworkStatus(notif.newStatus) || isQcStatus(notif.newStatus);
+                        const isQcNotif = notif.type === 'qc' || isQcStatus(notif.newStatus);
+                        const isReworkOrQcNotif = notif.type === 'rework' || isQcNotif || isReworkStatus(notif.newStatus);
                         const isDesignCompletedNotif = notif.type === 'design_completed' || (notif.newStatus || '').toLowerCase().trim() === 'design completed';
                         const isAlertNotif = isReworkOrQcNotif || isDesignCompletedNotif;
 
                         // Strict target filtering:
-                        if (isDiscussionNotif) {
+                        if (isQcNotif) {
+                            if (!isQcNotificationRecipient(myEmail)) return;
+                        } else if (isDiscussionNotif) {
                             if (targets.length > 0 && !targets.includes(myEmail)) return;
                         } else if (isAlertNotif) {
                             if (targets.length === 0 || !targets.includes(myEmail)) return;
@@ -62741,6 +62760,8 @@ async function openNewGroupModal() {
 
                     Object.entries(data).forEach(([id, notif]) => {
                         if (!notif || typeof notif !== 'object') return;
+                        const isQcNotif = notif.type === 'qc' || isQcStatus(notif.newStatus);
+                        if (isQcNotif && !isQcNotificationRecipient(myEmail)) return;
                         const rawTargets = notif.notifyEmails || [];
                         const targets = (Array.isArray(rawTargets) ? rawTargets : Object.values(rawTargets)).map(e => String(e || '').toLowerCase());
                         if (targets.length > 0 && !targets.includes(myEmail)) return;
@@ -77731,6 +77752,7 @@ async function openNewGroupModal() {
     <script src="js/oneReport.js"></script>
     <script src="js/dashboard-redesign.js"></script>
     <script defer src="js/december-snow.js"></script>
+    <script defer src="js/desk-pet.js"></script>
 
 
     <!-- Check-in gate: shown when logged in but not checked in -->
