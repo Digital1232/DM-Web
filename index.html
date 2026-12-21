@@ -18571,6 +18571,8 @@
                     const idYM = String(idYear).padStart(4, '0') + '-' + String(idMonth).padStart(2, '0');
                     return allowFutureMonths ? idYM >= curMonthKey : idYM === curMonthKey;
                 }
+                const isRecurringDaily = !!(t.recurring || t.ajithTask || t.murugeshTask || t.palaniTask || t.alexTask);
+                if (isRecurringDaily) return true;
                 const cr = Number(t.createdAt || (t.id && /^M-(\d{13})$/i.test(t.id) ? t.id.slice(2) : 0));
                 if (cr > 0) {
                     const crDateObj = new Date(cr);
@@ -21167,7 +21169,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     let shouldAutoInclude = false;
 
                     // Condition A: Completed on dateStr
-                    if (isDailyPlanCompletedTask(task.status)) {
+                    if (isDailyPlanCompletedTask(task.status, userEmail)) {
                         const completedOnDate = task.lastCompletedDate === dateStr ||
                             (task.completedAt && (typeof task.completedAt === 'string' ? task.completedAt.slice(0, 10) === dateStr : new Date(task.completedAt).toLocalYMD() === dateStr));
                         if (completedOnDate) shouldAutoInclude = true;
@@ -61015,7 +61017,12 @@ async function openNewGroupModal() {
                     // Tasks moved to Quality Check, Done, or Completed are hidden from default view (accessible under 'Completed' tab)
                     uniquePlans = uniquePlans.filter(t => {
                         const s = (t.status || '').toLowerCase().trim();
-                        if (s === 'done' || s === 'completed' || isDone(t.status) || isInternalDone(t.status) || isDailyPlanCompletedTask(t.status, t.plannedForUser)) {
+                        const pUser = String(t.plannedForUser || '').toLowerCase();
+                        const isAjithRow = pUser.includes('ajith');
+                        if (isDailyPlanCompletedTask(t.status, t.plannedForUser)) {
+                            return false;
+                        }
+                        if (!isAjithRow && (s === 'done' || s === 'completed' || isDone(t.status) || isInternalDone(t.status))) {
                             return false;
                         }
                         return isDailyPlanBeforeQcStatus(t.status, t.plannedForUser);
@@ -61216,7 +61223,7 @@ async function openNewGroupModal() {
                 for (let i = 0; i < uniquePlans.length; i++) {
                     const t = uniquePlans[i];
                     const s = statusToLower(t);
-                    if (isDailyPlanCompletedTask(t.status)) {
+                    if (isDailyPlanCompletedTask(t.status, t.plannedForUser)) {
                         completed++;
                     } else if (todoStatuses.has(s)) {
                         todo++;
