@@ -25,7 +25,15 @@
         { id: 'bunny', label: 'Bunny', defaultName: 'Clover' },
         { id: 'owl', label: 'Owl', defaultName: 'Hoot' },
         { id: 'frog', label: 'Frog', defaultName: 'Miso' },
-        { id: 'slime', label: 'Slime', defaultName: 'Bloop' }
+        { id: 'slime', label: 'Slime', defaultName: 'Bloop' },
+        { id: 'iron', label: 'Iron Bot', defaultName: 'Tony' },
+        { id: 'spidey', label: 'Web Hero', defaultName: 'Peter' },
+        { id: 'cap', label: 'Shield Hero', defaultName: 'Steve' },
+        { id: 'groot', label: 'Baby Twig', defaultName: 'Twig' },
+        { id: 'thor', label: 'Thunder', defaultName: 'Thor' },
+        { id: 'loki', label: 'Mischief', defaultName: 'Loki' },
+        { id: 'hulk', label: 'Smash', defaultName: 'Bruce' },
+        { id: 'panther', label: 'Panther', defaultName: 'T’Challa' }
     ];
 
     const PALETTES = {
@@ -493,6 +501,296 @@
                 '<circle cx="61.4" cy="50.6" r="1.4" fill="#fff"/>' +
                 '</g>' +
                 '<path d="M45 60 Q50 64 55 60" fill="none" stroke="' + p.stroke + '" stroke-width="1.8" stroke-linecap="round"/>';
+        } else if (species === 'iron') {
+            bodySvg =
+                // Sculpted armor torso with rounded pauldrons
+                '<path d="M32 63 C31 74, 34 80, 42 81 L58 81 C66 80, 69 74, 68 63 C64 59, 36 59, 32 63 Z" fill="#b91c1c" stroke="#7f1d1d" stroke-width="1.8"/>' +
+                '<path d="M39 63 L61 63 L59 77 L41 77 Z" fill="#dc2626" opacity="0.7"/>' +
+                '<ellipse cx="30" cy="67" rx="6.5" ry="7.5" transform="rotate(14 30 67)" fill="#f59e0b" stroke="#92400e" stroke-width="1.5"/>' +
+                '<ellipse cx="70" cy="67" rx="6.5" ry="7.5" transform="rotate(-14 70 67)" fill="#f59e0b" stroke="#92400e" stroke-width="1.5"/>' +
+                // Glowing triangular/round arc reactor
+                '<circle cx="50" cy="70.5" r="5.2" fill="#0f172a" stroke="#fbbf24" stroke-width="1.6"/>' +
+                '<circle class="odp-antenna-dot" cx="50" cy="70.5" r="3.2" fill="#67e8f9"/>' +
+                '<circle cx="49" cy="69.4" r="1.1" fill="#ecfeff"/>' +
+                // Organic sculpted helmet (sleeker jawline)
+                '<path d="M27 42 C27 25, 36 18, 50 18 C64 18, 73 25, 73 42 C73 53, 66 63, 56 65 L44 65 C34 63, 27 53, 27 42 Z" fill="#dc2626" stroke="#7f1d1d" stroke-width="1.8"/>' +
+                // Subtle helmet crown highlight
+                '<path d="M36 24 C42 20, 58 20, 64 24" fill="none" stroke="#fca5a5" stroke-width="2" stroke-linecap="round" opacity="0.65"/>' +
+                // Ear panels
+                '<rect x="24" y="40" width="4.5" height="12" rx="2.2" fill="#fbbf24" stroke="#92400e" stroke-width="1.2"/>' +
+                '<rect x="71.5" y="40" width="4.5" height="12" rx="2.2" fill="#fbbf24" stroke="#92400e" stroke-width="1.2"/>' +
+                // Contoured gold faceplate
+                '<path d="M34 31 C38 29, 43 31, 45 36 L55 36 C57 31, 62 29, 66 31 C68 38, 69 49, 66 56 C63 62, 57 65, 50 65 C43 65, 37 62, 34 56 C31 49, 32 38, 34 31 Z" fill="#fbbf24" stroke="#92400e" stroke-width="1.6"/>' +
+                '<path d="M37 33 C40 32, 42 34, 44 37" fill="none" stroke="#fef3c7" stroke-width="1.8" stroke-linecap="round" opacity="0.75"/>' +
+                // Soft visor recess shading
+                '<path d="M33 44 L47 45 L45 50 L34 49 Z" fill="#92400e" opacity="0.25"/>' +
+                '<path d="M67 44 L53 45 L55 50 L66 49 Z" fill="#92400e" opacity="0.25"/>' +
+                // Glowing slanted visor eyes
+                '<g class="odp-eyes">' +
+                '<path d="M34.5 44 L45.5 45.2 L44.2 49.4 L35.2 48.2 Z" fill="#ecfeff" stroke="#06b6d4" stroke-width="1.3" stroke-linejoin="round"/>' +
+                '<path d="M65.5 44 L54.5 45.2 L55.8 49.4 L64.8 48.2 Z" fill="#ecfeff" stroke="#06b6d4" stroke-width="1.3" stroke-linejoin="round"/>' +
+                '</g>' +
+                // Clean jaw seam
+                '<path d="M40 57 L45 59 L55 59 L60 57" fill="none" stroke="#92400e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>' +
+                // Boots
+                '<ellipse cx="41" cy="81.5" rx="6" ry="3.4" fill="#b91c1c" stroke="#7f1d1d" stroke-width="1.4"/>' +
+                '<ellipse cx="59" cy="81.5" rx="6" ry="3.4" fill="#b91c1c" stroke="#7f1d1d" stroke-width="1.4"/>';
+        } else if (species === 'spidey') {
+            bodySvg =
+                // Natural crouched torso & arms
+                '<path d="M33 63 C30 72, 33 80, 42 81 L58 81 C67 80, 70 72, 67 63 C62 59, 38 59, 33 63 Z" fill="#1d4ed8" stroke="#1e3a8a" stroke-width="1.8"/>' +
+                '<path d="M40 61 C44 63, 56 63, 60 61 L56 80 L44 80 Z" fill="#dc2626" stroke="#7f1d1d" stroke-width="1.3"/>' +
+                // Tiny chest spider emblem
+                '<circle cx="50" cy="69.5" r="2.2" fill="#0f172a"/>' +
+                '<path d="M48 68.5 L45 66 M48 70 L45 72 M52 68.5 L55 66 M52 70 L55 72" stroke="#0f172a" stroke-width="1.1" stroke-linecap="round"/>' +
+                // Sculpted red shoulders / arms
+                '<path d="M33 64 Q26 68 29 76" fill="none" stroke="#dc2626" stroke-width="6.5" stroke-linecap="round"/>' +
+                '<path d="M67 64 Q74 68 71 76" fill="none" stroke="#dc2626" stroke-width="6.5" stroke-linecap="round"/>' +
+                // Soft egg-shaped natural mask head
+                '<path d="M27 42 C27 25, 36 18, 50 18 C64 18, 73 25, 73 42 C73 55, 62 65, 50 65 C38 65, 27 55, 27 42 Z" fill="#dc2626" stroke="#7f1d1d" stroke-width="1.8"/>' +
+                // Soft top sheen
+                '<ellipse cx="42" cy="26" rx="9" ry="4" transform="rotate(-14 42 26)" fill="#fca5a5" opacity="0.38"/>' +
+                // Subtle curved webbing
+                '<path d="M50 19 L50 64 M28 42 Q50 46 72 42 M33 26 Q48 44 65 60 M67 26 Q52 44 35 60" stroke="#7f1d1d" stroke-width="0.9" opacity="0.36" fill="none"/>' +
+                '<ellipse cx="50" cy="43" rx="15" ry="13" fill="none" stroke="#7f1d1d" stroke-width="0.75" opacity="0.28"/>' +
+                // Iconic tapered expressive white lenses
+                '<g class="odp-eyes">' +
+                '<path d="M31.5 38 C36 36, 43 40, 46.5 47.5 C40 53, 33 50.5, 31.5 44.5 Z" fill="#f8fafc" stroke="#0f172a" stroke-width="2.3" stroke-linejoin="round"/>' +
+                '<path d="M68.5 38 C64 36, 57 40, 53.5 47.5 C60 53, 67 50.5, 68.5 44.5 Z" fill="#f8fafc" stroke="#0f172a" stroke-width="2.3" stroke-linejoin="round"/>' +
+                '</g>' +
+                // Boots
+                '<ellipse cx="41" cy="81.5" rx="6" ry="3.4" fill="#dc2626" stroke="#7f1d1d" stroke-width="1.4"/>' +
+                '<ellipse cx="59" cy="81.5" rx="6" ry="3.4" fill="#dc2626" stroke="#7f1d1d" stroke-width="1.4"/>';
+        } else if (species === 'cap') {
+            bodySvg =
+                // Natural navy tactical suit torso
+                '<path d="M32 63 C30 72, 33 80, 42 81 L58 81 C67 80, 70 72, 68 63 C63 59, 37 59, 32 63 Z" fill="#1e40af" stroke="#1e3a8a" stroke-width="1.8"/>' +
+                // Red/white abdominal stripes
+                '<path d="M39 70 L61 70 L60 76 L40 76 Z" fill="#f8fafc"/>' +
+                '<path d="M39 70 L45 70 L45 76 L40 76 Z M55 70 L61 70 L60 76 L55 76 Z" fill="#dc2626"/>' +
+                // Chest star
+                '<polygon points="50,62 51.3,65 54.5,65 52,66.8 53,69.8 50,68 47,69.8 48,66.8 45.5,65 48.7,65" fill="#f8fafc"/>' +
+                // Leather utility belt
+                '<rect x="33" y="75.5" width="34" height="3.8" rx="1.9" fill="#78350f" stroke="#451a03" stroke-width="0.9"/>' +
+                '<rect x="47" y="75" width="6" height="4.8" rx="1" fill="#d97706"/>' +
+                // Left arm
+                '<path d="M33 64 Q26 69 29 76" fill="none" stroke="#1e40af" stroke-width="6.5" stroke-linecap="round"/>' +
+                // Soft ears & natural face shape
+                '<circle cx="28.5" cy="48" r="3.6" fill="#fde68a" stroke="#b45309" stroke-width="1.2"/>' +
+                '<circle cx="71.5" cy="48" r="3.6" fill="#fde68a" stroke="#b45309" stroke-width="1.2"/>' +
+                '<path d="M29 44 C29 27, 37 20, 50 20 C63 20, 71 27, 71 44 C71 55, 62 64, 50 64 C38 64, 29 55, 29 44 Z" fill="#fde68a" stroke="#b45309" stroke-width="1.5"/>' +
+                // Contoured helmet with cheek guards
+                '<path d="M28 45 C27 25, 37 18, 50 18 C63 18, 73 25, 72 45 L68 50 L65 45 L64 41 C60 39, 40 39, 36 41 L35 45 L32 50 Z" fill="#1d4ed8" stroke="#1e3a8a" stroke-width="1.8" stroke-linejoin="round"/>' +
+                // Helmet brow sheen
+                '<path d="M36 24 C42 20, 58 20, 64 24" fill="none" stroke="#93c5fd" stroke-width="1.8" stroke-linecap="round" opacity="0.6"/>' +
+                // Crisp forehead A
+                '<text x="50" y="34" text-anchor="middle" font-size="12.5" font-weight="900" fill="#f8fafc" font-family="system-ui,sans-serif">A</text>' +
+                // Delicate wing emblems
+                '<path d="M28 36 L19 30 L24 38 L21 40 L27 41 Z" fill="#f8fafc" stroke="#1e3a8a" stroke-width="1"/>' +
+                '<path d="M72 36 L81 30 L76 38 L79 40 L73 41 Z" fill="#f8fafc" stroke="#1e3a8a" stroke-width="1"/>' +
+                // Warm cheeks
+                '<ellipse cx="35" cy="52" rx="4" ry="2.2" fill="#fca5a5" opacity="0.5"/>' +
+                '<ellipse cx="65" cy="52" rx="4" ry="2.2" fill="#fca5a5" opacity="0.5"/>' +
+                // Friendly natural eyes
+                '<g class="odp-eyes">' +
+                '<circle cx="40" cy="48" r="3.4" fill="#0f172a"/>' +
+                '<circle cx="60" cy="48" r="3.4" fill="#0f172a"/>' +
+                '<circle cx="41.2" cy="46.8" r="1.2" fill="#fff"/>' +
+                '<circle cx="61.2" cy="46.8" r="1.2" fill="#fff"/>' +
+                '</g>' +
+                // Chinstrap & determined warm smile
+                '<path d="M44 56 Q50 60 56 56" fill="none" stroke="#92400e" stroke-width="1.6" stroke-linecap="round"/>' +
+                // Detailed metallic round shield
+                '<g transform="translate(73, 66)">' +
+                '<circle cx="0" cy="0" r="14.5" fill="#dc2626" stroke="#7f1d1d" stroke-width="1.5"/>' +
+                '<circle cx="0" cy="0" r="10.6" fill="#f8fafc"/>' +
+                '<circle cx="0" cy="0" r="7.1" fill="#dc2626"/>' +
+                '<circle cx="0" cy="0" r="4.1" fill="#1d4ed8"/>' +
+                '<polygon points="0,-3.4 1,-1 3.5,-1 1.4,0.6 2.2,3.1 0,1.5 -2.2,3.1 -1.4,0.6 -3.5,-1 -1,-1" fill="#ffffff"/>' +
+                '<path d="M-8 -8 A 12 12 0 0 1 6 -10" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" opacity="0.55"/>' +
+                '</g>' +
+                // Boots
+                '<ellipse cx="41" cy="81.5" rx="6" ry="3.4" fill="#991b1b" stroke="#7f1d1d" stroke-width="1.3"/>' +
+                '<ellipse cx="59" cy="81.5" rx="6" ry="3.4" fill="#991b1b" stroke="#7f1d1d" stroke-width="1.3"/>';
+        } else if (species === 'groot') {
+            bodySvg =
+                // Tapered organic wooden sapling torso
+                '<path d="M39 62 C36 69, 36 78, 41 81 L59 81 C64 78, 64 69, 61 62 Z" fill="#a16207" stroke="#713f12" stroke-width="1.8"/>' +
+                // Subtle moss shoulder patch
+                '<path d="M36 64 Q41 60 46 64 Q42 68 36 64 Z" fill="#22c55e" opacity="0.85"/>' +
+                // Organic curved bark lines
+                '<path d="M44 65 Q43 72 45 78 M56 64 Q57 71 54 78" stroke="#713f12" stroke-width="1.2" opacity="0.45" stroke-linecap="round" fill="none"/>' +
+                // Little waving twig arms
+                '<path d="M38 66 Q29 63 25 57" stroke="#92400e" stroke-width="4.8" stroke-linecap="round" fill="none"/>' +
+                '<path d="M62 66 Q71 63 75 58" stroke="#92400e" stroke-width="4.8" stroke-linecap="round" fill="none"/>' +
+                // Sprout leaves on top with vein lines
+                '<path d="M49 23 C45 12, 36 12, 35 19 C38 25, 45 25, 49 23 Z" fill="#22c55e" stroke="#15803d" stroke-width="1.2"/>' +
+                '<path d="M51 22 C56 10, 66 11, 65 18 C62 25, 55 25, 51 22 Z" fill="#4ade80" stroke="#15803d" stroke-width="1.2"/>' +
+                // Sculpted organic wood-bark crown head
+                '<path d="M31 53 C28 43, 27 32, 29 24 C32 23, 34 27, 36 27 C38 23, 40 19, 43 20 C45 22, 47 26, 49 25 C51 21, 54 18, 57 19 C59 22, 61 27, 63 26 C66 24, 68 21, 70 23 C73 30, 72 43, 69 53 C66 61, 58 65, 50 65 C42 65, 34 61, 31 53 Z" fill="#b45309" stroke="#713f12" stroke-width="1.8" stroke-linejoin="round"/>' +
+                // Soft wood highlight + vertical bark grain
+                '<path d="M36 31 Q37 42 35 50 M49 28 Q50 35 49 41 M63 31 Q62 41 64 51" stroke="#713f12" stroke-width="1.2" opacity="0.42" stroke-linecap="round" fill="none"/>' +
+                '<path d="M40 25 Q46 27 52 25" stroke="#fcd34d" stroke-width="1.2" opacity="0.32" stroke-linecap="round" fill="none"/>' +
+                // Tiny sprouting cheek leaf
+                '<path d="M68 46 Q75 41 76 48 Q70 51 68 46 Z" fill="#22c55e" stroke="#15803d" stroke-width="1"/>' +
+                // Big warm soulful dark eyes
+                '<g class="odp-eyes">' +
+                '<circle cx="40.5" cy="48.5" r="5.2" fill="#1c1917"/>' +
+                '<circle cx="59.5" cy="48.5" r="5.2" fill="#1c1917"/>' +
+                '<circle cx="42.2" cy="46.6" r="1.7" fill="#fff"/>' +
+                '<circle cx="61.2" cy="46.6" r="1.7" fill="#fff"/>' +
+                '<circle cx="39" cy="50.4" r="0.8" fill="#fff" opacity="0.6"/>' +
+                '<circle cx="58" cy="50.4" r="0.8" fill="#fff" opacity="0.6"/>' +
+                '</g>' +
+                // Sweet gentle smile
+                '<path d="M46 57.5 Q50 60.5 54 57.5" fill="none" stroke="#451a03" stroke-width="1.6" stroke-linecap="round"/>' +
+                // Cute root-feet
+                '<ellipse cx="42" cy="81.5" rx="5.5" ry="3.2" fill="#854d0e" stroke="#713f12" stroke-width="1.3"/>' +
+                '<ellipse cx="58" cy="81.5" rx="5.5" ry="3.2" fill="#854d0e" stroke="#713f12" stroke-width="1.3"/>';
+        } else if (species === 'thor') {
+            bodySvg =
+                // Natural draping crimson cape
+                '<path d="M31 58 C24 68, 20 77, 19 82 Q50 85 81 82 C80 77, 76 68, 69 58 Z" fill="#dc2626" stroke="#7f1d1d" stroke-width="1.6" stroke-linejoin="round"/>' +
+                '<path d="M32 62 Q27 72 25 80 M68 62 Q73 72 75 80" stroke="#991b1b" stroke-width="1.4" opacity="0.45" stroke-linecap="round" fill="none"/>' +
+                // Sculpted Asgardian armor torso
+                '<path d="M33 63 C31 72, 34 80, 42 81 L58 81 C66 80, 69 72, 67 63 C62 59, 38 59, 33 63 Z" fill="#334155" stroke="#0f172a" stroke-width="1.8"/>' +
+                // Metallic armor discs connected to cape
+                '<circle cx="41" cy="66" r="3.4" fill="#cbd5e1" stroke="#475569" stroke-width="1"/>' +
+                '<circle cx="59" cy="66" r="3.4" fill="#cbd5e1" stroke="#475569" stroke-width="1"/>' +
+                '<circle cx="42" cy="74" r="2.7" fill="#cbd5e1" stroke="#475569" stroke-width="1"/>' +
+                '<circle cx="58" cy="74" r="2.7" fill="#cbd5e1" stroke="#475569" stroke-width="1"/>' +
+                // Flowing golden hair locks
+                '<path d="M29 41 C24 50, 24 60, 29 66 Q33 62 34 54 Z" fill="#f59e0b" stroke="#92400e" stroke-width="1.3"/>' +
+                '<path d="M71 41 C76 50, 76 60, 71 66 Q67 62 66 54 Z" fill="#f59e0b" stroke="#92400e" stroke-width="1.3"/>' +
+                // Soft ears & natural face
+                '<path d="M29 44 C29 27, 37 20, 50 20 C63 20, 71 27, 71 44 C71 55, 62 64, 50 64 C38 64, 29 55, 29 44 Z" fill="#fde68a" stroke="#b45309" stroke-width="1.5"/>' +
+                // Refined silver winged helmet
+                '<path d="M27 42 C26 22, 37 16, 50 16 C63 16, 74 22, 73 42 Z" fill="#cbd5e1" stroke="#475569" stroke-width="1.8"/>' +
+                '<path d="M35 22 C41 19, 59 19, 65 22" fill="none" stroke="#f8fafc" stroke-width="2" stroke-linecap="round" opacity="0.75"/>' +
+                '<rect x="26.5" y="38.5" width="47" height="4.8" rx="2.4" fill="#94a3b8" stroke="#475569" stroke-width="1.2"/>' +
+                // Feathered sculpted wings
+                '<path d="M27 37 C19 32, 14 25, 13 21 C18 23, 24 27, 27 33 Z" fill="#f8fafc" stroke="#64748b" stroke-width="1.3" stroke-linejoin="round"/>' +
+                '<path d="M26 39 C20 36, 16 32, 15 29 C20 30, 24 33, 27 37 Z" fill="#e2e8f0" stroke="#64748b" stroke-width="1.1" stroke-linejoin="round"/>' +
+                '<path d="M73 37 C81 32, 86 25, 87 21 C82 23, 76 27, 73 33 Z" fill="#f8fafc" stroke="#64748b" stroke-width="1.3" stroke-linejoin="round"/>' +
+                '<path d="M74 39 C80 36, 84 32, 85 29 C80 30, 76 33, 73 37 Z" fill="#e2e8f0" stroke="#64748b" stroke-width="1.1" stroke-linejoin="round"/>' +
+                // Friendly bold eyebrows
+                '<path d="M35 44.5 Q40 43 44 44.5" stroke="#b45309" stroke-width="1.6" stroke-linecap="round" fill="none"/>' +
+                '<path d="M56 44.5 Q60 43 65 44.5" stroke="#b45309" stroke-width="1.6" stroke-linecap="round" fill="none"/>' +
+                // Bright sky-blue eyes
+                '<g class="odp-eyes">' +
+                '<circle cx="40" cy="48.5" r="3.4" fill="#0284c7"/>' +
+                '<circle cx="60" cy="48.5" r="3.4" fill="#0284c7"/>' +
+                '<circle cx="41.2" cy="47.2" r="1.2" fill="#fff"/>' +
+                '<circle cx="61.2" cy="47.2" r="1.2" fill="#fff"/>' +
+                '</g>' +
+                // Subtle golden stubble/beard hint & warm grin
+                '<path d="M40 57 Q50 63 60 57" fill="none" stroke="#d97706" stroke-width="2.2" stroke-linecap="round" opacity="0.28"/>' +
+                '<path d="M44.5 56 Q50 60 55.5 56" fill="none" stroke="#92400e" stroke-width="1.6" stroke-linecap="round"/>' +
+                // Sculpted Mjolnir hammer with leather strap
+                '<g transform="translate(76, 61) rotate(-18)">' +
+                '<rect x="-2" y="2" width="4" height="15" rx="1.5" fill="#78350f" stroke="#451a03" stroke-width="1"/>' +
+                '<path d="M-2 17 Q0 21 3 18" stroke="#92400e" stroke-width="1.3" fill="none"/>' +
+                '<rect x="-9" y="-6.5" width="18" height="10.5" rx="2.4" fill="#94a3b8" stroke="#334155" stroke-width="1.4"/>' +
+                '<line x1="-6" y1="-3.5" x2="6" y2="-3.5" stroke="#f1f5f9" stroke-width="1.3" stroke-linecap="round"/>' +
+                '</g>' +
+                // Boots
+                '<ellipse cx="41" cy="81.5" rx="6" ry="3.4" fill="#475569" stroke="#0f172a" stroke-width="1.3"/>' +
+                '<ellipse cx="59" cy="81.5" rx="6" ry="3.4" fill="#475569" stroke="#0f172a" stroke-width="1.3"/>';
+        } else if (species === 'loki') {
+            bodySvg =
+                // Flowing emerald cape
+                '<path d="M31 58 C24 68, 21 77, 20 82 Q50 85 80 82 C79 77, 76 68, 69 58 Z" fill="#15803d" stroke="#14532d" stroke-width="1.6" stroke-linejoin="round"/>' +
+                // Tailored emerald & gold tunic
+                '<path d="M33 63 C31 72, 34 80, 42 81 L58 81 C66 80, 69 72, 67 63 C62 59, 38 59, 33 63 Z" fill="#166534" stroke="#14532d" stroke-width="1.8"/>' +
+                '<path d="M39 62 L50 75 L61 62" fill="none" stroke="#facc15" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>' +
+                '<circle cx="50" cy="73.5" r="2.6" fill="#facc15" stroke="#854d0e" stroke-width="0.9"/>' +
+                // Flowing dark slicked hair
+                '<path d="M29 41 C25 50, 26 59, 31 64 Q34 60 35 53 Z" fill="#1e293b"/>' +
+                '<path d="M71 41 C75 50, 74 59, 69 64 Q66 60 65 53 Z" fill="#1e293b"/>' +
+                // Natural face
+                '<path d="M29.5 44 C29.5 27, 37.5 20.5, 50 20.5 C62.5 20.5, 70.5 27, 70.5 44 C70.5 55, 61.5 64, 50 64 C38.5 64, 29.5 55, 29.5 44 Z" fill="#fef3c7" stroke="#b45309" stroke-width="1.4"/>' +
+                // Sculpted golden crown/circlet
+                '<path d="M28.5 41 C28 24, 38 19, 50 19 C62 19, 72 24, 71.5 41 L67 41 L62 34.5 L50 38.5 L38 34.5 L33 41 Z" fill="#eab308" stroke="#854d0e" stroke-width="1.7" stroke-linejoin="round"/>' +
+                '<path d="M36 25 C42 22, 58 22, 64 25" fill="none" stroke="#fef08a" stroke-width="1.8" stroke-linecap="round" opacity="0.7"/>' +
+                // Sweeping sculpted golden horns
+                '<path d="M35 31 C22 25, 19 12, 29 5 C25 13, 30 22, 42 28.5 Z" fill="#facc15" stroke="#854d0e" stroke-width="1.5" stroke-linejoin="round"/>' +
+                '<path d="M65 31 C78 25, 81 12, 71 5 C75 13, 70 22, 58 28.5 Z" fill="#facc15" stroke="#854d0e" stroke-width="1.5" stroke-linejoin="round"/>' +
+                // Sly raised eyebrows
+                '<path d="M35 44 Q40 42.5 44.5 44" stroke="#1e293b" stroke-width="1.5" stroke-linecap="round" fill="none"/>' +
+                '<path d="M55.5 43.5 Q60 41.5 65 44" stroke="#1e293b" stroke-width="1.5" stroke-linecap="round" fill="none"/>' +
+                // Mischievous emerald eyes
+                '<g class="odp-eyes">' +
+                '<circle cx="40" cy="48.5" r="3.3" fill="#15803d"/>' +
+                '<circle cx="60" cy="48.5" r="3.3" fill="#15803d"/>' +
+                '<circle cx="41.2" cy="47.2" r="1.2" fill="#fff"/>' +
+                '<circle cx="61.2" cy="47.2" r="1.2" fill="#fff"/>' +
+                '</g>' +
+                // Playful sly smirk
+                '<path d="M44 56 Q52 60.5 57.5 53.5" fill="none" stroke="#451a03" stroke-width="1.6" stroke-linecap="round"/>' +
+                // Golden scepter with glowing gem
+                '<line x1="76.5" y1="53" x2="74" y2="80" stroke="#eab308" stroke-width="2.6" stroke-linecap="round"/>' +
+                '<path d="M72 48 L76.5 43 L81 48 L76.5 55 Z" fill="#facc15" stroke="#854d0e" stroke-width="1"/>' +
+                '<circle class="odp-antenna-dot" cx="76.5" cy="49.5" r="3" fill="#38bdf8" stroke="#0369a1" stroke-width="1.1"/>' +
+                // Boots
+                '<ellipse cx="41" cy="81.5" rx="6" ry="3.4" fill="#14532d" stroke="#052e16" stroke-width="1.3"/>' +
+                '<ellipse cx="59" cy="81.5" rx="6" ry="3.4" fill="#14532d" stroke="#052e16" stroke-width="1.3"/>';
+        } else if (species === 'hulk') {
+            bodySvg =
+                // Broad friendly muscular torso
+                '<path d="M25 66 C25 57, 35 56, 50 56 C65 56, 75 57, 75 66 C75 75, 70 81, 61 81 L39 81 C30 81, 25 75, 25 66 Z" fill="#22c55e" stroke="#14532d" stroke-width="1.9"/>' +
+                // Soft chest contour lines
+                '<path d="M36 65 Q43 68 49 65 M51 65 Q57 68 64 65" stroke="#15803d" stroke-width="1.3" opacity="0.55" fill="none" stroke-linecap="round"/>' +
+                // Tattered purple shorts
+                '<path d="M29 72 L71 72 L69 81 L54 81 L50 76.5 L46 81 L31 81 Z" fill="#7e22ce" stroke="#4c1d95" stroke-width="1.6" stroke-linejoin="round"/>' +
+                // Ears
+                '<circle cx="25" cy="46" r="4" fill="#4ade80" stroke="#14532d" stroke-width="1.4"/>' +
+                '<circle cx="75" cy="46" r="4" fill="#4ade80" stroke="#14532d" stroke-width="1.4"/>' +
+                // Strong yet friendly organic head
+                '<path d="M26 42 C26 27, 35 21, 50 21 C65 21, 74 27, 74 42 C74 55, 65 62, 50 62 C35 62, 26 55, 26 42 Z" fill="#4ade80" stroke="#14532d" stroke-width="1.9"/>' +
+                // Soft brow highlight
+                '<path d="M36 28 Q50 24 64 28" stroke="#86efac" stroke-width="2" opacity="0.5" fill="none" stroke-linecap="round"/>' +
+                // Natural tousled dark hair
+                '<path d="M26 40 C24 31, 26 22, 33 23 C36 18, 41 16, 46 21 C49 16, 55 16, 59 20 C64 17, 70 20, 72 26 C75 30, 76 35, 74 40 Q62 31 50 33 Q38 31 26 40 Z" fill="#18181b"/>' +
+                // Expressive determined brows
+                '<path d="M33.5 41.5 Q40 42.5 45.5 44.5" stroke="#14532d" stroke-width="2.4" stroke-linecap="round" fill="none"/>' +
+                '<path d="M66.5 41.5 Q60 42.5 54.5 44.5" stroke="#14532d" stroke-width="2.4" stroke-linecap="round" fill="none"/>' +
+                // Eyes
+                '<g class="odp-eyes">' +
+                '<circle cx="40" cy="48" r="3.4" fill="#14532d"/>' +
+                '<circle cx="60" cy="48" r="3.4" fill="#14532d"/>' +
+                '<circle cx="41.2" cy="46.8" r="1.2" fill="#fff"/>' +
+                '<circle cx="61.2" cy="46.8" r="1.2" fill="#fff"/>' +
+                '</g>' +
+                // Soft grin with subtle teeth
+                '<path d="M41 55 Q50 53.5 59 55 Q58 60.5 50 60.5 Q42 60.5 41 55 Z" fill="#ffffff" stroke="#14532d" stroke-width="1.4" stroke-linejoin="round"/>' +
+                // Feet
+                '<ellipse cx="38" cy="82" rx="6.8" ry="3.3" fill="#16a34a" stroke="#14532d" stroke-width="1.4"/>' +
+                '<ellipse cx="62" cy="82" rx="6.8" ry="3.3" fill="#16a34a" stroke="#14532d" stroke-width="1.4"/>';
+        } else if (species === 'panther') {
+            bodySvg =
+                // Sleek sculpted vibranium suit torso
+                '<path d="M32 63 C30 72, 33 80, 42 81 L58 81 C67 80, 70 72, 68 63 C63 59, 37 59, 32 63 Z" fill="#18181b" stroke="#09090b" stroke-width="1.8"/>' +
+                // Subtle metallic suit sheen lines
+                '<path d="M36 69 L44 74 M64 69 L56 74" stroke="#a855f7" stroke-width="1.6" stroke-linecap="round" opacity="0.78"/>' +
+                // Sculpted silver fang necklace
+                '<path d="M35 62 Q50 71 65 62" fill="none" stroke="#cbd5e1" stroke-width="2.2" stroke-linecap="round"/>' +
+                '<path d="M40.5 65.5 L42.5 72 L44.5 67 M48.5 67 L50 73.5 L51.5 67 M55.5 67 L57.5 72 L59.5 65.5" fill="#f1f5f9" stroke="#475569" stroke-width="0.6" stroke-linejoin="round"/>' +
+                // Tapered cat ears with silver trim
+                '<path d="M30 33 L26.5 15.5 C32 17, 39 21, 43 25 Z" fill="#18181b" stroke="#52525b" stroke-width="1.5" stroke-linejoin="round"/>' +
+                '<path d="M70 33 L73.5 15.5 C68 17, 61 21, 57 25 Z" fill="#18181b" stroke="#52525b" stroke-width="1.5" stroke-linejoin="round"/>' +
+                // Organic sculpted panther mask head
+                '<path d="M27.5 42 C27.5 25, 36.5 19, 50 19 C63.5 19, 72.5 25, 72.5 42 C72.5 54, 62.5 64, 50 64 C37.5 64, 27.5 54, 27.5 42 Z" fill="#18181b" stroke="#3f3f46" stroke-width="1.8"/>' +
+                // Top mask highlight + tribal silver seam detail
+                '<ellipse cx="42" cy="26" rx="8" ry="3.2" transform="rotate(-14 42 26)" fill="#52525b" opacity="0.32"/>' +
+                '<path d="M50 20 L50 32 M32 34 L42 38 M68 34 L58 38 M35 55 Q50 61 65 55 M38 30 Q50 34 62 30" fill="none" stroke="#94a3b8" stroke-width="1.15" opacity="0.65" stroke-linecap="round"/>' +
+                // Sleek glowing white eyes with soft violet rim
+                '<g class="odp-eyes">' +
+                '<path d="M32.5 42.5 Q39.5 39.5 45.5 47.2 Q38.5 51.5 32.5 46 Z" fill="#f8fafc" stroke="#c084fc" stroke-width="1.2" stroke-linejoin="round"/>' +
+                '<path d="M67.5 42.5 Q60.5 39.5 54.5 47.2 Q61.5 51.5 67.5 46 Z" fill="#f8fafc" stroke="#c084fc" stroke-width="1.2" stroke-linejoin="round"/>' +
+                '</g>' +
+                // Boots
+                '<ellipse cx="41" cy="81.5" rx="6" ry="3.4" fill="#27272a" stroke="#09090b" stroke-width="1.3"/>' +
+                '<ellipse cx="59" cy="81.5" rx="6" ry="3.4" fill="#27272a" stroke="#09090b" stroke-width="1.3"/>';
         } else {
             // Desk Bot
             bodySvg =
@@ -957,6 +1255,7 @@
         if (state.config.hidden) {
             root.innerHTML = '<button type="button" class="odp-restore-pill" data-odp-restore title="Show your Desk Pet">🐾 Show Pet</button>';
             bindEvents(root);
+            syncSettingsToggle();
             return;
         }
 
@@ -976,6 +1275,19 @@
 
         updatePanelAlignment(root);
         bindEvents(root);
+        syncSettingsToggle();
+    }
+
+    function syncSettingsToggle() {
+        const btn = document.getElementById('desk-pet-toggle');
+        const knob = document.getElementById('desk-pet-knob');
+        if (!btn || !knob) return;
+        const enabled = !state.config.hidden;
+        btn.classList.toggle('bg-emerald-500', enabled);
+        btn.classList.toggle('bg-slate-300', !enabled);
+        knob.classList.toggle('right-1', enabled);
+        knob.classList.toggle('left-1', !enabled);
+        btn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
     }
 
     function watchAuth() {
@@ -1086,6 +1398,27 @@
         },
         getConfig: function () {
             return { ...state.config };
+        },
+        isEnabled: function () {
+            return !state.config.hidden;
+        },
+        setEnabled: function (enabled) {
+            state.config.hidden = !enabled;
+            if (!enabled) state.modalOpen = false;
+            scheduleFirebaseSave();
+            render();
+        },
+        toggle: function () {
+            state.config.hidden = !state.config.hidden;
+            if (state.config.hidden) state.modalOpen = false;
+            scheduleFirebaseSave();
+            render();
+        }
+    };
+
+    window.toggleDeskPetVisibility = function () {
+        if (window.OneDeskPet && typeof window.OneDeskPet.toggle === 'function') {
+            window.OneDeskPet.toggle();
         }
     };
 

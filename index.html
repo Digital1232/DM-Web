@@ -13560,6 +13560,27 @@
                                 class="absolute top-1 right-1 w-5 h-5 rounded-full bg-white shadow transition-all"></span>
                         </button>
                     </div>
+                    <div class="flex items-center justify-between gap-4">
+                        <div>
+                            <p class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Desk Pet
+                            </p>
+                            <p class="text-xs text-slate-600 leading-relaxed">Show your personal companion (double-click
+                                pet to customize).
+                            </p>
+                        </div>
+                        <div class="flex items-center gap-2 shrink-0">
+                            <button type="button"
+                                onclick="this.closest('dialog').close(); if (window.OneDeskPet) window.OneDeskPet.openCustomizer();"
+                                class="px-2.5 py-1.5 text-[11px] font-bold bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg transition-all cursor-pointer"
+                                title="Customize Desk Pet">Customize</button>
+                            <button id="desk-pet-toggle" type="button" onclick="toggleDeskPetVisibility()"
+                                class="w-12 h-7 rounded-full bg-emerald-500 relative transition-colors shrink-0 cursor-pointer"
+                                aria-label="Toggle desk pet">
+                                <span id="desk-pet-knob"
+                                    class="absolute top-1 right-1 w-5 h-5 rounded-full bg-white shadow transition-all"></span>
+                            </button>
+                        </div>
+                    </div>
                 </div>
             </div>
             <div class="pt-4 border-t border-slate-100 shrink-0">
@@ -36734,10 +36755,32 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 return measureVideoProgress(taskId, logs, events, running, now, record.plannedMinutes, false);
             }
 
+            const VIDEO_PROGRESS_ALLOWED_EMAILS = new Set([
+                'barathvilpower@gmail.com',
+                'immanuelvilpower@gmail.com',
+                'buvaneshvilpower@gmail.com',
+                'bhuvaneshvilpower@gmail.com',
+                'buvanesh@vilpower.com',
+                'bhuvanesh@vilpower.com'
+            ]);
+
+            function isVideoProgressAllowedUser(email) {
+                const norm = String(email || '').toLowerCase().trim();
+                if (!norm) return false;
+                if (VIDEO_PROGRESS_ALLOWED_EMAILS.has(norm)) return true;
+                const local = norm.split('@')[0] || '';
+                if (local.startsWith('barath') || local.startsWith('immanuel') || local.includes('buvan') || local.includes('bhuvan')) {
+                    return true;
+                }
+                const u = (typeof allUsersMap !== 'undefined' && allUsersMap) ? allUsersMap.get(norm) : null;
+                const uName = String(u?.name || '').toLowerCase();
+                return /\b(barath|immanuel|buvan|bhuvan)/.test(uName);
+            }
+
             function videoProgressButton(task) {
                 if (!isEditingVideo(task) || isTaskCompletedStatus(task.status)) return '';
                 const owner = task.plannedForUser || task.assigneeEmail || task.userId || currentUser?.email;
-                if (!owner) return '';
+                if (!owner || !isVideoProgressAllowedUser(owner)) return '';
                 return `<button type="button" hidden data-video-task="${escapeHtml(task.id)}"
                     data-video-owner="${escapeHtml(owner)}"
                     onclick="event.stopPropagation(); window.openVideoProgress(this.dataset.videoTask, this.dataset.videoOwner)"
@@ -36754,7 +36797,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 for (const button of document.querySelectorAll('.one-video-progress')) {
                     const { videoTask: taskId, videoOwner: owner } = button.dataset;
                     const editor = completedPopupEmail(owner);
-                    const running = workingVideoTimer(taskId, editor, now);
+                    const running = isVideoProgressAllowedUser(editor) ? workingVideoTimer(taskId, editor, now) : null;
                     button.hidden = !running;
                     if (!running) continue;
                     const key = JSON.stringify([taskId, editor]);
@@ -36822,7 +36865,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 if (dialog.open) return;
                 owner ||= task.plannedForUser || task.assigneeEmail || task.userId || currentUser.email;
                 const editor = completedPopupEmail(owner);
-                if (!workingVideoTimer(id, editor)) return;
+                if (!isVideoProgressAllowedUser(editor) || !workingVideoTimer(id, editor)) return;
                 const progressRef = videoProgressRef(id, editor);
                 const form = dialog.querySelector('form');
                 const message = dialog.querySelector('[data-video-message]');
