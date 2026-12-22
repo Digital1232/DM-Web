@@ -35412,9 +35412,10 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     const requestsSnap = await get(ref(db, 'worksync/requests'));
                     if (requestsSnap.exists()) {
                         const allRequests = Object.values(requestsSnap.val());
-                        const checkEmail = palaniEmail;
+                        const checkEmails = (typeof PALANI_EMAILS !== 'undefined' ? PALANI_EMAILS : [palaniEmail]);
                         const isOnLeaveToday = allRequests.some(r => {
-                            if ((r.userId || r.userEmail || '').toLowerCase().trim() !== checkEmail) return false;
+                            const reqEmail = (r.userId || r.userEmail || '').toLowerCase().trim();
+                            if (!checkEmails.includes(reqEmail)) return false;
                             if (r.type !== 'leave') return false;
                             const statusLower = (r.status || '').toLowerCase().trim();
                             const fullyApproved = statusLower === 'approved' ||
@@ -35467,7 +35468,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                                 client: (recOverride?.customEdited && recOverride.client) ? recOverride.client : (taskConfig.client || 'Vilpower DM'),
                                 status: 'To do',
                                 priority: (recOverride?.customEdited && recOverride.priority) ? recOverride.priority : 'High',
-                                assignee: (recOverride?.customEdited && recOverride.assignee) ? recOverride.assignee : (currentUser.name || assigneeName),
+                                assignee: (recOverride?.customEdited && recOverride.assignee) ? recOverride.assignee : assigneeName,
                                 assigneeEmail: (recOverride?.customEdited && recOverride.assigneeEmail) ? recOverride.assigneeEmail : email,
                                 manual: true,
                                 taskType: 'internal',
@@ -35519,7 +35520,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                                     updates.client = taskConfig.client || 'Others';
                                 }
                                 if (existing.needsClient !== taskConfig.needsClient) updates.needsClient = taskConfig.needsClient;
-                                if (!existing.assignee) updates.assignee = currentUser.name || assigneeName;
+                                if (!existing.assignee) updates.assignee = assigneeName;
                                 if (!existing.assigneeEmail) updates.assigneeEmail = email;
                                 if (!existing.userId) updates.userId = email;
                                 if (existing.desc !== taskConfig.title) updates.desc = taskConfig.title;
@@ -35547,6 +35548,9 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         }
                     }
 
+                    if (typeof PerfOptimizer !== 'undefined' && typeof PerfOptimizer.invalidateCache === 'function') {
+                        PerfOptimizer.invalidateCache('filterTasks');
+                    }
                     if (isInternalTabActive()) renderInternalTasks();
                     else if (typeof scheduleTasksHubRefresh === 'function') scheduleTasksHubRefresh();
                     if ((activeView === 'dailyplan' || isDailyPlanTabActive())) renderDailyPlan();
@@ -36108,6 +36112,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
             const ALEX_EMAILS = ['alexvilpower@gmail.com', 'alex@vilpower.com'];
             const MURUGESH_EMAILS = ['murugeshvilpower@gmail.com', 'murugesh@vilpower.com', 'murugeshkumar@vilpower.com'];
             const AJITH_EMAILS = ['ajithvilpower@gmail.com', 'ajith@vilpower.com'];
+            const PALANI_EMAILS = ['digitalmarketing@vilpower.com', 'palanivilpower@gmail.com', 'palani@vilpower.com', 'palanirajan@vilpower.com'];
 
             function getUniqueAssigneeUsers() {
                 const list = [];
@@ -36121,6 +36126,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         if (ALEX_EMAILS.includes(uEmail) && ALEX_EMAILS.includes(exEmail)) return true;
                         if (MURUGESH_EMAILS.includes(uEmail) && MURUGESH_EMAILS.includes(exEmail)) return true;
                         if (AJITH_EMAILS.includes(uEmail) && AJITH_EMAILS.includes(exEmail)) return true;
+                        if (PALANI_EMAILS.includes(uEmail) && PALANI_EMAILS.includes(exEmail)) return true;
                         if (uNorm && exNorm && (uNorm === exNorm || (uNorm.startsWith('alex') && exNorm.startsWith('alex')))) return true;
                         if (uNorm && exNorm && !GENERIC_NAME_TOKENS.has(uNorm) && !GENERIC_NAME_TOKENS.has(exNorm)) {
                             if (uNorm.length >= 4 && exNorm.length >= 4 && (uNorm.includes(exNorm) || exNorm.includes(uNorm))) return true;
@@ -36160,14 +36166,16 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 const isMurugesh = MURUGESH_EMAILS.includes(filterEmail);
                 const isAjith = AJITH_EMAILS.includes(filterEmail);
                 const isAlex = ALEX_EMAILS.includes(filterEmail);
+                const isPalani = PALANI_EMAILS.includes(filterEmail);
                 const filterNameHasMurugesh = (filterEmail.includes('murugesh') || (filterUser?.name || '').toLowerCase().includes('murugesh'));
                 const filterNameHasAjith = (filterEmail.includes('ajith') || (filterUser?.name || '').toLowerCase().includes('ajith'));
                 const filterNameHasAlex = (filterEmail.includes('alex') || (filterUser?.name || '').toLowerCase().includes('alex'));
+                const filterNameHasPalani = (filterEmail.includes('palani') || (filterUser?.name || '').toLowerCase().includes('palani'));
 
                 _lastFilterCriteriaVal = cacheKey;
                 _cachedFilterCriteria = {
                     filterUser, filterEmail, filterName, cleanFilter, filterFirstName,
-                    isMurugesh, isAjith, isAlex, filterNameHasMurugesh, filterNameHasAjith, filterNameHasAlex
+                    isMurugesh, isAjith, isAlex, isPalani, filterNameHasMurugesh, filterNameHasAjith, filterNameHasAlex, filterNameHasPalani
                 };
                 return _cachedFilterCriteria;
             }
@@ -36184,7 +36192,9 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 // Same person under another of their known emails
                 if ((crit.isMurugesh && MURUGESH_EMAILS.includes(taskEmail)) ||
                     (crit.isAjith && AJITH_EMAILS.includes(taskEmail)) ||
-                    (crit.isAlex && ALEX_EMAILS.includes(taskEmail))) return true;
+                    (crit.isAlex && ALEX_EMAILS.includes(taskEmail)) ||
+                    (crit.isPalani && (PALANI_EMAILS.includes(taskEmail) || task.palaniTask)) ||
+                    (task.palaniTask && crit.filterNameHasPalani)) return true;
 
                 // Internal tasks are saved with the assignee's login email. If that email is
                 // someone else's, the task isn't theirs - don't fall back to recurring-task flags
@@ -36196,9 +36206,11 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 if (crit.isMurugesh && (MURUGESH_EMAILS.includes(taskEmail) || task.murugeshTask)) return true;
                 if (crit.isAjith && (AJITH_EMAILS.includes(taskEmail) || task.ajithTask)) return true;
                 if (crit.isAlex && (ALEX_EMAILS.includes(taskEmail) || task.alexTask || taskEmail.includes('alex'))) return true;
+                if (crit.isPalani && (PALANI_EMAILS.includes(taskEmail) || task.palaniTask || taskEmail.includes('palani'))) return true;
                 if (task.murugeshTask && crit.filterNameHasMurugesh) return true;
                 if (task.ajithTask && crit.filterNameHasAjith) return true;
                 if (task.alexTask && crit.filterNameHasAlex) return true;
+                if (task.palaniTask && crit.filterNameHasPalani) return true;
 
                 const taskName = normalizeAssigneeValue(task.assignee || task.assigneeName || task.userName || task.ownerName || (typeof assigneeName === 'function' ? assigneeName(task) : ''));
 
@@ -44707,11 +44719,11 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 editContainer.className = 'edit-container flex flex-col gap-2 w-full transition-all duration-150';
                 editContainer.innerHTML = `
                     <textarea 
-                        class="msg-edit-textarea px-3 py-2 rounded-lg border border-slate-300 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100 bg-white text-slate-900 text-sm resize-none"
+                        class="msg-edit-textarea px-3 py-2 rounded-lg border border-slate-300 dark:border-violet-500/40 focus:border-indigo-500 dark:focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-indigo-100 dark:focus:ring-violet-500/30 bg-white dark:bg-[#0a0511] text-slate-900 dark:text-[#fbf8ff] placeholder:text-slate-400 dark:placeholder:text-[#ab9fbd] text-sm resize-none"
                         style="min-height: 60px; max-height: 200px; font-family: inherit;"
                         placeholder="Edit your message...">${escapeHtml(msg.text || '')}</textarea>
                     <div class="flex items-center gap-2 justify-end">
-                        <button class="msg-cancel-btn px-3 py-1.5 rounded-lg text-sm font-medium border border-slate-300 text-slate-600 bg-white hover:bg-slate-50 transition-colors duration-150">
+                        <button class="msg-cancel-btn px-3 py-1.5 rounded-lg text-sm font-medium border border-slate-300 dark:border-white/15 text-slate-600 dark:text-slate-200 bg-white dark:bg-white/5 hover:bg-slate-50 dark:hover:bg-white/10 transition-colors duration-150">
                             Cancel
                         </button>
                         <button class="msg-save-btn px-3 py-1.5 rounded-lg text-sm font-medium bg-green-600 text-white hover:bg-green-700 transition-colors duration-150">
