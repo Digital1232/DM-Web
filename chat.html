@@ -5315,25 +5315,41 @@ let AVATAR_MAX_PX = 256;
                     return;
                 }
 
+                if (msgBubble.querySelector('.edit-container')) return;
+
                 // Hide the message text and actions
                 msgText.classList.add('hidden');
                 ownActions?.classList.add('hidden');
+                msgBubble.classList.add('is-editing');
 
                 // Create edit container
                 const editContainer = document.createElement('div');
-                editContainer.className = 'edit-container flex flex-col gap-2 w-full transition-all duration-150';
+                editContainer.className = 'edit-container flex flex-col gap-2.5 w-full transition-all duration-150';
                 editContainer.innerHTML = `
+                    <div class="msg-edit-header flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-indigo-600 dark:text-violet-300">
+                        <iconify-icon icon="solar:pen-bold" width="13"></iconify-icon>
+                        <span>Editing message</span>
+                    </div>
                     <textarea 
-                        class="msg-edit-textarea px-3 py-2 rounded-lg border border-slate-300 dark:border-violet-500/40 focus:border-indigo-500 dark:focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-indigo-100 dark:focus:ring-violet-500/30 bg-white dark:bg-[#0a0511] text-slate-900 dark:text-[#fbf8ff] placeholder:text-slate-400 dark:placeholder:text-[#ab9fbd] text-sm resize-none"
-                        style="min-height: 60px; max-height: 200px; font-family: inherit;"
+                        class="msg-edit-textarea w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-violet-500/30 focus:border-indigo-500 dark:focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-indigo-100 dark:focus:ring-violet-500/25 bg-white dark:bg-[#0a0511] text-slate-900 dark:text-[#fbf8ff] placeholder:text-slate-400 dark:placeholder:text-[#ab9fbd] text-sm leading-relaxed resize-none custom-scrollbar"
+                        style="min-height: 76px; max-height: 360px; font-family: inherit;"
                         placeholder="Edit your message...">${escapeHtml(msg.text || '')}</textarea>
-                    <div class="flex items-center gap-2 justify-end">
-                        <button class="msg-cancel-btn px-3 py-1.5 rounded-lg text-sm font-medium border border-slate-300 dark:border-white/15 text-slate-600 dark:text-slate-200 bg-white dark:bg-white/5 hover:bg-slate-50 dark:hover:bg-white/10 transition-colors duration-150">
-                            Cancel
-                        </button>
-                        <button class="msg-save-btn px-3 py-1.5 rounded-lg text-sm font-medium bg-green-600 text-white hover:bg-green-700 transition-colors duration-150">
-                            Save
-                        </button>
+                    <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                        <span class="msg-edit-hint text-[11px] text-slate-400 flex items-center gap-1">
+                            <kbd class="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-semibold">Enter</kbd> save
+                            <span class="opacity-50 mx-0.5">·</span>
+                            <kbd class="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-semibold">Shift+Enter</kbd> newline
+                            <span class="opacity-50 mx-0.5">·</span>
+                            <kbd class="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-semibold">Esc</kbd> cancel
+                        </span>
+                        <div class="flex items-center gap-2 ml-auto">
+                            <button type="button" class="msg-cancel-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold border border-slate-300 dark:border-white/15 text-slate-600 dark:text-slate-200 bg-white dark:bg-white/5 hover:bg-slate-50 dark:hover:bg-white/10 transition-colors duration-150 cursor-pointer">
+                                Cancel
+                            </button>
+                            <button type="button" class="msg-save-btn px-4 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 transition-colors duration-150 cursor-pointer">
+                                Save Changes
+                            </button>
+                        </div>
                     </div>
                 `;
 
@@ -5345,7 +5361,7 @@ let AVATAR_MAX_PX = 256;
                 // Auto-resize textarea
                 function resizeTextarea() {
                     textarea.style.height = 'auto';
-                    textarea.style.height = Math.min(textarea.scrollHeight, 200) + 'px';
+                    textarea.style.height = Math.min(Math.max(textarea.scrollHeight, 76), 360) + 'px';
                 }
                 textarea.addEventListener('input', resizeTextarea);
                 resizeTextarea();
@@ -5393,6 +5409,7 @@ let AVATAR_MAX_PX = 256;
                 // Cancel handler
                 const cancelHandler = () => {
                     editContainer.remove();
+                    msgBubble.classList.remove('is-editing');
                     msgText.classList.remove('hidden');
                     ownActions?.classList.remove('hidden');
                     allEditBtns.forEach(btn => btn.disabled = false);
