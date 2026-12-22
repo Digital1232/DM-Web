@@ -2778,12 +2778,37 @@
             background-color: var(--ws-accent-hover) !important;
         }
 
-        html.dark .hover\:bg-slate-50:hover {
-            background-color: var(--ws-surface) !important;
+        html.dark .hover\:bg-slate-50:hover,
+        html.dark .hover\:bg-slate-50\/50:hover,
+        html.dark .hover\:bg-slate-50\/60:hover,
+        html.dark .hover\:bg-slate-50\/70:hover,
+        html.dark .hover\:bg-slate-50\/80:hover,
+        html.dark .hover\:bg-slate-50\/90:hover {
+            background-color: rgba(124, 92, 255, 0.1) !important;
         }
 
-        html.dark .hover\:bg-slate-100:hover {
+        html.dark .hover\:bg-slate-100:hover,
+        html.dark .hover\:bg-slate-100\/50:hover,
+        html.dark .hover\:bg-slate-100\/70:hover,
+        html.dark .hover\:bg-slate-200\/60:hover,
+        html.dark .hover\:bg-slate-200\/80:hover {
             background-color: var(--ws-card-2) !important;
+        }
+
+        html.dark .hover\:bg-indigo-50:hover {
+            background-color: rgba(124, 92, 255, 0.16) !important;
+        }
+
+        html.dark .hover\:bg-rose-50:hover {
+            background-color: rgba(244, 63, 94, 0.16) !important;
+        }
+
+        html.dark .divide-slate-100\/70>*+* {
+            border-color: rgba(255, 255, 255, 0.06) !important;
+        }
+
+        html.dark #dp-tasks-tbody tr:hover {
+            background-color: rgba(124, 92, 255, 0.1) !important;
         }
 
         html.dark .nav-active {
@@ -5479,10 +5504,34 @@
                                                     class="text-xs font-bold text-slate-700">Shoot Needed</span></label>
                                             <label
                                                 class="flex items-center gap-3 p-2 hover:bg-slate-50 rounded-lg cursor-pointer"><input
+                                                    type="checkbox" value="Shoot Planned"
+                                                    onchange="toggleInternalStatusFilter(this)"
+                                                    class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"><span
+                                                    class="text-xs font-bold text-slate-700">Shoot Planned</span></label>
+                                            <label
+                                                class="flex items-center gap-3 p-2 hover:bg-slate-50 rounded-lg cursor-pointer"><input
+                                                    type="checkbox" value="Shoot In Progress"
+                                                    onchange="toggleInternalStatusFilter(this)"
+                                                    class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"><span
+                                                    class="text-xs font-bold text-slate-700">Shoot In Progress</span></label>
+                                            <label
+                                                class="flex items-center gap-3 p-2 hover:bg-slate-50 rounded-lg cursor-pointer"><input
+                                                    type="checkbox" value="Shoot Completed"
+                                                    onchange="toggleInternalStatusFilter(this)"
+                                                    class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"><span
+                                                    class="text-xs font-bold text-slate-700">Shoot Completed</span></label>
+                                            <label
+                                                class="flex items-center gap-3 p-2 hover:bg-slate-50 rounded-lg cursor-pointer"><input
                                                     type="checkbox" value="In Progress"
                                                     onchange="toggleInternalStatusFilter(this)"
                                                     class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"><span
                                                     class="text-xs font-bold text-slate-700">In Progress</span></label>
+                                            <label
+                                                class="flex items-center gap-3 p-2 hover:bg-slate-50 rounded-lg cursor-pointer"><input
+                                                    type="checkbox" value="Rework"
+                                                    onchange="toggleInternalStatusFilter(this)"
+                                                    class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"><span
+                                                    class="text-xs font-bold text-slate-700">Rework</span></label>
                                             <label
                                                 class="flex items-center gap-3 p-2 hover:bg-slate-50 rounded-lg cursor-pointer"><input
                                                     type="checkbox" value="Completed"
@@ -5507,6 +5556,18 @@
                                                     onchange="toggleInternalStatusFilter(this)"
                                                     class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"><span
                                                     class="text-xs font-bold text-slate-700">Discussion</span></label>
+                                            <label
+                                                class="flex items-center gap-3 p-2 hover:bg-slate-50 rounded-lg cursor-pointer"><input
+                                                    type="checkbox" value="Skipped"
+                                                    onchange="toggleInternalStatusFilter(this)"
+                                                    class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"><span
+                                                    class="text-xs font-bold text-slate-700">Skipped</span></label>
+                                            <label
+                                                class="flex items-center gap-3 p-2 hover:bg-slate-50 rounded-lg cursor-pointer"><input
+                                                    type="checkbox" value="Missed"
+                                                    onchange="toggleInternalStatusFilter(this)"
+                                                    class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"><span
+                                                    class="text-xs font-bold text-slate-700">Missed</span></label>
                                         </div>
                                     </div>
                                     <select id="internal-assignee-filter"
@@ -21031,8 +21092,15 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
             }
 
             function collectDailyPlanTasksForUser(userEmail, dateStr) {
-                const selectedDate = new Date(dateStr);
-                selectedDate.setHours(0, 0, 0, 0);
+                function parseLocalYmdDate(str) {
+                    const raw = String(str || '').trim().slice(0, 10);
+                    const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                    if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0, 0);
+                    const d = new Date(str);
+                    d.setHours(0, 0, 0, 0);
+                    return d;
+                }
+                const selectedDate = parseLocalYmdDate(dateStr);
                 const selectedTime = selectedDate.getTime();
                 const normalizedEmail = (userEmail || '').toLowerCase();
                 const userPlans = dailyPlans[eKey(normalizedEmail)] || dailyPlans[eKey(userEmail)] || {};
@@ -21099,8 +21167,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     // Daily Plan: skip tasks from past-month Jira project keys
                     if (!_isCurrentMonthJiraTask(task)) return;
 
-                    const planDate = new Date(planData.date);
-                    planDate.setHours(0, 0, 0, 0);
+                    const planDate = parseLocalYmdDate(planData.date);
                     const planDateTime = planDate.getTime();
 
                     // Block carry-overs that originated before the current month started,
@@ -21182,8 +21249,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         if (isThumbnailTask || isReworkTask || !task.duedate) {
                             shouldAutoInclude = true;
                         } else {
-                            const taskDue = new Date(task.duedate);
-                            taskDue.setHours(0, 0, 0, 0);
+                            const taskDue = parseLocalYmdDate(task.duedate);
                             if (taskDue.getTime() <= selectedTime) shouldAutoInclude = true;
                         }
                     }
@@ -21202,8 +21268,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                                     shouldAutoInclude = true;
                                 }
                             } else {
-                                const taskDue = new Date(task.duedate);
-                                taskDue.setHours(0, 0, 0, 0);
+                                const taskDue = parseLocalYmdDate(task.duedate);
                                 if (taskDue.getTime() <= selectedTime) shouldAutoInclude = true;
                             }
                         }
@@ -25697,26 +25762,53 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     .filter(Boolean);
             }
 
-            function renderShootAssigneeCheckboxes() {
+            function isDefaultShootPlanUser(u) {
+                const text = `${u?.name || ''} ${u?.email || ''}`.toLowerCase();
+                return text.includes('ajith') || text.includes('immanuel');
+            }
+
+            let spShowAllUsers = false;
+            function toggleShootAssigneeList() {
+                const selected = new Set(getSelectedShootAssignees().map(e => e.toLowerCase()));
+                spShowAllUsers = !spShowAllUsers;
+                renderShootAssigneeCheckboxes(selected);
+            }
+            window.toggleShootAssigneeList = toggleShootAssigneeList;
+
+            function renderShootAssigneeCheckboxes(preserveSelectedSet = null) {
                 const container = document.getElementById('sp-assignees');
                 if (!container) return;
-                const users = Array.from(allUsersMap.values())
+                if (!preserveSelectedSet) spShowAllUsers = false;
+                const allUsers = Array.from(allUsersMap.values())
                     .filter(u => u.email && u.email !== '123')
                     .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-                if (!users.length) {
+                if (!allUsers.length) {
                     container.innerHTML = `<p class="text-xs text-slate-400 italic p-2">No team members available.</p>`;
                     return;
                 }
-                const myEmail = (currentUser?.email || '').toLowerCase();
-                container.innerHTML = users.map(u => `
+                const selectedSet = preserveSelectedSet instanceof Set ? preserveSelectedSet : null;
+                const visibleUsers = spShowAllUsers
+                    ? allUsers
+                    : allUsers.filter(u => isDefaultShootPlanUser(u) || (selectedSet && selectedSet.has((u.email || '').toLowerCase())));
+                const users = visibleUsers.length ? visibleUsers : allUsers;
+                const hiddenCount = Math.max(0, allUsers.length - users.length);
+                container.innerHTML = users.map(u => {
+                    const emailLower = (u.email || '').toLowerCase();
+                    const isChecked = selectedSet ? selectedSet.has(emailLower) : false;
+                    return `
                 <label class="flex items-center gap-2 p-2 hover:bg-white rounded-lg cursor-pointer transition-colors">
                     <input type="checkbox" name="sp_assignee" value="${escapeHtml(u.email)}"
                         class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"
-                        ${u.email.toLowerCase() === myEmail ? 'checked' : ''}>
+                        ${isChecked ? 'checked' : ''}>
                     <span class="text-xs font-bold text-slate-700">${escapeHtml(u.name)}</span>
                     <span class="text-[9px] text-slate-400 truncate">${escapeHtml(u.email)}</span>
                 </label>
-            `).join('');
+            `;
+                }).join('') + (allUsers.length > users.length || spShowAllUsers ? `
+                <button type="button" onclick="toggleShootAssigneeList()"
+                    class="w-full mt-1 py-1.5 px-2 text-[11px] font-bold text-amber-700 hover:text-amber-800 hover:bg-amber-50 rounded-lg transition-colors text-left cursor-pointer">
+                    ${spShowAllUsers ? 'Show only Ajith & Immanuel' : `+ Add other team members (${hiddenCount} more)`}
+                </button>` : '');
             }
 
             async function openShootPlanModal(date) {
@@ -33832,7 +33924,8 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 let filtered = tasks.filter(isActiveProjectJiraTask);
                 if (currentStatusFilter !== 'all') {
                     if (currentStatusFilter.length > 0) {
-                        filtered = filtered.filter(t => currentStatusFilter.includes(t.status) || (activeTaskId && t.id === activeTaskId));
+                        const lowerSet = new Set(currentStatusFilter.map(s => String(s || '').trim().toLowerCase()));
+                        filtered = filtered.filter(t => lowerSet.has(String(t.status || '').trim().toLowerCase()) || (activeTaskId && t.id === activeTaskId));
                     } else {
                         filtered = activeTaskId ? tasks.filter(t => t.id === activeTaskId && !isInternalTask(t)) : [];
                     }
@@ -57852,20 +57945,38 @@ async function openNewGroupModal() {
                 syncEditShootAssignedPills();
             }
 
-            function renderEditShootAssigneeCheckboxes(groupTasks) {
+            let etShootShowAllUsers = false;
+            window._etShootLastGroupTasks = null;
+            function toggleEditShootAssigneeList() {
+                const checked = Array.from(document.querySelectorAll('#et-shoot-assignees input[name="et_shoot_assignee"]:checked'))
+                    .map(cb => normalizeShootAssigneeEmail(cb.value))
+                    .filter(Boolean);
+                etShootShowAllUsers = !etShootShowAllUsers;
+                renderEditShootAssigneeCheckboxes(window._etShootLastGroupTasks, new Set(checked));
+            }
+            window.toggleEditShootAssigneeList = toggleEditShootAssigneeList;
+
+            function renderEditShootAssigneeCheckboxes(groupTasks, preserveAssignedSet = null) {
                 const container = document.getElementById('et-shoot-assignees');
                 if (!container) return;
-                const assignedSet = new Set(
+                window._etShootLastGroupTasks = groupTasks;
+                if (!preserveAssignedSet) etShootShowAllUsers = false;
+                const assignedSet = preserveAssignedSet instanceof Set ? preserveAssignedSet : new Set(
                     (groupTasks || [])
                         .map(t => normalizeShootAssigneeEmail(t.assigneeEmail || t.userId || ''))
                         .filter(Boolean)
                 );
-                const users = getUniqueAssigneeUsers();
-                if (!users.length) {
+                const allUsers = getUniqueAssigneeUsers();
+                if (!allUsers.length) {
                     container.innerHTML = `<p class="text-xs text-slate-400 italic p-2">No team members available.</p>`;
                     syncEditShootAssignedPills();
                     return;
                 }
+                const visibleUsers = etShootShowAllUsers
+                    ? allUsers
+                    : allUsers.filter(u => isDefaultShootPlanUser(u) || assignedSet.has(normalizeShootAssigneeEmail(u.email)));
+                const users = visibleUsers.length ? visibleUsers : allUsers;
+                const hiddenCount = Math.max(0, allUsers.length - users.length);
                 container.innerHTML = users.map(u => {
                     const isChecked = assignedSet.has(normalizeShootAssigneeEmail(u.email));
                     return `
@@ -57876,7 +57987,11 @@ async function openNewGroupModal() {
                         <span class="text-xs font-bold text-slate-700">${escapeHtml(u.name)}</span>
                         <span class="text-[10px] text-slate-400 truncate">${escapeHtml(u.email)}</span>
                     </label>`;
-                }).join('');
+                }).join('') + (allUsers.length > users.length || etShootShowAllUsers ? `
+                    <button type="button" onclick="toggleEditShootAssigneeList()"
+                        class="w-full mt-1 py-1.5 px-2 text-[11px] font-bold text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50 rounded-lg transition-colors text-left cursor-pointer">
+                        ${etShootShowAllUsers ? 'Show only Ajith & Immanuel (+ assigned)' : `+ Add other team members (${hiddenCount} more)`}
+                    </button>` : '');
                 syncEditShootAssignedPills();
             }
 
@@ -60593,6 +60708,9 @@ async function openNewGroupModal() {
 
             function handleDpDateChange(val) {
                 updateDpDateDisplay(val);
+                if (val && typeof setDpCalAnchorDate === 'function') {
+                    setDpCalAnchorDate(val);
+                }
                 PerfOptimizer.debounce('dpDateChange', () => PerfOptimizer.queueRender(() => renderDailyPlan(), 'high'), 200);
             }
             window.handleDpDateChange = handleDpDateChange;
@@ -61073,12 +61191,11 @@ async function openNewGroupModal() {
                         const isThumb = status.includes('thumbnail') || desc.includes('thumbnail') || desc.includes('thumb');
                         const isVideo = status.includes('video') || status.includes('reel') || status.includes('shoot') ||
                             desc.includes('video') || desc.includes('reel') || desc.includes('shoot') || desc.includes('editing');
-                        const isPoster = !isThumb && (
+                        const isPoster = !isThumb && !isVideo && (
                             status.includes('poster') || desc.includes('poster') ||
                             status.includes('design') || desc.includes('design') ||
                             desc.includes('cover') || desc.includes('banner') || desc.includes('creative') ||
-                            desc.includes('flyer') || desc.includes('brochure') || desc.includes('carousel') ||
-                            !isVideo
+                            desc.includes('flyer') || desc.includes('brochure') || desc.includes('carousel')
                         );
                         return isPoster && isDailyPlanBeforeQcStatus(t.status, t.plannedForUser);
                     });
@@ -61119,7 +61236,16 @@ async function openNewGroupModal() {
                     filterLabel = 'Completed Only';
                 }
                 const scopeLabel = getDailyPlanScopeLabel();
-                const allRows = collectDailyPlanRowsForView();
+                let allRows = collectDailyPlanRowsForView();
+                if (dpSearchQuery) {
+                    allRows = allRows.filter(t => {
+                        const desc = (t.desc || '').toLowerCase();
+                        const id = (t.id || '').toLowerCase();
+                        const client = (t.client || '').toLowerCase();
+                        const assignee = (allUsersMap.get((t.plannedForUser || '').toLowerCase())?.name || t.plannedForUser || '').toLowerCase();
+                        return desc.includes(dpSearchQuery) || id.includes(dpSearchQuery) || client.includes(dpSearchQuery) || assignee.includes(dpSearchQuery) || (typeof isMatchingClient === 'function' && isMatchingClient(t.client, dpSearchQuery));
+                    });
+                }
 
                 let report = `${line}\nDAILY PLAN CLIENT TASK REPORT\n${line}\n`;
                 report += `Date: ${dateLabel}\n`;
@@ -61293,7 +61419,9 @@ async function openNewGroupModal() {
                 for (let i = 0; i < uniquePlans.length; i++) {
                     const t = uniquePlans[i];
                     const s = statusToLower(t);
-                    if (isDailyPlanCompletedTask(t.status, t.plannedForUser)) {
+                    if (qcStatuses.has(s)) {
+                        qualityCheck++;
+                    } else if (isDailyPlanCompletedTask(t.status, t.plannedForUser)) {
                         completed++;
                     } else if (todoStatuses.has(s)) {
                         todo++;
@@ -61305,8 +61433,6 @@ async function openNewGroupModal() {
                         thumbnail++;
                     } else if (holdStatuses.has(s)) {
                         hold++;
-                    } else if (qcStatuses.has(s)) {
-                        qualityCheck++;
                     }
                 }
 
@@ -68877,12 +69003,11 @@ async function openNewGroupModal() {
                     const isThumb = st.includes('thumbnail') || desc.includes('thumbnail') || desc.includes('thumb');
                     const isVideo = st.includes('video') || st.includes('reel') || st.includes('shoot') ||
                         desc.includes('video') || desc.includes('reel') || desc.includes('shoot') || desc.includes('editing');
-                    const isPoster = !isThumb && (
+                    const isPoster = !isThumb && !isVideo && (
                         st.includes('poster') || desc.includes('poster') ||
                         st.includes('design') || desc.includes('design') ||
                         desc.includes('cover') || desc.includes('banner') || desc.includes('creative') ||
-                        desc.includes('flyer') || desc.includes('brochure') || desc.includes('carousel') ||
-                        !isVideo
+                        desc.includes('flyer') || desc.includes('brochure') || desc.includes('carousel')
                     );
                     return isPoster && isDailyPlanBeforeQcStatus(status, userEmail);
                 }
