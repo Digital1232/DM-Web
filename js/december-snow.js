@@ -235,90 +235,27 @@
         }
     }
 
+    function syncConfigToggle() {
+        var btn = document.getElementById('snow-effect-toggle');
+        var knob = document.getElementById('snow-effect-knob');
+        if (!btn || !knob) return;
+        var enabled = !state.hidden && (state.active || isDecember(new Date()) || getQueryOverride() === true);
+        btn.classList.toggle('bg-emerald-500', enabled);
+        btn.classList.toggle('bg-slate-300', !enabled);
+        btn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+        knob.classList.toggle('right-1', enabled);
+        knob.classList.toggle('left-1', !enabled);
+    }
+
     function ensureButton() {
-        if (state.button && document.getElementById(BUTTON_ID)) return;
+        // Floating pill moved into Configuration modal; ensure no stray floating pill remains.
         var existing = document.getElementById(BUTTON_ID);
         if (existing && existing.parentNode) {
             existing.parentNode.removeChild(existing);
         }
-
-        var btn = document.createElement('button');
-        btn.id = BUTTON_ID;
-        btn.type = 'button';
-        btn.setAttribute('aria-label', 'Hide snow');
-        btn.setAttribute('aria-pressed', 'false');
-        btn.title = 'Hide snow';
-        btn.style.cssText = [
-            'position: fixed',
-            'top: 74px',
-            'right: 20px',
-            'z-index: 9985',
-            'display: inline-flex',
-            'align-items: center',
-            'gap: 7px',
-            'padding: 6px 12px 6px 9px',
-            'border-radius: 9999px',
-            'font-family: inherit',
-            'font-size: 12.5px',
-            'font-weight: 500',
-            'line-height: 1',
-            'cursor: pointer',
-            'transition: opacity 0.25s ease, transform 0.15s ease, box-shadow 0.15s ease',
-            'opacity: 0',
-            'user-select: none'
-        ].join(';');
-
-        var tickBox = document.createElement('span');
-        tickBox.setAttribute('aria-hidden', 'true');
-        tickBox.style.cssText = [
-            'width: 15px',
-            'height: 15px',
-            'border-radius: 4px',
-            'border: 1.5px solid rgba(100, 116, 139, 0.45)',
-            'display: inline-flex',
-            'align-items: center',
-            'justify-content: center',
-            'flex-shrink: 0',
-            'transition: background 0.15s ease, border-color 0.15s ease'
-        ].join(';');
-
-        var label = document.createElement('span');
-        label.textContent = 'Hide snow';
-
-        btn.appendChild(tickBox);
-        btn.appendChild(label);
-
-        btn.addEventListener('mouseenter', function () {
-            btn.style.transform = 'translateY(-1px)';
-        });
-        btn.addEventListener('mouseleave', function () {
-            btn.style.transform = 'translateY(0)';
-        });
-        btn.addEventListener('click', function () {
-            if (state.hidden) {
-                startSnow(true);
-            } else {
-                hideSnow(true);
-            }
-        });
-
-        document.body.appendChild(btn);
-        state.button = btn;
-        state.tickBox = tickBox;
-
-        applyButtonTheme();
-
-        if (!state.observer && window.MutationObserver) {
-            state.observer = new MutationObserver(applyButtonTheme);
-            state.observer.observe(document.documentElement, {
-                attributes: true,
-                attributeFilter: ['class']
-            });
-        }
-
-        window.requestAnimationFrame(function () {
-            if (state.button) state.button.style.opacity = '1';
-        });
+        state.button = null;
+        state.tickBox = null;
+        syncConfigToggle();
     }
 
     function createUI() {
@@ -428,8 +365,20 @@
     }
 
     window.OneDeskSnow = {
-        show: function () { startSnow(true); },
-        hide: function () { hideSnow(true); },
+        show: function () { startSnow(true); syncConfigToggle(); },
+        hide: function () { hideSnow(true); syncConfigToggle(); },
+        toggle: function () {
+            if (state.active) {
+                hideSnow(true);
+            } else {
+                startSnow(true);
+            }
+            syncConfigToggle();
+            return state.active;
+        },
+        isVisible: function () { return Boolean(state.active); },
+        isHidden: function () { return Boolean(state.hidden); },
+        syncUI: syncConfigToggle,
         isDecember: isDecember
     };
 
