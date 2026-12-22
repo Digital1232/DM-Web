@@ -23339,6 +23339,24 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
             }
 
             let checkInInFlight = false;
+            function setCheckInButtonsBusy(busy) {
+                ['btn-checkin', 'header-btn-checkin', 'checkin-gate-btn'].forEach(id => {
+                    const btn = document.getElementById(id);
+                    if (!btn) return;
+                    btn.disabled = busy;
+                    btn.classList.toggle('opacity-70', busy);
+                    btn.classList.toggle('cursor-wait', busy);
+                    if (id !== 'header-btn-checkin') {
+                        if (busy) {
+                            if (!btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
+                            btn.innerHTML = '<iconify-icon icon="svg-spinners:ring-resize" width="18"></iconify-icon> Checking in...';
+                        } else if (btn.dataset.origHtml) {
+                            btn.innerHTML = btn.dataset.origHtml;
+                            delete btn.dataset.origHtml;
+                        }
+                    }
+                });
+            }
             async function doCheckIn() {
                 const now = new Date();
                 if (now.getHours() >= 22 && !canLateCheckIn()) {
@@ -23347,10 +23365,12 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 }
                 if (isCheckedIn || checkInInFlight) return;
                 checkInInFlight = true;
+                setCheckInButtonsBusy(true);
                 try {
                     // Already checked in today (without checking out)? Resume that session
-                    // instead of restarting the timer from zero.
-                    const st = await fetchTodayOpenCheckin().catch(() => null);
+                    // instead of restarting the timer from zero. Keep this check fast so
+                    // a slow/unindexed Firebase read never stalls check-in.
+                    const st = await fetchTodayOpenCheckin({ allowFallback: false, timeoutMs: 2500 }).catch(() => null);
                     if (st) {
                         applyOpenCheckin(st);
                         toast('You were already checked in today — timer restored', 'info');
@@ -23359,6 +23379,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     if (isCheckedIn) return;
                 } finally {
                     checkInInFlight = false;
+                    setCheckInButtonsBusy(false);
                 }
                 isCheckedIn = true;
                 checkInTime = Date.now();
@@ -23369,9 +23390,14 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 localStorage.setItem('worksync_totalBreakDuration', '0');
                 localStorage.removeItem('worksync_breakStartTime');
                 if (typeof resetIdleTaskNudgeState === 'function') resetIdleTaskNudgeState();
+                clearInterval(timerRef);
                 setTimerState('running');
                 timerRef = setInterval(tickTimer, 1000);
-                logAttendanceEvent('check_in');
+                tickTimer();
+                logAttendanceEvent('check_in').catch(err => {
+                    console.error('[doCheckIn] Failed to save check_in event:', err);
+                    toast('Checked in locally, but failed to sync to server. Please check connection.', 'error');
+                });
                 syncActiveSessionToFirebase('running');
                 updateSessionStatus();
                 toast('Checked In Successfully', 'success');
@@ -24709,15 +24735,30 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
             // Reads today's attendance events for the current user (indexed by date, so it is
             // fast) and returns the open check-in session: the first check_in after the last
             // check_out, with its break totals. Returns null when there is no open session.
-            async function fetchTodayOpenCheckin() {
+            async function fetchTodayOpenCheckin(options = {}) {
                 if (!db || !currentUser) return null;
+                const { allowFallback = true, timeoutMs = 0 } = options;
+                const withTimeout = (promise) => {
+                    if (!timeoutMs || timeoutMs <= 0) return promise;
+                    let tid;
+                    return Promise.race([
+                        promise.finally(() => clearTimeout(tid)),
+                        new Promise((_, reject) => {
+                            tid = setTimeout(() => reject(new Error('fetchTodayOpenCheckin timeout')), timeoutMs);
+                        })
+                    ]);
+                };
                 const today = new Date().toLocalYMD();
                 let snap;
                 try {
-                    snap = await get(query(ref(db, 'worksync/attendance_events'), orderByChild('date'), equalTo(today)));
+                    snap = await withTimeout(get(query(ref(db, 'worksync/attendance_events'), orderByChild('date'), equalTo(today))));
                 } catch (e) {
+                    if (!allowFallback) {
+                        console.warn('[fetchTodayOpenCheckin] fast indexed query skipped/failed:', e);
+                        return null;
+                    }
                     console.warn('[fetchTodayOpenCheckin] indexed query failed, falling back:', e);
-                    snap = await get(ref(db, 'worksync/attendance_events'));
+                    snap = await withTimeout(get(ref(db, 'worksync/attendance_events')));
                 }
                 if (!snap || !snap.exists()) return null;
                 // Same person can sign in as name@vilpower.com or namevilpower@gmail.com
