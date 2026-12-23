@@ -3,7 +3,7 @@
  * Provides offline shell support, asset caching, and PWABuilder / TWA compliance.
  */
 
-const CACHE_NAME = 'onedesk-pwa-v1.1.51';
+const CACHE_NAME = 'onedesk-pwa-v1.1.52';
 
 // Core shell assets to pre-cache
 const PRECACHE_ASSETS = [
@@ -68,11 +68,47 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-First with timeout (15s for HTML navigation, 8s for assets) + Cache Fallback
+  // Always bypass SW cache for version/update checks so live deployments are detected immediately
+  if (
+    event.request.cache === 'no-store' ||
+    url.searchParams.has('cache-bust') ||
+    url.pathname.endsWith('/version.txt') ||
+    url.pathname.endsWith('/sw.js')
+  ) {
+    return;
+  }
+
+  // Navigation (HTML): Network-First with short 4s timeout + Cache Fallback so slow networks never stall 15s.
+  // Static assets (JS/CSS/images): Stale-While-Revalidate for instant loads + background refresh.
   event.respondWith(
     (async () => {
       const isNavigate = event.request.mode === 'navigate';
-      const timeoutMs = isNavigate ? 15000 : 8000;
+      if (!isNavigate) {
+        const cached = (await caches.match(event.request)) || (await caches.match(event.request, { ignoreSearch: true }));
+        const networkPromise = fetch(event.request).then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
+            const responseClone = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => {
+              cache.put(event.request, responseClone).catch(() => {});
+            });
+          }
+          return networkResponse;
+        }).catch(() => null);
+
+        if (cached) {
+          event.waitUntil(networkPromise);
+          return cached;
+        }
+        const netResp = await networkPromise;
+        if (netResp) return netResp;
+        return new Response('Network request failed and no offline cache available.', {
+          status: 503,
+          statusText: 'Service Unavailable',
+          headers: { 'Content-Type': 'text/plain' }
+        });
+      }
+
+      const timeoutMs = 4000;
       const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
       const timeoutId = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
       try {
@@ -92,11 +128,9 @@ self.addEventListener('fetch', (event) => {
           return cachedResponse;
         }
         // Fallback to root index for HTML navigation requests (scope-relative for GitHub Pages & root)
-        if (isNavigate) {
-          const navFallback = (await caches.match('./index.html')) || (await caches.match('./')) || (await caches.match('/index.html')) || (await caches.match('/'));
-          if (navFallback) {
-            return navFallback;
-          }
+        const navFallback = (await caches.match('./index.html')) || (await caches.match('./')) || (await caches.match('/index.html')) || (await caches.match('/'));
+        if (navFallback) {
+          return navFallback;
         }
         // Fallback error response to ensure a valid Response is always returned
         return new Response('Network request failed and no offline cache available.', {
@@ -107,6 +141,13 @@ self.addEventListener('fetch', (event) => {
       }
     })()
   );
+});
+
+// Message Event - Support immediate activation when user clicks "Update"
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 // Notification Click Event - Focus window and post routing data

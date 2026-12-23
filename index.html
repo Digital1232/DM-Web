@@ -3217,7 +3217,7 @@
         setTimeout(function () {
             var root = document.documentElement;
             if (!root.classList.contains('app-ready') && (root.classList.contains('has-user') || root.classList.contains('auth-pending'))) {
-                console.warn('[BootWatchdog] App did not become ready within 22s; releasing loading screen');
+                console.warn('[BootWatchdog] App did not become ready within 12s; releasing loading screen');
                 root.classList.remove('has-user', 'auth-pending');
                 root.classList.add('no-user');
                 var lv = document.getElementById('loading-view');
@@ -3228,7 +3228,7 @@
                 var loginView = document.getElementById('login-view');
                 if (loginView) loginView.classList.remove('hidden');
             }
-        }, 22000);
+        }, 12000);
     </script>
 
     <script>
@@ -16886,7 +16886,7 @@
         let getStorage, sRef, uploadBytes, getDownloadURL;
 
         // Helper: import with timeout to prevent indefinite hanging on slow/blocked CDN
-        function importWithTimeout(url, timeoutMs = 8000) {
+        function importWithTimeout(url, timeoutMs = 5000) {
             return Promise.race([
                 import(url),
                 new Promise((_, reject) => setTimeout(() => reject(new Error(`Import timed out after ${timeoutMs}ms: ${url}`)), timeoutMs))
@@ -16923,18 +16923,28 @@
         try {
             let fb;
             try {
-                console.log('[Module] Trying primary CDN (gstatic)...');
-                fb = await loadFirebaseFromCDN(CDN_PRIMARY);
-                console.log('[Module] Firebase loaded from primary CDN');
-            } catch (primaryErr) {
-                console.warn('[Module] Primary CDN failed, trying jsDelivr fallback...', primaryErr.message);
-                try {
-                    fb = await loadFirebaseFromCDN(CDN_FALLBACK, true);
-                    console.log('[Module] Firebase loaded from jsDelivr fallback');
-                } catch (fallbackErr) {
-                    console.error('[Module] Both CDNs failed:', fallbackErr.message);
-                    throw primaryErr; // Throw original error for the outer catch
-                }
+                console.log('[Module] Loading Firebase from primary CDN (gstatic) with fast fallback...');
+                const primaryPromise = loadFirebaseFromCDN(CDN_PRIMARY);
+                let fallbackTimer = null;
+                let fallbackStarted = false;
+                const fallbackPromise = new Promise((resolve, reject) => {
+                    const startFallback = (reason) => {
+                        if (fallbackStarted) return;
+                        fallbackStarted = true;
+                        if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
+                        console.warn(`[Module] ${reason}, racing jsDelivr fallback...`);
+                        loadFirebaseFromCDN(CDN_FALLBACK, true).then(resolve, reject);
+                    };
+                    fallbackTimer = setTimeout(() => startFallback('Primary CDN slow (>2.5s)'), 2500);
+                    primaryPromise.catch(() => startFallback('Primary CDN failed'));
+                });
+                primaryPromise.then(() => { if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; } }, () => {});
+                fb = await Promise.any([primaryPromise, fallbackPromise]);
+                if (fallbackTimer) clearTimeout(fallbackTimer);
+                console.log('[Module] Firebase loaded successfully');
+            } catch (aggErr) {
+                console.error('[Module] Both CDNs failed:', aggErr);
+                throw (aggErr && aggErr.errors && aggErr.errors[0]) || aggErr;
             }
             ({ initializeApp } = fb.app);
             ({ getDatabase, ref, onValue, onChildAdded, off, set, push, update, remove, onDisconnect, query, orderByChild, orderByKey, equalTo, limitToLast, startAt, endAt, endBefore, get } = fb.database);
@@ -78035,20 +78045,21 @@ async function openNewGroupModal() {
     </div>
 
 
-    <script src="js/mobile-app.js"></script>
-    <script src="js/shoot-mode.js?v=2"></script>
-    <script src="js/reportingEngine.js"></script>
-    <script src="js/reportingModules.js"></script>
-    <script src="employee-dashboard.js"></script>
-    <script src="employee-client-timing-report.js"></script>
-    <script src="js/sales-hub.js"></script>
-    <script src="js/push-notifications.js"></script>
-    <script src="js/oneReportEngine.js"></script>
-    <script src="js/myMonthlyReport.js"></script>
-    <script src="js/oneReport.js"></script>
-    <script src="js/dashboard-redesign.js"></script>
+    <script defer src="js/mobile-app.js"></script>
+    <script defer src="js/shoot-mode.js?v=2"></script>
+    <script defer src="js/reportingEngine.js"></script>
+    <script defer src="js/reportingModules.js"></script>
+    <script defer src="employee-dashboard.js"></script>
+    <script defer src="employee-client-timing-report.js"></script>
+    <script defer src="js/sales-hub.js"></script>
+    <script defer src="js/push-notifications.js"></script>
+    <script defer src="js/oneReportEngine.js"></script>
+    <script defer src="js/myMonthlyReport.js"></script>
+    <script defer src="js/oneReport.js"></script>
+    <script defer src="js/dashboard-redesign.js"></script>
     <script defer src="js/december-snow.js?v=2"></script>
     <script defer src="js/desk-pet.js"></script>
+    <script defer src="js/app-updater.js"></script>
 
 
     <!-- Check-in gate: shown when logged in but not checked in -->
