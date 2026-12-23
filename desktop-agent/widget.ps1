@@ -212,8 +212,5 @@ function New-OneDeskWidget {
     $timer.Add_Tick($refresh)
     $timer.Start()
     $window.Show()
-    return [pscustomobject]@{
-        Window = $window
-        Stop = { $timer.Stop(); $window.Close() }.GetNewClosure()
-    }
+    return $window
 }
