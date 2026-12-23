@@ -7519,24 +7519,26 @@
                         </div>
                     </div>
 
-                    <!-- Main Layout: Systems List + Details -->
-                    <div class="grid grid-cols-1 xl:grid-cols-[280px_1fr] gap-6 items-start">
-                        <!-- Systems Sidebar -->
-                        <div class="bg-white rounded-3xl shadow-xl border border-slate-100 overflow-hidden">
-                            <div class="px-5 py-4 border-b border-slate-100">
-                                <h4 class="text-xs font-black text-slate-900">Systems</h4>
-                                <p class="text-[9px] text-slate-400 font-bold uppercase tracking-widest mt-0.5">
-                                    Click to
-                                    view details</p>
+                    <!-- Main Layout: Horizontal Systems Strip + Full-Width Details -->
+                    <div class="space-y-5 min-w-0 w-full">
+                        <!-- Systems Horizontal Selector -->
+                        <div class="bg-white rounded-3xl shadow-xl border border-slate-100 p-4 min-w-0 overflow-hidden">
+                            <div class="flex items-center justify-between mb-3 px-1 gap-2 flex-wrap">
+                                <div>
+                                    <h4 class="text-xs font-black text-slate-900">Systems</h4>
+                                    <p class="text-[9px] text-slate-400 font-bold uppercase tracking-widest mt-0.5">
+                                        Select a user system to view storage details</p>
+                                </div>
+                                <span class="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Scroll horizontally to see all &rarr;</span>
                             </div>
-                            <div id="fm-systems-list" class="divide-y divide-slate-50 max-h-[500px] overflow-y-auto">
-                                <p class="text-xs text-slate-400 italic text-center py-8">No
+                            <div id="fm-systems-list" class="flex gap-2.5 overflow-x-auto pb-2 custom-scrollbar">
+                                <p class="text-xs text-slate-400 italic text-center py-4 w-full">No
                                     systems added yet.</p>
                             </div>
                         </div>
 
                         <!-- System Detail Panel -->
-                        <div id="fm-detail-panel" class="space-y-5">
+                        <div id="fm-detail-panel" class="space-y-5 min-w-0 w-full">
                             <!-- Empty state -->
                             <div id="fm-detail-empty"
                                 class="bg-white rounded-3xl p-12 shadow-xl border border-slate-100 text-center">
@@ -7548,8 +7550,8 @@
 
                             <!-- System Info Card -->
                             <div id="fm-system-info"
-                                class="hidden bg-white rounded-3xl p-6 shadow-xl border border-slate-100">
-                                <div class="flex items-start justify-between mb-4">
+                                class="hidden bg-white rounded-3xl p-6 shadow-xl border border-slate-100 min-w-0 overflow-hidden">
+                                <div class="flex items-start justify-between mb-4 flex-wrap gap-3">
                                     <div>
                                         <div class="flex items-center gap-2">
                                             <h4 id="fm-sys-name" class="text-base font-black text-slate-900"></h4>
@@ -7605,14 +7607,14 @@
                                 <div>
                                     <p class="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-3">
                                         Drive Usage</p>
-                                    <div id="fm-drives-list" class="space-y-3"></div>
+                                    <div id="fm-drives-list" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
                                 </div>
                             </div>
 
                             <!-- Drive Detail Table -->
                             <div id="fm-drive-detail"
-                                class="hidden bg-white rounded-3xl shadow-xl border border-slate-100 overflow-hidden">
-                                <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+                                class="hidden bg-white rounded-3xl shadow-xl border border-slate-100 overflow-hidden min-w-0 w-full">
+                                <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between flex-wrap gap-3">
                                     <div>
                                         <h4 id="fm-drive-title" class="text-sm font-black text-slate-900"></h4>
                                         <p id="fm-drive-subtitle"
@@ -7631,8 +7633,8 @@
                                 <div id="fm-drive-stats" class="grid grid-cols-3 gap-4 p-5 border-b border-slate-50">
                                 </div>
                                 <!-- Folder Table -->
-                                <div class="overflow-x-auto">
-                                    <table class="w-full text-xs">
+                                <div class="w-full overflow-x-auto custom-scrollbar">
+                                    <table class="w-full min-w-[780px] text-xs">
                                         <thead class="bg-slate-50 border-b border-slate-100">
                                             <tr>
                                                 <th
@@ -72260,7 +72262,7 @@ async function openNewGroupModal() {
                 let entries = Object.entries(fmSystems);
                 if (filter) entries = entries.filter(([id, s]) => fmSystemMatchesSearch(id, s, filter));
                 if (!entries.length) {
-                    el.innerHTML = `<p class="text-xs text-slate-400 italic text-center py-8 px-4">No systems found.</p>`;
+                    el.innerHTML = `<p class="text-xs text-slate-400 italic text-center py-4 w-full">No systems found.</p>`;
                     return;
                 }
                 el.innerHTML = entries.map(([id, sys]) => {
@@ -72269,15 +72271,28 @@ async function openNewGroupModal() {
                     const usedGb = drives.reduce((s, d) => s + Number(d.used || 0), 0);
                     const pct = totalGb > 0 ? Math.round(usedGb / totalGb * 100) : 0;
                     const active = id === fmSelectedSystemId;
+                    const dotColor = pct >= 80 ? 'bg-rose-500' : pct >= 60 ? 'bg-amber-400' : 'bg-emerald-400';
+                    const barColor = pct >= 80 ? 'bg-rose-500' : pct >= 60 ? 'bg-amber-400' : 'bg-emerald-500';
+                    const autoBadge = sys.autoSynced
+                        ? `<span class="text-[8px] font-black uppercase px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 shrink-0">Auto</span>`
+                        : '';
                     return `
                     <button onclick="fmSelectSystem('${id}')"
-                        class="w-full text-left px-4 py-3.5 flex items-center gap-3 transition-all ${active ? 'bg-indigo-50 border-l-4 border-indigo-500' : 'hover:bg-slate-50 border-l-4 border-transparent'}">
-                        <span class="w-2 h-2 rounded-full flex-shrink-0 ${pct >= 80 ? 'bg-rose-500' : pct >= 60 ? 'bg-amber-400' : 'bg-emerald-400'}"></span>
-                        <div class="flex-1 min-w-0">
-                            <p class="text-xs font-black text-slate-900 truncate">${escapeHtml(sys.name || id)}</p>
-                            <p class="text-[9px] text-slate-400 font-bold">${fmFmtBytes(totalGb)} · ${drives.length} drive${drives.length !== 1 ? 's' : ''}</p>
+                        class="shrink-0 min-w-[178px] max-w-[220px] text-left px-3.5 py-2.5 rounded-2xl border transition-all cursor-pointer ${active ? 'bg-indigo-50 border-indigo-500 ring-2 ring-indigo-500/20' : 'bg-slate-50/70 border-slate-200/70 hover:border-indigo-300 hover:bg-slate-50'}">
+                        <div class="flex items-center justify-between gap-2 mb-1">
+                            <div class="flex items-center gap-1.5 min-w-0">
+                                <span class="w-2 h-2 rounded-full shrink-0 ${dotColor}"></span>
+                                <p class="text-xs font-black text-slate-900 truncate">${escapeHtml(sys.name || id)}</p>
+                            </div>
+                            ${autoBadge}
                         </div>
-                        <span class="text-[9px] font-black ${pct >= 80 ? 'text-rose-600' : 'text-slate-400'}">${pct}%</span>
+                        <div class="flex items-center justify-between gap-2 text-[9px] font-bold text-slate-400 mb-1.5">
+                            <span class="truncate">${fmFmtBytes(totalGb)} · ${drives.length} drive${drives.length !== 1 ? 's' : ''}</span>
+                            <span class="font-black shrink-0 ${pct >= 80 ? 'text-rose-500' : 'text-slate-500'}">${pct}%</span>
+                        </div>
+                        <div class="h-1.5 bg-slate-200/70 rounded-full overflow-hidden">
+                            <div class="${barColor} h-full rounded-full" style="width:${Math.min(pct, 100)}%"></div>
+                        </div>
                     </button>`;
                 }).join('');
             }
@@ -72430,7 +72445,7 @@ async function openNewGroupModal() {
                             ? '<span class="text-[9px] font-bold text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded-full ml-1.5">Size only</span>'
                             : '';
                         return `
-                        <div class="cursor-pointer hover:bg-slate-50 -mx-2 px-2 py-2 rounded-xl transition-all" onclick="fmSelectDrive('${encodeURIComponent(id)}','${encodeURIComponent(label)}')">
+                        <div class="cursor-pointer bg-slate-50/70 hover:bg-slate-50 border border-slate-100 px-4 py-3 rounded-2xl transition-all" onclick="fmSelectDrive('${encodeURIComponent(id)}','${encodeURIComponent(label)}')">
                             <div class="flex items-center justify-between mb-1.5">
                                 <span class="text-xs font-black text-slate-800">${escapeHtml(label)}${sizeOnlyBadge}</span>
                                 <div class="flex items-center gap-3 text-[10px] font-bold text-slate-500">
@@ -72515,9 +72530,9 @@ async function openNewGroupModal() {
                             <td class="px-4 py-3 text-xs font-bold text-slate-700">${Number(f.count || 0)}</td>
                             <td class="px-4 py-3 text-[10px] font-bold text-slate-500">${escapeHtml(f.fileType || 'Mixed')}</td>
                             <td class="px-4 py-3 text-[10px] text-slate-500">${escapeHtml(f.dateRange || '—')}</td>
-                            <td class="px-4 py-3 text-[10px] text-slate-500">${escapeHtml(f.notes || '—')}</td>
-                            <td class="px-4 py-3">
-                                <div class="flex items-center gap-1.5 flex-wrap">
+                            <td class="px-4 py-3 text-[10px] text-slate-500 max-w-[200px] truncate" title="${escapeHtml(f.notes || '')}">${escapeHtml(f.notes || '—')}</td>
+                            <td class="px-4 py-3 whitespace-nowrap">
+                                <div class="flex items-center gap-1.5 flex-nowrap">
                                     <button onclick="fmAddSubFolder('${encodeURIComponent(systemId)}','${encodeURIComponent(driveLabel)}',${idx})"
                                         class="text-[9px] font-bold text-amber-600 hover:text-amber-700 bg-amber-50 hover:bg-amber-100 px-2 py-1 rounded-lg transition-all flex items-center gap-1 cursor-pointer" title="Add Sub-Folder">
                                         <iconify-icon icon="solar:folder-add-bold" width="11"></iconify-icon>+ Sub
@@ -72557,9 +72572,9 @@ async function openNewGroupModal() {
                                 <td class="px-4 py-2.5 text-xs font-bold text-slate-700">${Number(sub.count || 0)}</td>
                                 <td class="px-4 py-2.5 text-[10px] text-slate-500">${escapeHtml(sub.fileType || 'Mixed')}</td>
                                 <td class="px-4 py-2.5 text-[10px] text-slate-400">—</td>
-                                <td class="px-4 py-2.5 text-[10px] text-slate-500">${escapeHtml(sub.notes || '—')}</td>
-                                <td class="px-4 py-2.5">
-                                    <div class="flex items-center gap-1.5">
+                                <td class="px-4 py-2.5 text-[10px] text-slate-500 max-w-[200px] truncate" title="${escapeHtml(sub.notes || '')}">${escapeHtml(sub.notes || '—')}</td>
+                                <td class="px-4 py-2.5 whitespace-nowrap">
+                                    <div class="flex items-center gap-1.5 flex-nowrap">
                                         <button onclick="fmAddSubFolder('${encodeURIComponent(systemId)}','${encodeURIComponent(driveLabel)}',${idx},${sIdx})"
                                             class="text-[9px] font-bold text-indigo-600 hover:text-indigo-700 bg-white hover:bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100 transition-all cursor-pointer">
                                             Edit
