@@ -84,17 +84,23 @@
         } else {
             document.documentElement.classList.add('dark');
         }
-        // Light Mode Wallpaper Loader
+        // Light & Dark Mode Wallpaper Loader
         (function () {
             try {
-                const raw = localStorage.getItem('onedesk_light_wallpaper');
-                if (!raw) return;
-                const wp = JSON.parse(raw);
-                if (wp && wp.value) {
-                    const bgVal = wp.type === 'image' ? 'url("' + wp.value.replace(/"/g, '\\"') + '")' : wp.value;
-                    document.documentElement.style.setProperty('--onedesk-light-wallpaper', bgVal);
-                    document.documentElement.classList.add('has-light-wallpaper');
-                }
+                const loadWp = function (storageKey, cssVar, fadeVar, defaultFade, cls) {
+                    const raw = localStorage.getItem(storageKey);
+                    if (!raw) return;
+                    const wp = JSON.parse(raw);
+                    if (wp && wp.value) {
+                        const bgVal = wp.type === 'image' ? 'url("' + wp.value.replace(/"/g, '\\"') + '")' : wp.value;
+                        const fade = (typeof wp.fade === 'number' && !isNaN(wp.fade)) ? wp.fade : defaultFade;
+                        document.documentElement.style.setProperty(cssVar, bgVal);
+                        document.documentElement.style.setProperty(fadeVar, String(fade));
+                        document.documentElement.classList.add(cls);
+                    }
+                };
+                loadWp('onedesk_light_wallpaper', '--onedesk-light-wallpaper', '--onedesk-light-wallpaper-fade', 0.65, 'has-light-wallpaper');
+                loadWp('onedesk_dark_wallpaper', '--onedesk-dark-wallpaper', '--onedesk-dark-wallpaper-fade', 0.72, 'has-dark-wallpaper');
             } catch (e) { }
         })();
     </script>
@@ -105,6 +111,26 @@
             background-position: center center !important;
             background-attachment: fixed !important;
             background-repeat: no-repeat !important;
+        }
+        html.has-light-wallpaper:not(.dark) #content-area {
+            background-color: rgba(248, 250, 252, var(--onedesk-light-wallpaper-fade, 0.65)) !important;
+        }
+        html.has-light-wallpaper:not(.dark) .glass-header {
+            background-color: rgba(255, 255, 255, 0.78) !important;
+            backdrop-filter: blur(14px) saturate(140%) !important;
+        }
+        html.has-dark-wallpaper.dark body {
+            background: var(--onedesk-dark-wallpaper) !important;
+            background-size: cover !important;
+            background-position: center center !important;
+            background-attachment: fixed !important;
+            background-repeat: no-repeat !important;
+        }
+        html.has-dark-wallpaper.dark body::before {
+            background: none !important;
+        }
+        html.has-dark-wallpaper.dark #content-area {
+            background-color: rgba(12, 7, 16, var(--onedesk-dark-wallpaper-fade, 0.72)) !important;
         }
     </style>
     <script defer src="https://code.iconify.design/iconify-icon/1.0.7/iconify-icon.min.js"></script>
@@ -13707,28 +13733,42 @@
                         </button>
                     </div>
 
-                    <!-- Light Mode Wallpaper -->
+                    <!-- Workspace Wallpaper (Light & Dark Mode) -->
                     <div class="pt-4 mt-4 border-t border-slate-200 space-y-3">
-                        <div class="flex items-center justify-between gap-3">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
                             <div>
-                                <p class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-0.5">Light Mode Wallpaper</p>
-                                <p class="text-xs text-slate-600 leading-relaxed">Set a custom picture, solid color, or gradient for light mode.</p>
+                                <p class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-0.5">Workspace Wallpaper</p>
+                                <p class="text-xs text-slate-600 leading-relaxed">Customize Light Mode and Dark Mode backgrounds with a picture, color, or gradient.</p>
                             </div>
-                            <button type="button" onclick="resetLightWallpaper()"
-                                class="px-2.5 py-1.5 text-[11px] font-bold bg-white hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 border border-slate-200 text-slate-600 rounded-lg transition-all cursor-pointer shrink-0">
-                                Reset
-                            </button>
+                            <div class="flex items-center gap-2 shrink-0">
+                                <div class="inline-flex rounded-lg bg-slate-200/70 p-0.5">
+                                    <button type="button" id="cfg-wp-tab-light" onclick="switchWallpaperModeTab('light')"
+                                        class="px-2.5 py-1 text-[11px] font-bold rounded-md transition-all cursor-pointer bg-white text-slate-800 shadow-xs">
+                                        ☀️ Light
+                                    </button>
+                                    <button type="button" id="cfg-wp-tab-dark" onclick="switchWallpaperModeTab('dark')"
+                                        class="px-2.5 py-1 text-[11px] font-bold rounded-md transition-all cursor-pointer text-slate-600 hover:text-slate-800">
+                                        🌙 Dark
+                                    </button>
+                                </div>
+                                <button type="button" onclick="resetActiveWallpaper()"
+                                    class="px-2.5 py-1.5 text-[11px] font-bold bg-white hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 border border-slate-200 text-slate-600 rounded-lg transition-all cursor-pointer">
+                                    Reset
+                                </button>
+                            </div>
                         </div>
 
                         <!-- Current Preview -->
                         <div class="flex items-center gap-3 bg-white p-2.5 rounded-xl border border-slate-200">
                             <div id="cfg-wallpaper-preview"
-                                class="w-14 h-10 rounded-lg border border-slate-200 bg-slate-50 shrink-0 bg-cover bg-center"></div>
+                                class="w-14 h-10 rounded-lg border border-slate-200 bg-slate-50 shrink-0 bg-cover bg-center relative overflow-hidden">
+                                <div id="cfg-wallpaper-preview-fade" class="absolute inset-0 pointer-events-none"></div>
+                            </div>
                             <div class="min-w-0 flex-1">
                                 <p id="cfg-wallpaper-label" class="text-xs font-bold text-slate-700 truncate">Default Light Background</p>
-                                <p class="text-[10px] text-slate-400">Active when Light Mode is enabled</p>
+                                <p id="cfg-wallpaper-sublabel" class="text-[10px] text-slate-400">Active when Light Mode is enabled</p>
                             </div>
-                            <input type="file" id="cfg-wallpaper-file" accept="image/*" class="hidden" onchange="handleLightWallpaperUpload(event)">
+                            <input type="file" id="cfg-wallpaper-file" accept="image/*" class="hidden" onchange="handleWallpaperUpload(event)">
                             <button type="button" onclick="document.getElementById('cfg-wallpaper-file').click()"
                                 class="px-3 py-1.5 text-[11px] font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg shadow-sm transition-all flex items-center gap-1.5 cursor-pointer shrink-0">
                                 <iconify-icon icon="solar:gallery-add-bold" width="14"></iconify-icon>
@@ -13736,35 +13776,32 @@
                             </button>
                         </div>
 
+                        <!-- Overlay Fade Slider (for Text Clarity) -->
+                        <div class="flex items-center gap-3 bg-white px-3 py-2 rounded-xl border border-slate-200">
+                            <span class="text-[11px] font-bold text-slate-600 shrink-0">Overlay Fade</span>
+                            <input type="range" id="cfg-wallpaper-fade" min="0" max="90" step="5" value="65"
+                                oninput="setActiveWallpaperFade(this.value)"
+                                class="flex-1 accent-indigo-600 cursor-pointer">
+                            <span id="cfg-wallpaper-fade-val" class="text-[11px] font-mono font-bold text-slate-600 w-9 text-right">65%</span>
+                        </div>
+
                         <!-- Solid Colors -->
                         <div>
                             <p class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">Solid Color</p>
                             <div class="flex flex-wrap items-center gap-2">
                                 <label class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white border border-slate-200 rounded-lg cursor-pointer hover:border-indigo-300 transition-all" title="Pick any custom color">
-                                    <input type="color" id="cfg-wallpaper-color" value="#f8fafc" oninput="setLightWallpaperColor(this.value)"
+                                    <input type="color" id="cfg-wallpaper-color" value="#f8fafc" oninput="setActiveWallpaperColor(this.value)"
                                         class="w-5 h-5 rounded cursor-pointer border-0 bg-transparent p-0">
                                     <span class="text-[11px] font-semibold text-slate-600">Custom</span>
                                 </label>
-                                <button type="button" onclick="setLightWallpaperColor('#f8fafc')" class="w-7 h-7 rounded-lg border border-slate-300 cursor-pointer hover:scale-110 transition-transform" style="background:#f8fafc" title="Soft Slate"></button>
-                                <button type="button" onclick="setLightWallpaperColor('#fefce8')" class="w-7 h-7 rounded-lg border border-amber-200 cursor-pointer hover:scale-110 transition-transform" style="background:#fefce8" title="Warm Cream"></button>
-                                <button type="button" onclick="setLightWallpaperColor('#ecfdf5')" class="w-7 h-7 rounded-lg border border-emerald-200 cursor-pointer hover:scale-110 transition-transform" style="background:#ecfdf5" title="Mint Mist"></button>
-                                <button type="button" onclick="setLightWallpaperColor('#eff6ff')" class="w-7 h-7 rounded-lg border border-blue-200 cursor-pointer hover:scale-110 transition-transform" style="background:#eff6ff" title="Sky Tint"></button>
-                                <button type="button" onclick="setLightWallpaperColor('#f5f3ff')" class="w-7 h-7 rounded-lg border border-violet-200 cursor-pointer hover:scale-110 transition-transform" style="background:#f5f3ff" title="Lavender"></button>
-                                <button type="button" onclick="setLightWallpaperColor('#fff1f2')" class="w-7 h-7 rounded-lg border border-rose-200 cursor-pointer hover:scale-110 transition-transform" style="background:#fff1f2" title="Rose Blush"></button>
+                                <div id="cfg-wp-color-presets" class="flex flex-wrap items-center gap-2"></div>
                             </div>
                         </div>
 
                         <!-- Gradients -->
                         <div>
                             <p class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">Gradient</p>
-                            <div class="flex flex-wrap items-center gap-2 mb-2">
-                                <button type="button" onclick="setLightWallpaperGradient('linear-gradient(135deg, #e0e7ff 0%, #fce7f3 100%)', 'Indigo Dawn')" class="w-9 h-7 rounded-lg border border-slate-200 cursor-pointer hover:scale-105 transition-transform" style="background:linear-gradient(135deg, #e0e7ff 0%, #fce7f3 100%)" title="Indigo Dawn"></button>
-                                <button type="button" onclick="setLightWallpaperGradient('linear-gradient(135deg, #dbeafe 0%, #d1fae5 100%)', 'Ocean Mint')" class="w-9 h-7 rounded-lg border border-slate-200 cursor-pointer hover:scale-105 transition-transform" style="background:linear-gradient(135deg, #dbeafe 0%, #d1fae5 100%)" title="Ocean Mint"></button>
-                                <button type="button" onclick="setLightWallpaperGradient('linear-gradient(135deg, #fef3c7 0%, #ffe4e6 100%)', 'Peach Sunrise')" class="w-9 h-7 rounded-lg border border-slate-200 cursor-pointer hover:scale-105 transition-transform" style="background:linear-gradient(135deg, #fef3c7 0%, #ffe4e6 100%)" title="Peach Sunrise"></button>
-                                <button type="button" onclick="setLightWallpaperGradient('linear-gradient(135deg, #f3e8ff 0%, #e0f2fe 100%)', 'Lavender Sky')" class="w-9 h-7 rounded-lg border border-slate-200 cursor-pointer hover:scale-105 transition-transform" style="background:linear-gradient(135deg, #f3e8ff 0%, #e0f2fe 100%)" title="Lavender Sky"></button>
-                                <button type="button" onclick="setLightWallpaperGradient('linear-gradient(135deg, #ecfccb 0%, #ccfbf1 100%)', 'Spring Leaf')" class="w-9 h-7 rounded-lg border border-slate-200 cursor-pointer hover:scale-105 transition-transform" style="background:linear-gradient(135deg, #ecfccb 0%, #ccfbf1 100%)" title="Spring Leaf"></button>
-                                <button type="button" onclick="setLightWallpaperGradient('linear-gradient(135deg, #f1f5f9 0%, #e2e8f0 50%, #ede9fe 100%)', 'Silver Silk')" class="w-9 h-7 rounded-lg border border-slate-200 cursor-pointer hover:scale-105 transition-transform" style="background:linear-gradient(135deg, #f1f5f9 0%, #e2e8f0 50%, #ede9fe 100%)" title="Silver Silk"></button>
-                            </div>
+                            <div id="cfg-wp-gradient-presets" class="flex flex-wrap items-center gap-2 mb-2"></div>
                             <div class="flex flex-wrap items-center gap-2 bg-white p-2 rounded-xl border border-slate-200">
                                 <span class="text-[11px] font-semibold text-slate-500">Custom:</span>
                                 <input type="color" id="cfg-wp-grad-1" value="#e0e7ff" class="w-6 h-6 rounded cursor-pointer border-0 bg-transparent p-0" title="Start Color">
@@ -13776,7 +13813,7 @@
                                     <option value="180deg">Vertical</option>
                                     <option value="45deg">Upward</option>
                                 </select>
-                                <button type="button" onclick="applyCustomLightGradient()"
+                                <button type="button" onclick="applyCustomWallpaperGradient()"
                                     class="ml-auto px-2.5 py-1 text-[11px] font-bold bg-slate-800 hover:bg-slate-900 text-white rounded-lg transition-all cursor-pointer">
                                     Apply
                                 </button>
@@ -23188,7 +23225,9 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 renderChatBubbleToggle();
                 if (typeof renderWaterWidgetToggle === 'function') renderWaterWidgetToggle();
                 if (typeof renderSnowEffectToggle === 'function') renderSnowEffectToggle();
-                if (typeof syncLightWallpaperUI === 'function') syncLightWallpaperUI();
+                if (typeof switchWallpaperModeTab === 'function') {
+                    switchWallpaperModeTab(document.documentElement.classList.contains('dark') ? 'dark' : 'light');
+                }
                 const shiftEl = document.getElementById('setting-shift');
                 if (shiftEl) shiftEl.value = localStorage.getItem('worksync_shift') || '18:00';
                 if (adminOnly) renderJiraProjectMappingsSettings();
@@ -74839,78 +74878,212 @@ async function openNewGroupModal() {
             }
         }
 
-        // ── Light Mode Wallpaper Helpers ────────────────────────────────────────────
-        function applyLightWallpaper(wp) {
-            if (wp && wp.value) {
-                var bgVal = wp.type === 'image' ? 'url("' + wp.value.replace(/"/g, '\\"') + '")' : wp.value;
-                document.documentElement.style.setProperty('--onedesk-light-wallpaper', bgVal);
-                document.documentElement.classList.add('has-light-wallpaper');
-            } else {
-                document.documentElement.style.removeProperty('--onedesk-light-wallpaper');
-                document.documentElement.classList.remove('has-light-wallpaper');
+        // ── Workspace Wallpaper Helpers (Light & Dark Mode) ─────────────────────────
+        var _activeWallpaperTab = 'light';
+        var _WP_CONFIG = {
+            light: {
+                storageKey: 'onedesk_light_wallpaper',
+                cssVar: '--onedesk-light-wallpaper',
+                fadeVar: '--onedesk-light-wallpaper-fade',
+                cls: 'has-light-wallpaper',
+                defaultFade: 0.65,
+                defaultBg: '#f8fafc',
+                fadeRgb: '248, 250, 252',
+                defaultLabel: 'Default Light Background',
+                sublabel: 'Active when Light Mode is enabled',
+                colors: [
+                    ['#f8fafc', 'Soft Slate'], ['#fefce8', 'Warm Cream'], ['#ecfdf5', 'Mint Mist'],
+                    ['#eff6ff', 'Sky Tint'], ['#f5f3ff', 'Lavender'], ['#fff1f2', 'Rose Blush']
+                ],
+                gradients: [
+                    ['linear-gradient(135deg, #e0e7ff 0%, #fce7f3 100%)', 'Indigo Dawn'],
+                    ['linear-gradient(135deg, #dbeafe 0%, #d1fae5 100%)', 'Ocean Mint'],
+                    ['linear-gradient(135deg, #fef3c7 0%, #ffe4e6 100%)', 'Peach Sunrise'],
+                    ['linear-gradient(135deg, #f3e8ff 0%, #e0f2fe 100%)', 'Lavender Sky'],
+                    ['linear-gradient(135deg, #ecfccb 0%, #ccfbf1 100%)', 'Spring Leaf'],
+                    ['linear-gradient(135deg, #f1f5f9 0%, #e2e8f0 50%, #ede9fe 100%)', 'Silver Silk']
+                ]
+            },
+            dark: {
+                storageKey: 'onedesk_dark_wallpaper',
+                cssVar: '--onedesk-dark-wallpaper',
+                fadeVar: '--onedesk-dark-wallpaper-fade',
+                cls: 'has-dark-wallpaper',
+                defaultFade: 0.72,
+                defaultBg: '#0c0710',
+                fadeRgb: '12, 7, 16',
+                defaultLabel: 'Default Dark Background',
+                sublabel: 'Active when Dark Mode is enabled',
+                colors: [
+                    ['#0c0710', 'Midnight'], ['#0f172a', 'Deep Slate'], ['#0a192f', 'Navy Night'],
+                    ['#062019', 'Forest Dark'], ['#1e1029', 'Plum Velvet'], ['#1c1917', 'Warm Charcoal']
+                ],
+                gradients: [
+                    ['linear-gradient(135deg, #0f172a 0%, #312e81 100%)', 'Cosmic Indigo'],
+                    ['linear-gradient(135deg, #090d16 0%, #0f3d3e 100%)', 'Aurora Teal'],
+                    ['linear-gradient(135deg, #1a0b2e 0%, #4c1d95 100%)', 'Nebula Purple'],
+                    ['linear-gradient(135deg, #111827 0%, #3f1d38 100%)', 'Crimson Dusk'],
+                    ['linear-gradient(135deg, #0c1424 0%, #1e3a5f 100%)', 'Deep Ocean'],
+                    ['linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #0f292e 100%)', 'Obsidian Mist']
+                ]
             }
-            syncLightWallpaperUI();
+        };
+
+        function getWallpaperData(mode) {
+            try {
+                var raw = localStorage.getItem(_WP_CONFIG[mode].storageKey);
+                return raw ? JSON.parse(raw) : null;
+            } catch (e) { return null; }
         }
 
-        function saveLightWallpaper(wp) {
+        function applyWallpaperForMode(mode, wp) {
+            var cfg = _WP_CONFIG[mode];
+            if (wp && wp.value) {
+                var bgVal = wp.type === 'image' ? 'url("' + wp.value.replace(/"/g, '\\"') + '")' : wp.value;
+                var fade = (typeof wp.fade === 'number' && !isNaN(wp.fade)) ? wp.fade : cfg.defaultFade;
+                document.documentElement.style.setProperty(cfg.cssVar, bgVal);
+                document.documentElement.style.setProperty(cfg.fadeVar, String(fade));
+                document.documentElement.classList.add(cfg.cls);
+            } else {
+                document.documentElement.style.removeProperty(cfg.cssVar);
+                document.documentElement.style.removeProperty(cfg.fadeVar);
+                document.documentElement.classList.remove(cfg.cls);
+            }
+            if (mode === _activeWallpaperTab) syncWallpaperUI();
+        }
+
+        function saveWallpaperForMode(mode, wp) {
+            var cfg = _WP_CONFIG[mode];
             try {
                 if (wp && wp.value) {
-                    localStorage.setItem('onedesk_light_wallpaper', JSON.stringify(wp));
+                    if (typeof wp.fade !== 'number' || isNaN(wp.fade)) {
+                        var existing = getWallpaperData(mode);
+                        wp.fade = (existing && typeof existing.fade === 'number') ? existing.fade : cfg.defaultFade;
+                    }
+                    localStorage.setItem(cfg.storageKey, JSON.stringify(wp));
                 } else {
-                    localStorage.removeItem('onedesk_light_wallpaper');
+                    localStorage.removeItem(cfg.storageKey);
                 }
-                applyLightWallpaper(wp);
+                applyWallpaperForMode(mode, wp);
             } catch (e) {
                 if (typeof toast === 'function') toast('Image is too large to save locally. Try a smaller picture.', 'error');
             }
         }
 
-        function syncLightWallpaperUI() {
-            var preview = document.getElementById('cfg-wallpaper-preview');
-            var label = document.getElementById('cfg-wallpaper-label');
-            var colorInput = document.getElementById('cfg-wallpaper-color');
-            if (!preview || !label) return;
-            try {
-                var raw = localStorage.getItem('onedesk_light_wallpaper');
-                var wp = raw ? JSON.parse(raw) : null;
-                if (wp && wp.value) {
-                    preview.style.background = wp.type === 'image' ? 'url("' + wp.value.replace(/"/g, '\\"') + '") center/cover no-repeat' : wp.value;
-                    label.textContent = wp.label || (wp.type === 'image' ? 'Custom Uploaded Picture' : wp.type === 'gradient' ? 'Custom Gradient' : 'Solid Color (' + wp.value + ')');
-                    if (wp.type === 'color' && colorInput && /^#[0-9a-fA-F]{6}$/.test(wp.value)) {
-                        colorInput.value = wp.value;
-                    }
-                } else {
-                    preview.style.background = '#f8fafc';
-                    label.textContent = 'Default Light Background';
-                }
-            } catch (e) {
-                preview.style.background = '#f8fafc';
-                label.textContent = 'Default Light Background';
+        function switchWallpaperModeTab(mode) {
+            _activeWallpaperTab = mode === 'dark' ? 'dark' : 'light';
+            var lightBtn = document.getElementById('cfg-wp-tab-light');
+            var darkBtn = document.getElementById('cfg-wp-tab-dark');
+            if (lightBtn && darkBtn) {
+                var activeCls = 'px-2.5 py-1 text-[11px] font-bold rounded-md transition-all cursor-pointer bg-white text-slate-800 shadow-xs';
+                var idleCls = 'px-2.5 py-1 text-[11px] font-bold rounded-md transition-all cursor-pointer text-slate-600 hover:text-slate-800';
+                lightBtn.className = _activeWallpaperTab === 'light' ? activeCls : idleCls;
+                darkBtn.className = _activeWallpaperTab === 'dark' ? activeCls : idleCls;
+            }
+            renderWallpaperPresets();
+            syncWallpaperUI();
+        }
+
+        function renderWallpaperPresets() {
+            var cfg = _WP_CONFIG[_activeWallpaperTab];
+            var colorWrap = document.getElementById('cfg-wp-color-presets');
+            var gradWrap = document.getElementById('cfg-wp-gradient-presets');
+            if (colorWrap) {
+                colorWrap.innerHTML = cfg.colors.map(function (c) {
+                    return '<button type="button" onclick="setActiveWallpaperColor(\'' + c[0] + '\')" class="w-7 h-7 rounded-lg border border-slate-300 cursor-pointer hover:scale-110 transition-transform" style="background:' + c[0] + '" title="' + c[1] + '"></button>';
+                }).join('');
+            }
+            if (gradWrap) {
+                gradWrap.innerHTML = cfg.gradients.map(function (g) {
+                    return '<button type="button" onclick="setActiveWallpaperGradient(\'' + g[0] + '\', \'' + g[1] + '\')" class="w-9 h-7 rounded-lg border border-slate-300 cursor-pointer hover:scale-105 transition-transform" style="background:' + g[0] + '" title="' + g[1] + '"></button>';
+                }).join('');
+            }
+            var g1 = document.getElementById('cfg-wp-grad-1');
+            var g2 = document.getElementById('cfg-wp-grad-2');
+            if (g1 && g2) {
+                g1.value = _activeWallpaperTab === 'dark' ? '#0f172a' : '#e0e7ff';
+                g2.value = _activeWallpaperTab === 'dark' ? '#312e81' : '#fce7f3';
             }
         }
 
-        function setLightWallpaperColor(hex) {
+        function syncWallpaperUI() {
+            var cfg = _WP_CONFIG[_activeWallpaperTab];
+            var preview = document.getElementById('cfg-wallpaper-preview');
+            var previewFade = document.getElementById('cfg-wallpaper-preview-fade');
+            var label = document.getElementById('cfg-wallpaper-label');
+            var sublabel = document.getElementById('cfg-wallpaper-sublabel');
+            var colorInput = document.getElementById('cfg-wallpaper-color');
+            var fadeInput = document.getElementById('cfg-wallpaper-fade');
+            var fadeVal = document.getElementById('cfg-wallpaper-fade-val');
+            if (!preview || !label) return;
+            if (sublabel) sublabel.textContent = cfg.sublabel;
+
+            var wp = getWallpaperData(_activeWallpaperTab);
+            var fade = (wp && typeof wp.fade === 'number' && !isNaN(wp.fade)) ? wp.fade : cfg.defaultFade;
+            var pct = Math.round(fade * 100);
+            if (fadeInput) fadeInput.value = String(pct);
+            if (fadeVal) fadeVal.textContent = pct + '%';
+
+            if (wp && wp.value) {
+                preview.style.background = wp.type === 'image' ? 'url("' + wp.value.replace(/"/g, '\\"') + '") center/cover no-repeat' : wp.value;
+                if (previewFade) previewFade.style.backgroundColor = 'rgba(' + cfg.fadeRgb + ', ' + fade + ')';
+                label.textContent = wp.label || (wp.type === 'image' ? 'Custom Uploaded Picture' : wp.type === 'gradient' ? 'Custom Gradient' : 'Solid Color (' + wp.value + ')');
+                if (wp.type === 'color' && colorInput && /^#[0-9a-fA-F]{6}$/.test(wp.value)) {
+                    colorInput.value = wp.value;
+                }
+            } else {
+                preview.style.background = cfg.defaultBg;
+                if (previewFade) previewFade.style.backgroundColor = 'transparent';
+                label.textContent = cfg.defaultLabel;
+                if (colorInput) colorInput.value = cfg.defaultBg;
+            }
+        }
+
+        function setActiveWallpaperFade(pctStr) {
+            var pct = Math.max(0, Math.min(90, parseInt(pctStr, 10) || 0));
+            var fade = pct / 100;
+            var cfg = _WP_CONFIG[_activeWallpaperTab];
+            var fadeVal = document.getElementById('cfg-wallpaper-fade-val');
+            var previewFade = document.getElementById('cfg-wallpaper-preview-fade');
+            if (fadeVal) fadeVal.textContent = pct + '%';
+            if (previewFade) previewFade.style.backgroundColor = 'rgba(' + cfg.fadeRgb + ', ' + fade + ')';
+            document.documentElement.style.setProperty(cfg.fadeVar, String(fade));
+            var wp = getWallpaperData(_activeWallpaperTab);
+            if (wp && wp.value) {
+                wp.fade = fade;
+                try { localStorage.setItem(cfg.storageKey, JSON.stringify(wp)); } catch (e) { }
+            }
+        }
+
+        function setActiveWallpaperColor(hex) {
             if (!hex) return;
-            saveLightWallpaper({ type: 'color', value: hex, label: 'Solid Color (' + hex.toUpperCase() + ')' });
+            var fadeInput = document.getElementById('cfg-wallpaper-fade');
+            var fade = fadeInput ? (parseInt(fadeInput.value, 10) / 100) : _WP_CONFIG[_activeWallpaperTab].defaultFade;
+            saveWallpaperForMode(_activeWallpaperTab, { type: 'color', value: hex, fade: fade, label: 'Solid Color (' + hex.toUpperCase() + ')' });
         }
 
-        function setLightWallpaperGradient(cssGradient, name) {
+        function setActiveWallpaperGradient(cssGradient, name) {
             if (!cssGradient) return;
-            saveLightWallpaper({ type: 'gradient', value: cssGradient, label: name ? 'Gradient: ' + name : 'Custom Gradient' });
-            if (typeof toast === 'function') toast('Light mode wallpaper updated!', 'success');
+            var fadeInput = document.getElementById('cfg-wallpaper-fade');
+            var fade = fadeInput ? (parseInt(fadeInput.value, 10) / 100) : _WP_CONFIG[_activeWallpaperTab].defaultFade;
+            saveWallpaperForMode(_activeWallpaperTab, { type: 'gradient', value: cssGradient, fade: fade, label: name ? 'Gradient: ' + name : 'Custom Gradient' });
+            if (typeof toast === 'function') toast((_activeWallpaperTab === 'dark' ? 'Dark' : 'Light') + ' mode wallpaper updated!', 'success');
         }
 
-        function applyCustomLightGradient() {
+        function applyCustomWallpaperGradient() {
             var c1 = (document.getElementById('cfg-wp-grad-1') || {}).value || '#e0e7ff';
             var c2 = (document.getElementById('cfg-wp-grad-2') || {}).value || '#fce7f3';
             var angle = (document.getElementById('cfg-wp-grad-angle') || {}).value || '135deg';
             var grad = 'linear-gradient(' + angle + ', ' + c1 + ' 0%, ' + c2 + ' 100%)';
-            setLightWallpaperGradient(grad, 'Custom');
+            setActiveWallpaperGradient(grad, 'Custom');
         }
 
-        function handleLightWallpaperUpload(event) {
+        function handleWallpaperUpload(event) {
             var file = event && event.target && event.target.files && event.target.files[0];
             if (!file) return;
+            var targetMode = _activeWallpaperTab;
+            var fadeInput = document.getElementById('cfg-wallpaper-fade');
+            var fade = fadeInput ? (parseInt(fadeInput.value, 10) / 100) : _WP_CONFIG[targetMode].defaultFade;
             var reader = new FileReader();
             reader.onload = function (e) {
                 var img = new Image();
@@ -74928,8 +75101,8 @@ async function openNewGroupModal() {
                     var ctx = canvas.getContext('2d');
                     ctx.drawImage(img, 0, 0, w, h);
                     var dataUrl = canvas.toDataURL('image/jpeg', 0.82);
-                    saveLightWallpaper({ type: 'image', value: dataUrl, label: file.name || 'Uploaded Picture' });
-                    if (typeof toast === 'function') toast('Light mode picture wallpaper applied!', 'success');
+                    saveWallpaperForMode(targetMode, { type: 'image', value: dataUrl, fade: fade, label: file.name || 'Uploaded Picture' });
+                    if (typeof toast === 'function') toast((targetMode === 'dark' ? 'Dark' : 'Light') + ' mode picture wallpaper applied!', 'success');
                 };
                 img.src = e.target.result;
             };
@@ -74937,17 +75110,18 @@ async function openNewGroupModal() {
             event.target.value = '';
         }
 
-        function resetLightWallpaper() {
-            saveLightWallpaper(null);
-            if (typeof toast === 'function') toast('Light mode wallpaper reset to default.', 'info');
+        function resetActiveWallpaper() {
+            saveWallpaperForMode(_activeWallpaperTab, null);
+            if (typeof toast === 'function') toast((_activeWallpaperTab === 'dark' ? 'Dark' : 'Light') + ' mode wallpaper reset to default.', 'info');
         }
 
-        window.setLightWallpaperColor = setLightWallpaperColor;
-        window.setLightWallpaperGradient = setLightWallpaperGradient;
-        window.applyCustomLightGradient = applyCustomLightGradient;
-        window.handleLightWallpaperUpload = handleLightWallpaperUpload;
-        window.resetLightWallpaper = resetLightWallpaper;
-        window.syncLightWallpaperUI = syncLightWallpaperUI;
+        window.switchWallpaperModeTab = switchWallpaperModeTab;
+        window.setActiveWallpaperFade = setActiveWallpaperFade;
+        window.setActiveWallpaperColor = setActiveWallpaperColor;
+        window.setActiveWallpaperGradient = setActiveWallpaperGradient;
+        window.applyCustomWallpaperGradient = applyCustomWallpaperGradient;
+        window.handleWallpaperUpload = handleWallpaperUpload;
+        window.resetActiveWallpaper = resetActiveWallpaper;
         // Chart.js draws its text on canvas, so CSS cannot recolour it for dark mode
         function applyChartTheme(isDark) {
             if (!window.Chart || !window.Chart.defaults) return;
