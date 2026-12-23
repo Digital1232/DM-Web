@@ -5,7 +5,7 @@ function New-OneDeskWidget {
     $settingsPath = Join-Path $PSScriptRoot 'widget-settings.json'
     $scanStatePath = Join-Path $PSScriptRoot 'storage-scan.json'
     $triggerPath = Join-Path $PSScriptRoot 'storage-scan-trigger.json'
-    $reader = New-Object System.Xml.XmlNodeReader ([xml](Get-Content -LiteralPath (Join-Path $PSScriptRoot 'widget.xaml') -Raw))
+    $reader = New-Object System.Xml.XmlNodeReader ([xml](Get-Content -LiteralPath (Join-Path $PSScriptRoot 'widget.xaml') -Raw -Encoding UTF8))
     try { $window = [Windows.Markup.XamlReader]::Load($reader) } finally { $reader.Close() }
 
     $controls = @{}

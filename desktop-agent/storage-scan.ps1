@@ -286,18 +286,26 @@ function Find-ExistingFileSystemRecord([string]$email, [string]$machine, [string
         $all = Invoke-Db 'GET' 'worksync/file_systems' $null
         if (-not $all -or -not $all.PSObject) { return @{ id = $fallbackId; data = $null } }
 
-        # 1. Exact agent key match
-        if ($all.PSObject.Properties.Name -contains $fallbackId) {
-            return @{ id = $fallbackId; data = $all.$fallbackId }
-        }
-
         $emailLower = $email.ToLowerInvariant().Trim()
         $machineLower = $machine.ToLowerInvariant().Trim()
+        $normIp = ($ip.Trim() -replace '^[\\/]+', '')
 
-        # 2. Match by ownerEmail or machine
+        # 1. Prefer an existing non-agent record matched by normalized IP (handles \\192.168.x.x)
+        if ($normIp) {
+            foreach ($prop in $all.PSObject.Properties) {
+                $rec = $prop.Value
+                if (-not $rec -or $prop.Name -eq $fallbackId) { continue }
+                $recIp = (([string]$rec.ip).Trim() -replace '^[\\/]+', '')
+                if ($recIp -and $recIp -eq $normIp) {
+                    return @{ id = $prop.Name; data = $rec }
+                }
+            }
+        }
+
+        # 2. Match by ownerEmail or machine (prefer non-fallback records first)
         foreach ($prop in $all.PSObject.Properties) {
             $rec = $prop.Value
-            if (-not $rec) { continue }
+            if (-not $rec -or $prop.Name -eq $fallbackId) { continue }
             $recEmail = ([string]$rec.ownerEmail).ToLowerInvariant().Trim()
             $recMachine = ([string]$rec.machine).ToLowerInvariant().Trim()
             if ($recEmail -and $recEmail -eq $emailLower) {
@@ -308,14 +316,9 @@ function Find-ExistingFileSystemRecord([string]$email, [string]$machine, [string
             }
         }
 
-        # 3. Match by IP if configured manually earlier
-        if ($ip) {
-            foreach ($prop in $all.PSObject.Properties) {
-                $rec = $prop.Value
-                if ($rec -and ([string]$rec.ip).Trim() -eq $ip) {
-                    return @{ id = $prop.Name; data = $rec }
-                }
-            }
+        # 3. Exact agent fallback key match
+        if ($all.PSObject.Properties.Name -contains $fallbackId) {
+            return @{ id = $fallbackId; data = $all.$fallbackId }
         }
 
         # 4. Match by email local-part against owner/name
@@ -556,6 +559,12 @@ function Invoke-StorageScan([int64]$requestTs) {
         }
 
         Invoke-Db 'PUT' "worksync/file_systems/$systemId" $payload | Out-Null
+
+        # If we matched an existing non-agent record, remove any stale duplicate agent fallback entry
+        $fallbackId = "agent_${UserKey}_${Machine}"
+        if ($systemId -ne $fallbackId) {
+            try { Invoke-Db 'DELETE' "worksync/file_systems/$fallbackId" $null | Out-Null } catch { }
+        }
 
         $script:StorageLastScanAt = Get-Date
         if ($requestTs -gt $script:StorageLastHandledRequest) {
