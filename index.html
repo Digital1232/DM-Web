@@ -25760,6 +25760,13 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                             } else {
                                 actionBtn = `<button onclick="event.stopPropagation(); advanceShootGroupStatus('${escapeHtml(group.shootGroupId || group.id)}', 'Shoot Completed')" class="mt-1.5 w-full text-[9px] font-bold py-0.5 rounded-md ${style.text} bg-white/80 border ${style.border} hover:bg-white transition-colors">Mark Complete</button>`;
                             }
+                        } else if (group.status === 'Shoot Completed') {
+                            const hasSource = Boolean(group.fileManagerPath || group.sourceFolder);
+                            if (hasSource) {
+                                actionBtn = `<button onclick="event.stopPropagation(); openShootSourceModal('${escapeHtml(group.shootGroupId || group.id)}')" class="mt-1.5 w-full text-[9px] font-bold py-0.5 rounded-md text-emerald-700 bg-emerald-100/80 border border-emerald-300 hover:bg-emerald-200/80 transition-colors" title="${escapeHtml(group.sourceUncPath || group.fileManagerPath || group.sourceFolder)}">✓ Source Attached</button>`;
+                            } else {
+                                actionBtn = `<button onclick="event.stopPropagation(); openShootSourceModal('${escapeHtml(group.shootGroupId || group.id)}')" class="mt-1.5 w-full text-[9px] font-bold py-0.5 rounded-md text-amber-800 bg-amber-100 border border-amber-300 hover:bg-amber-200 transition-colors">⚠ Attach Source</button>`;
+                            }
                         } else if (style.nextStatus) {
                             actionBtn = `<button onclick="event.stopPropagation(); advanceShootGroupStatus('${escapeHtml(group.shootGroupId || group.id)}', '${style.nextStatus}')" class="mt-1.5 w-full text-[9px] font-bold py-0.5 rounded-md ${style.text} bg-white/80 border ${style.border} hover:bg-white transition-colors">${style.nextLabel}</button>`;
                         }
@@ -25838,11 +25845,339 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                     if (isInternalTabActive()) renderInternalTasks();
                     updateStats();
                     toast(`Shoot marked as ${statusLabels[newStatus] || newStatus}`, 'success');
+                    if (newStatus === 'Shoot Completed') {
+                        openShootSourceModal(groupId);
+                    }
                 } catch (err) {
                     console.error('advanceShootGroupStatus failed:', err);
                     toast('Failed to update shoot status: ' + err.message, 'error');
                 }
             }
+
+            // ══════════════════════════════════════════════════════════════════
+            // SHOOT SOURCE FOLDER LINKING (picks directly from File Manager)
+            // ══════════════════════════════════════════════════════════════════
+            let ssCurrentGroupId = null;
+            let ssAllFoldersCache = [];
+            let ssSelectedEntry = null;
+
+            function ssBuildUncPath(ip, localPath) {
+                if (!localPath) return '';
+                const p = String(localPath).trim();
+                if (p.startsWith('\\\\') || p.startsWith('http://') || p.startsWith('https://')) return p;
+                const cleanIp = String(ip || '').trim().replace(/^[\\/]+/, '');
+                const m = p.match(/^([A-Za-z]):[\\/](.*)$/);
+                if (cleanIp && m) {
+                    return `\\\\${cleanIp}\\${m[1].toUpperCase()}\\${m[2].replace(/\//g, '\\')}`;
+                }
+                return p;
+            }
+
+            function ssFlattenFileSystems(systemsObj, shootClient) {
+                const results = [];
+                const clientNorm = String(shootClient || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+                const walk = (sysName, sysIp, driveLabel, list, level) => {
+                    (list || []).forEach(f => {
+                        const path = String(f.notes || '').trim();
+                        if (!path) return;
+                        const label = String(f.client || f.name || '').trim();
+                        const matchNorm = (label + ' ' + String(f.name || '') + ' ' + path).toLowerCase().replace(/[^a-z0-9]+/g, '');
+                        const isClientMatch = Boolean(clientNorm && clientNorm.length >= 2 && matchNorm.includes(clientNorm));
+                        results.push({
+                            sysName,
+                            sysIp: String(sysIp || '').trim().replace(/^[\\/]+/, ''),
+                            driveLabel,
+                            name: String(f.name || ''),
+                            client: label,
+                            path,
+                            uncPath: ssBuildUncPath(sysIp, path),
+                            sizeGb: Number(f.size || 0),
+                            count: Number(f.count || 0),
+                            fileType: String(f.fileType || 'Mixed'),
+                            level,
+                            isClientMatch
+                        });
+                        if (f.subfolders && f.subfolders.length) {
+                            walk(sysName, sysIp, driveLabel, f.subfolders, level + 1);
+                        }
+                    });
+                };
+
+                Object.entries(systemsObj || {}).forEach(([id, sys]) => {
+                    const sName = sys?.name || sys?.owner || id;
+                    const sIp = sys?.ip || '';
+                    Object.entries(sys?.drives || {}).forEach(([dLabel, drive]) => {
+                        if (String(dLabel).toUpperCase().startsWith('C:')) return;
+                        walk(sName, sIp, dLabel, drive?.folders || [], 0);
+                    });
+                });
+
+                results.sort((a, b) => {
+                    if (a.isClientMatch !== b.isClientMatch) return a.isClientMatch ? -1 : 1;
+                    if (a.level !== b.level) return a.level - b.level;
+                    return b.sizeGb - a.sizeGb;
+                });
+                return results;
+            }
+
+            async function openShootSourceModal(groupId) {
+                const groupTasks = tasks.filter(t => (t.shootGroupId || t.id) === groupId);
+                if (!groupTasks.length) return toast('Shoot task not found', 'error');
+                const lead = groupTasks[0];
+                ssCurrentGroupId = groupId;
+                ssSelectedEntry = null;
+
+                // Close any existing modal
+                const old = document.getElementById('shootSourceModal');
+                if (old) { try { old.close(); } catch {} old.remove(); }
+
+                const existingPath = lead.fileManagerPath || lead.sourceFolder || '';
+                const existingUnc = lead.sourceUncPath || '';
+                const existingNote = lead.sourceNote || '';
+                const existingSys = lead.sourceSystemName || '';
+                const existingIp = lead.sourceSystemIp || '';
+
+                const modalHtml = `
+                <dialog id="shootSourceModal" class="rounded-3xl shadow-2xl p-0 w-full max-w-2xl border-none overflow-hidden">
+                    <div class="bg-gradient-to-r from-emerald-600 to-teal-600 px-6 py-4 flex items-center justify-between">
+                        <div>
+                            <h3 class="text-sm font-black text-white">Attach Shoot Source Folder</h3>
+                            <p class="text-[11px] text-emerald-100 font-bold mt-0.5">${escapeHtml(lead.desc || 'Shoot')} ${lead.client ? ' · ' + escapeHtml(lead.client) : ''}</p>
+                        </div>
+                        <button onclick="closeShootSourceModal()" class="text-white/80 hover:text-white cursor-pointer">
+                            <iconify-icon icon="solar:close-circle-bold" width="22"></iconify-icon>
+                        </button>
+                    </div>
+                    <div class="p-6 space-y-4 max-h-[78vh] overflow-y-auto">
+                        <div>
+                            <label class="block text-[9px] font-black text-slate-400 uppercase tracking-widest mb-1.5">Pick from File Manager (Auto-Scanned Drives)</label>
+                            <input id="ss-search-input" type="search" placeholder="Search client, folder, system, or IP..."
+                                oninput="ssRenderSuggestions()"
+                                class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-400/30">
+                            <div id="ss-suggestions-list" class="mt-2 max-h-56 overflow-y-auto space-y-1.5 border border-slate-100 rounded-2xl p-2 bg-slate-50/60">
+                                <p class="text-xs text-slate-400 text-center py-4 font-bold">Loading folders from File Manager...</p>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-[9px] font-black text-slate-400 uppercase tracking-widest mb-1.5">Source Folder Path / Drive Link *</label>
+                                <input id="ss-path-input" type="text" placeholder="D:\\Client\\2026-12\\Shoot or https://drive.google.com/..."
+                                    value="${escapeHtml(existingPath)}"
+                                    class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-400/30">
+                            </div>
+                            <div>
+                                <label class="block text-[9px] font-black text-slate-400 uppercase tracking-widest mb-1.5">Shareable LAN Path (UNC)</label>
+                                <div class="flex gap-1.5">
+                                    <input id="ss-unc-input" type="text" placeholder="\\\\192.168.11.x\\D\\Client\\Shoot"
+                                        value="${escapeHtml(existingUnc)}"
+                                        class="flex-1 min-w-0 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-400/30">
+                                    <button type="button" onclick="copyShootSourceUnc()"
+                                        class="px-3 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-700 text-[10px] font-black cursor-pointer shrink-0">Copy</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                            <div>
+                                <label class="block text-[9px] font-black text-slate-400 uppercase tracking-widest mb-1.5">System Owner</label>
+                                <input id="ss-sys-input" type="text" placeholder="e.g. Palanirajan R"
+                                    value="${escapeHtml(existingSys)}"
+                                    class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-400/30">
+                            </div>
+                            <div>
+                                <label class="block text-[9px] font-black text-slate-400 uppercase tracking-widest mb-1.5">System IP</label>
+                                <input id="ss-ip-input" type="text" placeholder="192.168.11.x"
+                                    value="${escapeHtml(existingIp)}"
+                                    class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-400/30">
+                            </div>
+                            <div>
+                                <label class="block text-[9px] font-black text-slate-400 uppercase tracking-widest mb-1.5">Note (Optional)</label>
+                                <input id="ss-note-input" type="text" placeholder="RAW + Audio in Day1"
+                                    value="${escapeHtml(existingNote)}"
+                                    class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-400/30">
+                            </div>
+                        </div>
+                    </div>
+                    <div class="px-6 py-4 bg-slate-50 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
+                        <button type="button" onclick="saveShootSource(true)"
+                            class="px-4 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-800 text-xs font-bold cursor-pointer">
+                            Skip for now (Mark Pending)
+                        </button>
+                        <div class="flex gap-2">
+                            <button type="button" onclick="closeShootSourceModal()"
+                                class="px-4 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold cursor-pointer">
+                                Cancel
+                            </button>
+                            <button type="button" onclick="saveShootSource(false)"
+                                class="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer shadow-sm">
+                                Save Source Folder
+                            </button>
+                        </div>
+                    </div>
+                </dialog>`;
+
+                document.body.insertAdjacentHTML('beforeend', modalHtml);
+                const dlg = document.getElementById('shootSourceModal');
+                dlg.showModal();
+
+                // Load File Manager data (use in-memory or localStorage cache first, then Firebase)
+                let systemsData = Object.keys(fmSystems || {}).length ? fmSystems : null;
+                if (!systemsData) {
+                    try {
+                        const cached = JSON.parse(localStorage.getItem('fm_systems_cache_v1') || 'null');
+                        if (cached && Object.keys(cached).length) systemsData = cached;
+                    } catch { }
+                }
+                if (systemsData) {
+                    ssAllFoldersCache = ssFlattenFileSystems(systemsData, lead.client);
+                    ssRenderSuggestions();
+                }
+                if (db) {
+                    try {
+                        const snap = await get(ref(db, 'worksync/file_systems'));
+                        const fresh = snap.val() || {};
+                        fmSystems = fresh;
+                        try { localStorage.setItem('fm_systems_cache_v1', JSON.stringify(fresh)); } catch { }
+                        ssAllFoldersCache = ssFlattenFileSystems(fresh, lead.client);
+                        ssRenderSuggestions();
+                    } catch (e) {
+                        if (!systemsData) ssRenderSuggestions();
+                    }
+                }
+            }
+
+            function ssRenderSuggestions() {
+                const listEl = document.getElementById('ss-suggestions-list');
+                if (!listEl) return;
+                const q = (document.getElementById('ss-search-input')?.value || '').toLowerCase().trim();
+                let items = ssAllFoldersCache;
+                if (q) {
+                    items = items.filter(it => `${it.sysName} ${it.sysIp} ${it.client} ${it.name} ${it.path}`.toLowerCase().includes(q));
+                }
+                items = items.slice(0, 40);
+                if (!items.length) {
+                    listEl.innerHTML = `<p class="text-xs text-slate-400 italic text-center py-4">No matching folders found. Paste a custom path or Drive link below.</p>`;
+                    return;
+                }
+                listEl.innerHTML = items.map((it, idx) => {
+                    const isSelected = ssSelectedEntry && ssSelectedEntry.path === it.path && ssSelectedEntry.sysName === it.sysName;
+                    const matchBadge = it.isClientMatch
+                        ? `<span class="text-[8px] font-black uppercase px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 shrink-0">Client match</span>`
+                        : '';
+                    return `
+                    <button type="button" onclick="ssSelectFolder(${ssAllFoldersCache.indexOf(it)})"
+                        class="w-full text-left px-3 py-2 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${isSelected ? 'bg-emerald-50 border-emerald-400' : 'bg-white border-slate-100 hover:border-emerald-300'}">
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-1.5">
+                                <iconify-icon icon="solar:folder-bold" class="text-amber-400 shrink-0" width="14"></iconify-icon>
+                                <span class="text-xs font-black text-slate-800 truncate">${escapeHtml(it.name)}</span>
+                                ${matchBadge}
+                            </div>
+                            <p class="text-[10px] text-slate-500 truncate mt-0.5">${escapeHtml(it.sysName)}${it.sysIp ? ' (' + escapeHtml(it.sysIp) + ')' : ''} · ${escapeHtml(it.path)}</p>
+                        </div>
+                        <div class="text-right shrink-0">
+                            <p class="text-[10px] font-black text-slate-700">${fmFmtBytes(it.sizeGb)}</p>
+                            <p class="text-[9px] text-slate-400 font-bold">${it.count} files</p>
+                        </div>
+                    </button>`;
+                }).join('');
+            }
+
+            function ssSelectFolder(cacheIdx) {
+                const it = ssAllFoldersCache[cacheIdx];
+                if (!it) return;
+                ssSelectedEntry = it;
+                const pathEl = document.getElementById('ss-path-input');
+                const uncEl = document.getElementById('ss-unc-input');
+                const sysEl = document.getElementById('ss-sys-input');
+                const ipEl = document.getElementById('ss-ip-input');
+                if (pathEl) pathEl.value = it.path;
+                if (uncEl) uncEl.value = it.uncPath;
+                if (sysEl) sysEl.value = it.sysName;
+                if (ipEl) ipEl.value = it.sysIp;
+                ssRenderSuggestions();
+            }
+
+            function copyShootSourceUnc() {
+                const val = document.getElementById('ss-unc-input')?.value.trim() || document.getElementById('ss-path-input')?.value.trim() || '';
+                if (!val) return toast('No path to copy', 'warning');
+                navigator.clipboard?.writeText(val).then(() => toast('Copied: ' + val, 'success')).catch(() => toast(val, 'info'));
+            }
+
+            function closeShootSourceModal() {
+                const dlg = document.getElementById('shootSourceModal');
+                if (dlg) { try { dlg.close(); } catch {} dlg.remove(); }
+                ssCurrentGroupId = null;
+            }
+
+            async function saveShootSource(skipOnly = false) {
+                if (!ssCurrentGroupId) return;
+                const groupTasks = tasks.filter(t => (t.shootGroupId || t.id) === ssCurrentGroupId);
+                if (!groupTasks.length) return;
+                const lead = groupTasks[0];
+
+                const pathVal = skipOnly ? '' : (document.getElementById('ss-path-input')?.value.trim() || '');
+                const sysVal = skipOnly ? '' : (document.getElementById('ss-sys-input')?.value.trim() || '');
+                const ipVal = skipOnly ? '' : (document.getElementById('ss-ip-input')?.value.trim() || '');
+                let uncVal = skipOnly ? '' : (document.getElementById('ss-unc-input')?.value.trim() || '');
+                const noteVal = document.getElementById('ss-note-input')?.value.trim() || '';
+
+                if (!skipOnly && !pathVal) {
+                    return toast('Please select a folder from the list or paste a path/link', 'warning');
+                }
+                if (!skipOnly && !uncVal && ipVal && pathVal) {
+                    uncVal = ssBuildUncPath(ipVal, pathVal);
+                }
+
+                const now = Date.now();
+                const updates = skipOnly ? {
+                    sourceStatus: 'pending',
+                    sourceNote: noteVal,
+                    sourceUpdatedBy: currentUser?.email || '',
+                    sourceUpdatedAt: now
+                } : {
+                    fileManagerPath: pathVal,
+                    sourceFolder: pathVal,
+                    sourceUncPath: uncVal,
+                    sourceSystemName: sysVal,
+                    sourceSystemIp: ipVal,
+                    sourceNote: noteVal,
+                    sourceStatus: 'linked',
+                    sourceUpdatedBy: currentUser?.email || '',
+                    sourceUpdatedAt: now
+                };
+
+                try {
+                    for (const t of groupTasks) {
+                        const dbPath = `worksync/manual_tasks/${eKey(t.userId || t.assigneeEmail)}/${t.id}`;
+                        await update(ref(db, dbPath), updates);
+                        const idx = tasks.findIndex(x => isSameTaskId(x.id, t.id));
+                        if (idx !== -1) Object.assign(tasks[idx], updates);
+                    }
+                    await set(ref(db, `worksync/shoot_sources/${eKey(ssCurrentGroupId)}`), {
+                        shootGroupId: ssCurrentGroupId,
+                        client: lead.client || '',
+                        title: lead.desc || '',
+                        ...updates
+                    });
+                    closeShootSourceModal();
+                    renderShootCalendar();
+                    renderTasks();
+                    if (isInternalTabActive()) renderInternalTasks();
+                    toast(skipOnly ? 'Shoot marked as Source Pending' : 'Shoot source folder saved!', 'success');
+                } catch (err) {
+                    console.error('saveShootSource failed:', err);
+                    toast('Failed to save shoot source: ' + err.message, 'error');
+                }
+            }
+
+            window.openShootSourceModal = openShootSourceModal;
+            window.ssRenderSuggestions = ssRenderSuggestions;
+            window.ssSelectFolder = ssSelectFolder;
+            window.copyShootSourceUnc = copyShootSourceUnc;
+            window.closeShootSourceModal = closeShootSourceModal;
+            window.saveShootSource = saveShootSource;
 
             function getSelectedShootAssignees() {
                 return Array.from(document.querySelectorAll('#sp-assignees input[name="sp_assignee"]:checked'))
@@ -33247,6 +33582,11 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
 
                         if (p.fileManagerPath) sub.fileManagerPath = p.fileManagerPath;
                         if (p.sourceFolder) sub.sourceFolder = p.sourceFolder;
+                        if (p.sourceUncPath) sub.sourceUncPath = p.sourceUncPath;
+                        if (p.sourceSystemName) sub.sourceSystemName = p.sourceSystemName;
+                        if (p.sourceSystemIp) sub.sourceSystemIp = p.sourceSystemIp;
+                        if (p.sourceNote) sub.sourceNote = p.sourceNote;
+                        if (p.sourceStatus) sub.sourceStatus = p.sourceStatus;
                         if (p.sourceLink) sub.sourceLink = p.sourceLink;
                         if (p.driveLink) sub.driveLink = p.driveLink;
                         if (p.folderPath) sub.folderPath = p.folderPath;
