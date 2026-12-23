@@ -84,7 +84,29 @@
         } else {
             document.documentElement.classList.add('dark');
         }
+        // Light Mode Wallpaper Loader
+        (function () {
+            try {
+                const raw = localStorage.getItem('onedesk_light_wallpaper');
+                if (!raw) return;
+                const wp = JSON.parse(raw);
+                if (wp && wp.value) {
+                    const bgVal = wp.type === 'image' ? 'url("' + wp.value.replace(/"/g, '\\"') + '")' : wp.value;
+                    document.documentElement.style.setProperty('--onedesk-light-wallpaper', bgVal);
+                    document.documentElement.classList.add('has-light-wallpaper');
+                }
+            } catch (e) { }
+        })();
     </script>
+    <style id="light-wallpaper-style">
+        html.has-light-wallpaper:not(.dark) body {
+            background: var(--onedesk-light-wallpaper) !important;
+            background-size: cover !important;
+            background-position: center center !important;
+            background-attachment: fixed !important;
+            background-repeat: no-repeat !important;
+        }
+    </style>
     <script defer src="https://code.iconify.design/iconify-icon/1.0.7/iconify-icon.min.js"></script>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/litepicker@2.0.12/dist/css/litepicker.css" />
     <script defer src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.0/Sortable.min.js"></script>
@@ -13684,6 +13706,83 @@
                                 class="absolute top-1 right-1 w-5 h-5 rounded-full bg-white shadow transition-all"></span>
                         </button>
                     </div>
+
+                    <!-- Light Mode Wallpaper -->
+                    <div class="pt-4 mt-4 border-t border-slate-200 space-y-3">
+                        <div class="flex items-center justify-between gap-3">
+                            <div>
+                                <p class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-0.5">Light Mode Wallpaper</p>
+                                <p class="text-xs text-slate-600 leading-relaxed">Set a custom picture, solid color, or gradient for light mode.</p>
+                            </div>
+                            <button type="button" onclick="resetLightWallpaper()"
+                                class="px-2.5 py-1.5 text-[11px] font-bold bg-white hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 border border-slate-200 text-slate-600 rounded-lg transition-all cursor-pointer shrink-0">
+                                Reset
+                            </button>
+                        </div>
+
+                        <!-- Current Preview -->
+                        <div class="flex items-center gap-3 bg-white p-2.5 rounded-xl border border-slate-200">
+                            <div id="cfg-wallpaper-preview"
+                                class="w-14 h-10 rounded-lg border border-slate-200 bg-slate-50 shrink-0 bg-cover bg-center"></div>
+                            <div class="min-w-0 flex-1">
+                                <p id="cfg-wallpaper-label" class="text-xs font-bold text-slate-700 truncate">Default Light Background</p>
+                                <p class="text-[10px] text-slate-400">Active when Light Mode is enabled</p>
+                            </div>
+                            <input type="file" id="cfg-wallpaper-file" accept="image/*" class="hidden" onchange="handleLightWallpaperUpload(event)">
+                            <button type="button" onclick="document.getElementById('cfg-wallpaper-file').click()"
+                                class="px-3 py-1.5 text-[11px] font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg shadow-sm transition-all flex items-center gap-1.5 cursor-pointer shrink-0">
+                                <iconify-icon icon="solar:gallery-add-bold" width="14"></iconify-icon>
+                                <span>Upload Picture</span>
+                            </button>
+                        </div>
+
+                        <!-- Solid Colors -->
+                        <div>
+                            <p class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">Solid Color</p>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <label class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white border border-slate-200 rounded-lg cursor-pointer hover:border-indigo-300 transition-all" title="Pick any custom color">
+                                    <input type="color" id="cfg-wallpaper-color" value="#f8fafc" oninput="setLightWallpaperColor(this.value)"
+                                        class="w-5 h-5 rounded cursor-pointer border-0 bg-transparent p-0">
+                                    <span class="text-[11px] font-semibold text-slate-600">Custom</span>
+                                </label>
+                                <button type="button" onclick="setLightWallpaperColor('#f8fafc')" class="w-7 h-7 rounded-lg border border-slate-300 cursor-pointer hover:scale-110 transition-transform" style="background:#f8fafc" title="Soft Slate"></button>
+                                <button type="button" onclick="setLightWallpaperColor('#fefce8')" class="w-7 h-7 rounded-lg border border-amber-200 cursor-pointer hover:scale-110 transition-transform" style="background:#fefce8" title="Warm Cream"></button>
+                                <button type="button" onclick="setLightWallpaperColor('#ecfdf5')" class="w-7 h-7 rounded-lg border border-emerald-200 cursor-pointer hover:scale-110 transition-transform" style="background:#ecfdf5" title="Mint Mist"></button>
+                                <button type="button" onclick="setLightWallpaperColor('#eff6ff')" class="w-7 h-7 rounded-lg border border-blue-200 cursor-pointer hover:scale-110 transition-transform" style="background:#eff6ff" title="Sky Tint"></button>
+                                <button type="button" onclick="setLightWallpaperColor('#f5f3ff')" class="w-7 h-7 rounded-lg border border-violet-200 cursor-pointer hover:scale-110 transition-transform" style="background:#f5f3ff" title="Lavender"></button>
+                                <button type="button" onclick="setLightWallpaperColor('#fff1f2')" class="w-7 h-7 rounded-lg border border-rose-200 cursor-pointer hover:scale-110 transition-transform" style="background:#fff1f2" title="Rose Blush"></button>
+                            </div>
+                        </div>
+
+                        <!-- Gradients -->
+                        <div>
+                            <p class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">Gradient</p>
+                            <div class="flex flex-wrap items-center gap-2 mb-2">
+                                <button type="button" onclick="setLightWallpaperGradient('linear-gradient(135deg, #e0e7ff 0%, #fce7f3 100%)', 'Indigo Dawn')" class="w-9 h-7 rounded-lg border border-slate-200 cursor-pointer hover:scale-105 transition-transform" style="background:linear-gradient(135deg, #e0e7ff 0%, #fce7f3 100%)" title="Indigo Dawn"></button>
+                                <button type="button" onclick="setLightWallpaperGradient('linear-gradient(135deg, #dbeafe 0%, #d1fae5 100%)', 'Ocean Mint')" class="w-9 h-7 rounded-lg border border-slate-200 cursor-pointer hover:scale-105 transition-transform" style="background:linear-gradient(135deg, #dbeafe 0%, #d1fae5 100%)" title="Ocean Mint"></button>
+                                <button type="button" onclick="setLightWallpaperGradient('linear-gradient(135deg, #fef3c7 0%, #ffe4e6 100%)', 'Peach Sunrise')" class="w-9 h-7 rounded-lg border border-slate-200 cursor-pointer hover:scale-105 transition-transform" style="background:linear-gradient(135deg, #fef3c7 0%, #ffe4e6 100%)" title="Peach Sunrise"></button>
+                                <button type="button" onclick="setLightWallpaperGradient('linear-gradient(135deg, #f3e8ff 0%, #e0f2fe 100%)', 'Lavender Sky')" class="w-9 h-7 rounded-lg border border-slate-200 cursor-pointer hover:scale-105 transition-transform" style="background:linear-gradient(135deg, #f3e8ff 0%, #e0f2fe 100%)" title="Lavender Sky"></button>
+                                <button type="button" onclick="setLightWallpaperGradient('linear-gradient(135deg, #ecfccb 0%, #ccfbf1 100%)', 'Spring Leaf')" class="w-9 h-7 rounded-lg border border-slate-200 cursor-pointer hover:scale-105 transition-transform" style="background:linear-gradient(135deg, #ecfccb 0%, #ccfbf1 100%)" title="Spring Leaf"></button>
+                                <button type="button" onclick="setLightWallpaperGradient('linear-gradient(135deg, #f1f5f9 0%, #e2e8f0 50%, #ede9fe 100%)', 'Silver Silk')" class="w-9 h-7 rounded-lg border border-slate-200 cursor-pointer hover:scale-105 transition-transform" style="background:linear-gradient(135deg, #f1f5f9 0%, #e2e8f0 50%, #ede9fe 100%)" title="Silver Silk"></button>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-2 bg-white p-2 rounded-xl border border-slate-200">
+                                <span class="text-[11px] font-semibold text-slate-500">Custom:</span>
+                                <input type="color" id="cfg-wp-grad-1" value="#e0e7ff" class="w-6 h-6 rounded cursor-pointer border-0 bg-transparent p-0" title="Start Color">
+                                <iconify-icon icon="solar:arrow-right-linear" width="13" class="text-slate-400"></iconify-icon>
+                                <input type="color" id="cfg-wp-grad-2" value="#fce7f3" class="w-6 h-6 rounded cursor-pointer border-0 bg-transparent p-0" title="End Color">
+                                <select id="cfg-wp-grad-angle" class="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-700 outline-none">
+                                    <option value="135deg">Diagonal</option>
+                                    <option value="90deg">Horizontal</option>
+                                    <option value="180deg">Vertical</option>
+                                    <option value="45deg">Upward</option>
+                                </select>
+                                <button type="button" onclick="applyCustomLightGradient()"
+                                    class="ml-auto px-2.5 py-1 text-[11px] font-bold bg-slate-800 hover:bg-slate-900 text-white rounded-lg transition-all cursor-pointer">
+                                    Apply
+                                </button>
+                            </div>
+                        </div>
+                    </div>
                 </div>
             </div>
             <div class="pt-4 border-t border-slate-100 shrink-0">
@@ -23089,6 +23188,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 renderChatBubbleToggle();
                 if (typeof renderWaterWidgetToggle === 'function') renderWaterWidgetToggle();
                 if (typeof renderSnowEffectToggle === 'function') renderSnowEffectToggle();
+                if (typeof syncLightWallpaperUI === 'function') syncLightWallpaperUI();
                 const shiftEl = document.getElementById('setting-shift');
                 if (shiftEl) shiftEl.value = localStorage.getItem('worksync_shift') || '18:00';
                 if (adminOnly) renderJiraProjectMappingsSettings();
@@ -74738,6 +74838,116 @@ async function openNewGroupModal() {
                 renderChatBadge();
             }
         }
+
+        // ── Light Mode Wallpaper Helpers ────────────────────────────────────────────
+        function applyLightWallpaper(wp) {
+            if (wp && wp.value) {
+                var bgVal = wp.type === 'image' ? 'url("' + wp.value.replace(/"/g, '\\"') + '")' : wp.value;
+                document.documentElement.style.setProperty('--onedesk-light-wallpaper', bgVal);
+                document.documentElement.classList.add('has-light-wallpaper');
+            } else {
+                document.documentElement.style.removeProperty('--onedesk-light-wallpaper');
+                document.documentElement.classList.remove('has-light-wallpaper');
+            }
+            syncLightWallpaperUI();
+        }
+
+        function saveLightWallpaper(wp) {
+            try {
+                if (wp && wp.value) {
+                    localStorage.setItem('onedesk_light_wallpaper', JSON.stringify(wp));
+                } else {
+                    localStorage.removeItem('onedesk_light_wallpaper');
+                }
+                applyLightWallpaper(wp);
+            } catch (e) {
+                if (typeof toast === 'function') toast('Image is too large to save locally. Try a smaller picture.', 'error');
+            }
+        }
+
+        function syncLightWallpaperUI() {
+            var preview = document.getElementById('cfg-wallpaper-preview');
+            var label = document.getElementById('cfg-wallpaper-label');
+            var colorInput = document.getElementById('cfg-wallpaper-color');
+            if (!preview || !label) return;
+            try {
+                var raw = localStorage.getItem('onedesk_light_wallpaper');
+                var wp = raw ? JSON.parse(raw) : null;
+                if (wp && wp.value) {
+                    preview.style.background = wp.type === 'image' ? 'url("' + wp.value.replace(/"/g, '\\"') + '") center/cover no-repeat' : wp.value;
+                    label.textContent = wp.label || (wp.type === 'image' ? 'Custom Uploaded Picture' : wp.type === 'gradient' ? 'Custom Gradient' : 'Solid Color (' + wp.value + ')');
+                    if (wp.type === 'color' && colorInput && /^#[0-9a-fA-F]{6}$/.test(wp.value)) {
+                        colorInput.value = wp.value;
+                    }
+                } else {
+                    preview.style.background = '#f8fafc';
+                    label.textContent = 'Default Light Background';
+                }
+            } catch (e) {
+                preview.style.background = '#f8fafc';
+                label.textContent = 'Default Light Background';
+            }
+        }
+
+        function setLightWallpaperColor(hex) {
+            if (!hex) return;
+            saveLightWallpaper({ type: 'color', value: hex, label: 'Solid Color (' + hex.toUpperCase() + ')' });
+        }
+
+        function setLightWallpaperGradient(cssGradient, name) {
+            if (!cssGradient) return;
+            saveLightWallpaper({ type: 'gradient', value: cssGradient, label: name ? 'Gradient: ' + name : 'Custom Gradient' });
+            if (typeof toast === 'function') toast('Light mode wallpaper updated!', 'success');
+        }
+
+        function applyCustomLightGradient() {
+            var c1 = (document.getElementById('cfg-wp-grad-1') || {}).value || '#e0e7ff';
+            var c2 = (document.getElementById('cfg-wp-grad-2') || {}).value || '#fce7f3';
+            var angle = (document.getElementById('cfg-wp-grad-angle') || {}).value || '135deg';
+            var grad = 'linear-gradient(' + angle + ', ' + c1 + ' 0%, ' + c2 + ' 100%)';
+            setLightWallpaperGradient(grad, 'Custom');
+        }
+
+        function handleLightWallpaperUpload(event) {
+            var file = event && event.target && event.target.files && event.target.files[0];
+            if (!file) return;
+            var reader = new FileReader();
+            reader.onload = function (e) {
+                var img = new Image();
+                img.onload = function () {
+                    var maxDim = 1920;
+                    var w = img.width;
+                    var h = img.height;
+                    if (w > maxDim || h > maxDim) {
+                        if (w >= h) { h = Math.round(h * (maxDim / w)); w = maxDim; }
+                        else { w = Math.round(w * (maxDim / h)); h = maxDim; }
+                    }
+                    var canvas = document.createElement('canvas');
+                    canvas.width = w;
+                    canvas.height = h;
+                    var ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, w, h);
+                    var dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+                    saveLightWallpaper({ type: 'image', value: dataUrl, label: file.name || 'Uploaded Picture' });
+                    if (typeof toast === 'function') toast('Light mode picture wallpaper applied!', 'success');
+                };
+                img.src = e.target.result;
+            };
+            reader.readAsDataURL(file);
+            event.target.value = '';
+        }
+
+        function resetLightWallpaper() {
+            saveLightWallpaper(null);
+            if (typeof toast === 'function') toast('Light mode wallpaper reset to default.', 'info');
+        }
+
+        window.setLightWallpaperColor = setLightWallpaperColor;
+        window.setLightWallpaperGradient = setLightWallpaperGradient;
+        window.applyCustomLightGradient = applyCustomLightGradient;
+        window.handleLightWallpaperUpload = handleLightWallpaperUpload;
+        window.resetLightWallpaper = resetLightWallpaper;
+        window.syncLightWallpaperUI = syncLightWallpaperUI;
         // Chart.js draws its text on canvas, so CSS cannot recolour it for dark mode
         function applyChartTheme(isDark) {
             if (!window.Chart || !window.Chart.defaults) return;
