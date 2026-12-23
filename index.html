@@ -71872,12 +71872,54 @@ async function openNewGroupModal() {
                 }
             });
 
+            const FM_CACHE_KEY = 'fm_systems_cache_v1';
+            let fmLoading = false;
+
             function initFilesManager() {
                 if (fmUnsub) { renderFilesManager(); return; }
                 if (!db) return;
+
+                // Instant paint from local cache (stale-while-revalidate)
+                if (!Object.keys(fmSystems).length) {
+                    try {
+                        const cached = JSON.parse(localStorage.getItem(FM_CACHE_KEY) || 'null');
+                        if (cached && typeof cached === 'object' && Object.keys(cached).length) {
+                            fmSystems = cached;
+                            renderFilesManager();
+                        }
+                    } catch { }
+                }
+
+                if (!Object.keys(fmSystems).length) {
+                    fmLoading = true;
+                    const listEl = document.getElementById('fm-systems-list');
+                    if (listEl) {
+                        listEl.innerHTML = `<div class="flex items-center justify-center gap-2 py-4 w-full text-xs font-bold text-slate-400">
+                            <span class="w-3.5 h-3.5 rounded-full border-2 border-indigo-400 border-t-transparent animate-spin"></span>
+                            Loading systems...
+                        </div>`;
+                    }
+                    const emptyEl = document.getElementById('fm-detail-empty');
+                    if (emptyEl) {
+                        emptyEl.innerHTML = `<div class="flex flex-col items-center justify-center gap-3">
+                            <span class="w-7 h-7 rounded-full border-2 border-indigo-500 border-t-transparent animate-spin"></span>
+                            <p class="text-sm font-bold text-slate-400">Loading storage data...</p>
+                        </div>`;
+                    }
+                }
+
                 fmUnsub = onValue(ref(db, 'worksync/file_systems'), snap => {
+                    fmLoading = false;
                     fmSystems = snap.val() || {};
+                    try { localStorage.setItem(FM_CACHE_KEY, JSON.stringify(fmSystems)); } catch { }
+                    const emptyEl = document.getElementById('fm-detail-empty');
+                    if (emptyEl) {
+                        emptyEl.innerHTML = `<iconify-icon icon="solar:server-path-bold-duotone" class="text-slate-200 mb-4" width="48"></iconify-icon>
+                            <p class="text-sm font-bold text-slate-400">Select a system to view storage details</p>`;
+                    }
                     renderFilesManager();
+                }, () => {
+                    fmLoading = false;
                 });
             }
 
@@ -72549,44 +72591,58 @@ async function openNewGroupModal() {
                             </td>
                         </tr>`;
 
-                        subfolders.forEach((sub, sIdx) => {
-                            const subPct = total > 0 ? Math.round(Number(sub.size || 0) / total * 100) : 0;
-                            rowHtml += `
-                            <tr class="bg-amber-50/20 hover:bg-amber-50/40 transition-colors border-l-4 border-amber-400">
-                                <td class="px-4 py-2.5 pl-8">
-                                    <div class="flex items-center gap-2">
-                                        <span class="text-amber-500 font-mono text-[10px] shrink-0">└──</span>
-                                        <iconify-icon icon="solar:folder-with-files-bold" class="text-amber-500 flex-shrink-0" width="14"></iconify-icon>
-                                        <span class="text-xs font-bold text-slate-800">${escapeHtml(sub.name || '')}</span>
-                                    </div>
-                                </td>
-                                <td class="px-4 py-2.5 text-xs font-bold text-slate-700">${fmFmtBytes(Number(sub.size || 0))}</td>
-                                <td class="px-4 py-2.5">
-                                    <div class="flex items-center gap-2">
-                                        <div class="flex-1 bg-slate-100 rounded-full h-1.5 overflow-hidden min-w-[50px]">
-                                            <div class="bg-amber-400 h-full rounded-full" style="width:${subPct}%"></div>
+                        const renderSubRows = (list, level) => {
+                            (list || []).forEach((sub, sIdx) => {
+                                const subPct = total > 0 ? Math.round(Number(sub.size || 0) / total * 100) : 0;
+                                const nested = sub.subfolders || [];
+                                const padLeft = level === 1 ? 'pl-8' : level === 2 ? 'pl-14' : 'pl-20';
+                                const borderCls = level === 1 ? 'border-amber-400 bg-amber-50/20 hover:bg-amber-50/40' : level === 2 ? 'border-indigo-400/70 bg-indigo-50/10 hover:bg-indigo-50/25' : 'border-slate-300 bg-slate-50/10 hover:bg-slate-50/25';
+                                const iconColor = level === 1 ? 'text-amber-500' : level === 2 ? 'text-indigo-400' : 'text-slate-400';
+                                const barCls = level === 1 ? 'bg-amber-400' : level === 2 ? 'bg-indigo-400' : 'bg-slate-400';
+                                const nestedBadge = nested.length > 0
+                                    ? `<span class="bg-slate-200/80 text-slate-600 text-[9px] font-bold px-1.5 py-0.5 rounded-full ml-1">${nested.length} sub</span>`
+                                    : '';
+                                const actionsHtml = level === 1
+                                    ? `<div class="flex items-center gap-1.5 flex-nowrap">
+                                            <button onclick="fmAddSubFolder('${encodeURIComponent(systemId)}','${encodeURIComponent(driveLabel)}',${idx},${sIdx})"
+                                                class="text-[9px] font-bold text-amber-600 hover:text-amber-700 bg-white hover:bg-amber-50 px-2 py-0.5 rounded border border-amber-200/60 transition-all cursor-pointer">
+                                                Edit
+                                            </button>
+                                            <button onclick="fmDeleteSubFolder('${encodeURIComponent(systemId)}','${encodeURIComponent(driveLabel)}',${idx},${sIdx})"
+                                                class="text-[9px] font-bold text-rose-500 hover:text-rose-700 bg-white hover:bg-rose-50 px-2 py-0.5 rounded border border-rose-100 transition-all cursor-pointer">
+                                                Delete
+                                            </button>
+                                        </div>`
+                                    : `<span class="text-[9px] font-bold text-slate-400 italic">Auto</span>`;
+                                rowHtml += `
+                                <tr class="transition-colors border-l-4 ${borderCls}">
+                                    <td class="px-4 py-2 ${padLeft}">
+                                        <div class="flex items-center gap-2">
+                                            <span class="${iconColor} font-mono text-[10px] shrink-0">└──</span>
+                                            <iconify-icon icon="solar:folder-with-files-bold" class="${iconColor} flex-shrink-0" width="14"></iconify-icon>
+                                            <span class="text-xs font-bold text-slate-800">${escapeHtml(sub.name || '')}</span>
+                                            ${nestedBadge}
                                         </div>
-                                        <span class="text-[9px] font-bold text-slate-500 w-8">${subPct}%</span>
-                                    </div>
-                                </td>
-                                <td class="px-4 py-2.5 text-xs font-bold text-slate-700">${Number(sub.count || 0)}</td>
-                                <td class="px-4 py-2.5 text-[10px] text-slate-500">${escapeHtml(sub.fileType || 'Mixed')}</td>
-                                <td class="px-4 py-2.5 text-[10px] text-slate-400">—</td>
-                                <td class="px-4 py-2.5 text-[10px] text-slate-500 max-w-[200px] truncate" title="${escapeHtml(sub.notes || '')}">${escapeHtml(sub.notes || '—')}</td>
-                                <td class="px-4 py-2.5 whitespace-nowrap">
-                                    <div class="flex items-center gap-1.5 flex-nowrap">
-                                        <button onclick="fmAddSubFolder('${encodeURIComponent(systemId)}','${encodeURIComponent(driveLabel)}',${idx},${sIdx})"
-                                            class="text-[9px] font-bold text-indigo-600 hover:text-indigo-700 bg-white hover:bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100 transition-all cursor-pointer">
-                                            Edit
-                                        </button>
-                                        <button onclick="fmDeleteSubFolder('${encodeURIComponent(systemId)}','${encodeURIComponent(driveLabel)}',${idx},${sIdx})"
-                                            class="text-[9px] font-bold text-rose-500 hover:text-rose-700 bg-white hover:bg-rose-50 px-2 py-0.5 rounded border border-rose-100 transition-all cursor-pointer">
-                                            Delete
-                                        </button>
-                                    </div>
-                                </td>
-                            </tr>`;
-                        });
+                                    </td>
+                                    <td class="px-4 py-2 text-xs font-bold text-slate-700 whitespace-nowrap">${fmFmtBytes(Number(sub.size || 0))}</td>
+                                    <td class="px-4 py-2">
+                                        <div class="flex items-center gap-2">
+                                            <div class="flex-1 bg-slate-100 rounded-full h-1.5 overflow-hidden min-w-[50px]">
+                                                <div class="${barCls} h-full rounded-full" style="width:${subPct}%"></div>
+                                            </div>
+                                            <span class="text-[9px] font-bold text-slate-500 w-8">${subPct}%</span>
+                                        </div>
+                                    </td>
+                                    <td class="px-4 py-2 text-xs font-bold text-slate-700">${Number(sub.count || 0)}</td>
+                                    <td class="px-4 py-2 text-[10px] text-slate-500">${escapeHtml(sub.fileType || 'Mixed')}</td>
+                                    <td class="px-4 py-2 text-[10px] text-slate-400">—</td>
+                                    <td class="px-4 py-2 text-[10px] text-slate-500 max-w-[200px] truncate" title="${escapeHtml(sub.notes || '')}">${escapeHtml(sub.notes || '—')}</td>
+                                    <td class="px-4 py-2 whitespace-nowrap">${actionsHtml}</td>
+                                </tr>`;
+                                if (nested.length > 0) renderSubRows(nested, level + 1);
+                            });
+                        };
+                        renderSubRows(subfolders, 1);
 
                         return rowHtml;
                     }).join('');

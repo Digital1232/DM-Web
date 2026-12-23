@@ -21,6 +21,7 @@ $StorageLastScanAt = [DateTime]::MinValue
 $StorageLastHandledRequest = [int64]0
 $StorageAgentStartedAt = Get-Date
 
+$StorageMaxSubfolderDepth = 3  # 1 = subfolder, 2 = sub-subfolder, 3 = sub-sub-subfolder
 $StorageSkipFolderRegex = '^(\$RECYCLE\.BIN|System Volume Information|Recovery|MSOCache|Config\.Msi|node_modules|\.git|\.vscode|__pycache__|Media Cache|Media Cache Files|Peak Files|Adobe Premiere Pro Auto-Save|Adobe After Effects Auto-Save|Common Files|WindowsApps|WpSystem|Program Files|Program Files \(x86\)|Windows)$'
 
 $StorageExtMap = @{
@@ -264,6 +265,102 @@ function Measure-DirectoryRecursive([string]$rootPath) {
     }
 }
 
+function Build-SubfolderTree([string]$folderPath, [string]$clientName, [int]$depth, [int]$maxDepth) {
+    $bytes = [int64]0
+    $count = 0
+    $minDt = [datetime]::MaxValue
+    $maxDt = [datetime]::MinValue
+    $typeCounts = @{}
+    $children = New-Object System.Collections.ArrayList
+
+    # Direct files in this folder
+    try {
+        foreach ($file in [System.IO.Directory]::EnumerateFiles($folderPath)) {
+            try {
+                $fi = [System.IO.FileInfo]::new($file)
+                if (($fi.Attributes -band [System.IO.FileAttributes]::System) -ne 0) { continue }
+                $bytes += $fi.Length
+                $count++
+                $wt = $fi.LastWriteTime
+                if ($wt -lt $minDt) { $minDt = $wt }
+                if ($wt -gt $maxDt) { $maxDt = $wt }
+
+                $ext = $fi.Extension.ToLowerInvariant()
+                $t = if ($StorageExtMap.ContainsKey($ext)) { $StorageExtMap[$ext] } else { 'Other' }
+                if ($t -ne 'Other') {
+                    if ($typeCounts.ContainsKey($t)) { $typeCounts[$t] = $typeCounts[$t] + 1 }
+                    else { $typeCounts[$t] = 1 }
+                }
+            } catch { }
+        }
+    } catch { }
+
+    # Subdirectories
+    $subDirs = @()
+    try {
+        $subDirs = [System.IO.Directory]::EnumerateDirectories($folderPath) | Sort-Object
+    } catch { }
+
+    foreach ($subPath in $subDirs) {
+        try {
+            $sdi = [System.IO.DirectoryInfo]::new($subPath)
+            if (($sdi.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+            if (($sdi.Attributes -band [System.IO.FileAttributes]::System) -ne 0) { continue }
+            if ($sdi.Name -match $StorageSkipFolderRegex) { continue }
+
+            if ($depth -lt $maxDepth) {
+                $res = Build-SubfolderTree $subPath $clientName ($depth + 1) $maxDepth
+                $bytes += $res.bytes
+                $count += $res.count
+                if ($res.minDt -lt $minDt) { $minDt = $res.minDt }
+                if ($res.maxDt -gt $maxDt) { $maxDt = $res.maxDt }
+                foreach ($tk in $res.typeCounts.Keys) {
+                    if ($typeCounts.ContainsKey($tk)) { $typeCounts[$tk] = $typeCounts[$tk] + $res.typeCounts[$tk] }
+                    else { $typeCounts[$tk] = $res.typeCounts[$tk] }
+                }
+
+                if ($res.count -gt 0 -or $res.bytes -gt 0) {
+                    $sz = Convert-BytesToFolderSize $res.bytes
+                    $node = [ordered]@{
+                        name = $sdi.Name
+                        client = $clientName
+                        size = $sz.size
+                        sizeUnit = $sz.sizeUnit
+                        rawSize = $sz.rawSize
+                        count = $res.count
+                        fileType = Get-DominantFileType $res.typeCounts
+                        notes = $subPath
+                    }
+                    if ($res.children.Count -gt 0) {
+                        $node['subfolders'] = @($res.children)
+                    }
+                    [void]$children.Add($node)
+                }
+            } else {
+                # Beyond max displayed depth: aggregate recursively into parent totals
+                $st = Measure-DirectoryRecursive $subPath
+                $bytes += $st.bytes
+                $count += $st.count
+                if ($st.minDt -lt $minDt) { $minDt = $st.minDt }
+                if ($st.maxDt -gt $maxDt) { $maxDt = $st.maxDt }
+                foreach ($tk in $st.typeCounts.Keys) {
+                    if ($typeCounts.ContainsKey($tk)) { $typeCounts[$tk] = $typeCounts[$tk] + $st.typeCounts[$tk] }
+                    else { $typeCounts[$tk] = $st.typeCounts[$tk] }
+                }
+            }
+        } catch { }
+    }
+
+    return @{
+        bytes = $bytes
+        count = $count
+        minDt = $minDt
+        maxDt = $maxDt
+        typeCounts = $typeCounts
+        children = $children
+    }
+}
+
 function Convert-BytesToFolderSize([int64]$bytes) {
     $gb = [Math]::Round($bytes / 1GB, 3)
     if ($gb -gt 0 -and $gb -lt 1) {
@@ -433,85 +530,20 @@ function Invoke-StorageScan([int64]$requestTs) {
                             Resolve-FolderClient $folderName $topPath $clientList $overrideMap
                         }
 
-                        # Measure subfolders (1 level deep) and aggregate into parent totals
-                        $subList = New-Object System.Collections.ArrayList
-                        $totalFolderBytes = [int64]0
-                        $totalFolderCount = 0
-                        $minDt = [datetime]::MaxValue
-                        $maxDt = [datetime]::MinValue
-                        $typeCounts = @{}
-
-                        # Direct files inside top folder
-                        try {
-                            foreach ($file in [System.IO.Directory]::EnumerateFiles($topPath)) {
-                                try {
-                                    $fi = [System.IO.FileInfo]::new($file)
-                                    if (($fi.Attributes -band [System.IO.FileAttributes]::System) -ne 0) { continue }
-                                    $totalFolderBytes += $fi.Length
-                                    $totalFolderCount++
-                                    if ($fi.LastWriteTime -lt $minDt) { $minDt = $fi.LastWriteTime }
-                                    if ($fi.LastWriteTime -gt $maxDt) { $maxDt = $fi.LastWriteTime }
-                                    $ext = $fi.Extension.ToLowerInvariant()
-                                    $t = if ($StorageExtMap.ContainsKey($ext)) { $StorageExtMap[$ext] } else { 'Other' }
-                                    if ($t -ne 'Other') {
-                                        if ($typeCounts.ContainsKey($t)) { $typeCounts[$t] = $typeCounts[$t] + 1 }
-                                        else { $typeCounts[$t] = 1 }
-                                    }
-                                } catch { }
-                            }
-                        } catch { }
-
-                        # Child folders (each recorded as a subfolder row)
-                        $childDirs = @()
-                        try {
-                            $childDirs = [System.IO.Directory]::EnumerateDirectories($topPath) | Sort-Object
-                        } catch { }
-
-                        foreach ($childPath in $childDirs) {
-                            try {
-                                $cdi = [System.IO.DirectoryInfo]::new($childPath)
-                                if (($cdi.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
-                                if (($cdi.Attributes -band [System.IO.FileAttributes]::System) -ne 0) { continue }
-                                if ($cdi.Name -match $StorageSkipFolderRegex) { continue }
-
-                                $st = Measure-DirectoryRecursive $childPath
-                                $totalFolderBytes += $st.bytes
-                                $totalFolderCount += $st.count
-                                if ($st.minDt -lt $minDt) { $minDt = $st.minDt }
-                                if ($st.maxDt -gt $maxDt) { $maxDt = $st.maxDt }
-                                foreach ($tk in $st.typeCounts.Keys) {
-                                    if ($typeCounts.ContainsKey($tk)) { $typeCounts[$tk] = $typeCounts[$tk] + $st.typeCounts[$tk] }
-                                    else { $typeCounts[$tk] = $st.typeCounts[$tk] }
-                                }
-
-                                if ($st.count -gt 0 -or $st.bytes -gt 0) {
-                                    $subSize = Convert-BytesToFolderSize $st.bytes
-                                    [void]$subList.Add([ordered]@{
-                                        name = $cdi.Name
-                                        client = $clientName
-                                        size = $subSize.size
-                                        sizeUnit = $subSize.sizeUnit
-                                        rawSize = $subSize.rawSize
-                                        count = $st.count
-                                        fileType = Get-DominantFileType $st.typeCounts
-                                        notes = $childPath
-                                    })
-                                }
-                            } catch { }
-                        }
-
-                        $fSize = Convert-BytesToFolderSize $totalFolderBytes
+                        # Measure folder recursively and capture subfolder tree up to $StorageMaxSubfolderDepth
+                        $tree = Build-SubfolderTree $topPath $clientName 0 $StorageMaxSubfolderDepth
+                        $fSize = Convert-BytesToFolderSize $tree.bytes
                         [void]$folders.Add([ordered]@{
                             name = $folderName
                             client = $clientName
                             size = $fSize.size
                             sizeUnit = $fSize.sizeUnit
                             rawSize = $fSize.rawSize
-                            count = $totalFolderCount
-                            fileType = Get-DominantFileType $typeCounts
-                            dateRange = Format-FolderDateRange $minDt $maxDt
+                            count = $tree.count
+                            fileType = Get-DominantFileType $tree.typeCounts
+                            dateRange = Format-FolderDateRange $tree.minDt $tree.maxDt
                             notes = $topPath
-                            subfolders = @($subList)
+                            subfolders = @($tree.children)
                         })
                     } catch { }
                 }

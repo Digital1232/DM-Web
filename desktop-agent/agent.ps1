@@ -178,7 +178,7 @@ function Get-IdToken {
 function Invoke-Db([string]$method, [string]$path, $data) {
     $uri = "$DbUrl/$path.json?auth=$(Get-IdToken)"
     if ($null -eq $data) { return Invoke-RestMethod -Method $method -Uri $uri -TimeoutSec 20 }
-    $json = $data | ConvertTo-Json -Depth 8 -Compress
+    $json = $data | ConvertTo-Json -Depth 14 -Compress
     return Invoke-RestMethod -Method $method -Uri $uri -TimeoutSec 20 -ContentType 'application/json; charset=utf-8' `
         -Body ([Text.Encoding]::UTF8.GetBytes($json))
 }
