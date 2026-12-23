@@ -15,9 +15,12 @@ WHAT IS RECORDED
   - The name of the app in front (Photoshop, After Effects, Chrome ...)
   - For browsers, the site name when known (YouTube, Instagram, Canva ...)
   - Minutes per app, and Idle time (no mouse/keyboard for 2+ minutes)
+  - Storage summary: total/used space of all drives (C: size ONLY - no C: folders)
+  - On non-C: drives (D:, E:, ...): folder names, file count, size, and dominant file type
+    synced to One Desk > File Manager every 6 hours (or when an admin requests a rescan)
 
 NEVER RECORDED
-  Window titles, page addresses, keystrokes, screenshots, files, messages.
+  Window titles, page addresses, keystrokes, screenshots, file contents, C: folders, messages.
 
 DESKTOP WIDGET AND LOCK-SCREEN REMINDERS
   The floating One Desk card opens at sign-in. Drag the title to move it.

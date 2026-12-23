@@ -20,8 +20,9 @@ Write-Host '  While you are CHECKED IN on One Desk (not on a break), this PC rec
 Write-Host '  which app or website is in front and for how long. For example:'
 Write-Host '  Photoshop 3h, After Effects 1h, YouTube 30m.'
 Write-Host ''
-Write-Host '  Recorded:      app / website NAME and minutes, and Idle time.'
-Write-Host '  NOT recorded:  window titles, keystrokes, screenshots, files, messages.'
+Write-Host '  Recorded:      app / website NAME and minutes, Idle time, drive sizes,'
+Write-Host '                 and folder names/sizes on non-C: drives (File Manager).'
+Write-Host '  NOT recorded:  window titles, keystrokes, screenshots, C: folders, file contents.'
 Write-Host '  Visible to:    you, and your managers in One Desk > App Usage.'
 Write-Host ''
 $ok = Read-Host '  Type Y to agree and continue'
@@ -48,7 +49,7 @@ try {
 } finally { $pass = $null }
 
 New-Item -ItemType Directory -Force -Path $Dir | Out-Null
-foreach ($f in 'agent.ps1', 'launcher.vbs', 'uninstall.ps1', 'uninstall.cmd', 'tray.ps1', 'TrayWindows.cs', 'widget.ps1', 'widget.xaml', 'attendance-action.ps1') {
+foreach ($f in 'agent.ps1', 'launcher.vbs', 'uninstall.ps1', 'uninstall.cmd', 'tray.ps1', 'TrayWindows.cs', 'widget.ps1', 'widget.xaml', 'attendance-action.ps1', 'storage-scan.ps1') {
     Copy-Item (Join-Path $Src $f) (Join-Path $Dir $f) -Force
     Unblock-File (Join-Path $Dir $f) -ErrorAction SilentlyContinue
 }

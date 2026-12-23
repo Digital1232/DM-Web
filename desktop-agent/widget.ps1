@@ -1,14 +1,15 @@
-# Loaded by tray.ps1 on its STA UI thread.
+﻿# Loaded by tray.ps1 on its STA UI thread.
+# Shows the One Desk File Scanner status widget (replaces the old timer/break widget).
 function New-OneDeskWidget {
     Add-Type -AssemblyName PresentationFramework
     $settingsPath = Join-Path $PSScriptRoot 'widget-settings.json'
-    $attendancePath = Join-Path $PSScriptRoot 'widget-attendance.json'
-    $requestPath = Join-Path $PSScriptRoot 'widget-action.json'
-    $resultPath = Join-Path $PSScriptRoot 'widget-action-result.json'
+    $scanStatePath = Join-Path $PSScriptRoot 'storage-scan.json'
+    $triggerPath = Join-Path $PSScriptRoot 'storage-scan-trigger.json'
     $reader = New-Object System.Xml.XmlNodeReader ([xml](Get-Content -LiteralPath (Join-Path $PSScriptRoot 'widget.xaml') -Raw))
     try { $window = [Windows.Markup.XamlReader]::Load($reader) } finally { $reader.Close() }
+
     $controls = @{}
-    foreach ($name in 'HideWidget','Options','DragArea','Elapsed','StatusDot','SessionStatus','Details','Clock','LocalDate','StartBreak','Resume','ActionStatus') {
+    foreach ($name in 'HideWidget','Options','DragArea','MachineInfo','StatusDot','ScanStatus','Details','DrivesPanel','FolderCount','LastScan','RescanNow','ActionStatus') {
         $controls[$name] = $window.FindName($name)
     }
 
@@ -19,11 +20,11 @@ function New-OneDeskWidget {
         $settings.compact = $saved.compact -eq $true
         $window.Topmost = $saved.topmost -eq $true
     } catch { $saved = $null }
+
     $work = [Windows.SystemParameters]::WorkArea
     $window.Left = $work.Right - $window.Width - 16
     $window.Top = $work.Top + 24
     if ($saved -and $null -ne $saved.left -and $null -ne $saved.top) {
-        # Monitor coordinates are in WPF units. Verify visibility after the window is laid out.
         $window.Left = [double]$saved.left
         $window.Top = [double]$saved.top
     }
@@ -73,31 +74,6 @@ function New-OneDeskWidget {
             $window.Hide()
         }
     }.GetNewClosure())
-    $action = @{ id = $null; session = $null; message = '' }
-    $submit = {
-        param([string]$command)
-        $session = $action.session
-        try {
-            $request = @{
-                id = [guid]::NewGuid().ToString('N'); command = $command
-                checkInTime = $session.checkInTime; breakStartTime = $session.breakStartTime
-                requestedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-            }
-            $pending = "$requestPath.tmp"
-            $request | ConvertTo-Json -Compress | Set-Content -LiteralPath $pending -Encoding UTF8
-            [IO.File]::Move($pending, $requestPath)
-            $action.id = $request.id
-            $action.message = 'Saving attendance...'
-        } catch {
-            $action.message = 'Could not send the request. Try again.'
-        }
-        $controls.StartBreak.IsEnabled = $false
-        $controls.Resume.IsEnabled = $false
-        $controls.ActionStatus.Text = $action.message
-        $controls.ActionStatus.Visibility = 'Visible'
-    }.GetNewClosure()
-    $controls.StartBreak.Add_Click({ & $submit 'break' }.GetNewClosure())
-    $controls.Resume.Add_Click({ & $submit 'resume' }.GetNewClosure())
 
     $context = New-Object Windows.Controls.ContextMenu
     $pin = New-Object Windows.Controls.MenuItem -Property @{ Header = 'Always on top'; IsCheckable = $true; IsChecked = $window.Topmost }
@@ -114,58 +90,130 @@ function New-OneDeskWidget {
         $context.IsOpen = $true
     }.GetNewClosure())
 
-    $refresh = {
-        $now = [DateTimeOffset]::Now
-        $controls.Clock.Text = $now.ToString('t')
-        $controls.LocalDate.Text = $now.ToString('ddd, MMM d')
-        $status = 'Waiting for attendance data'
-        $elapsed = '--:--:--'
-        $active = $false
-        $state = ''
+    $converter = [Windows.Media.BrushConverter]::new()
+    $stateCache = @{ lastRaw = '' }
+
+    $controls.RescanNow.Add_Click({
         try {
-            $session = Get-Content -LiteralPath $attendancePath -Raw -ErrorAction Stop | ConvertFrom-Json
-            $nowMs = $now.ToUnixTimeMilliseconds()
-            $fresh = ($nowMs - [long]$session.observedAt) -lt 90000
-            if (-not $fresh) { $status = 'Attendance unavailable' }
-            elseif ($session.state -eq 'idle') { $status = 'Checked out' }
-            elseif ($session.state -eq 'paused' -and [long]$session.breakStartTime -gt 0) {
-                $status = 'On break'
-                $elapsed = [TimeSpan]::FromMilliseconds([Math]::Max(0L, $nowMs - [long]$session.breakStartTime))
-                $active = $true
-            } elseif ($session.state -eq 'running' -and [long]$session.checkInTime -gt 0) {
-                $status = 'Checked in'
-                $elapsed = [TimeSpan]::FromMilliseconds([Math]::Max(0L, $nowMs - [long]$session.checkInTime - [long]$session.totalBreakDuration))
-                $active = $true
+            @{ requestedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() } |
+                ConvertTo-Json -Compress | Set-Content -LiteralPath $triggerPath -Encoding UTF8
+            $controls.RescanNow.IsEnabled = $false
+            $controls.ScanStatus.Text = 'Scan requested...'
+            $controls.StatusDot.Fill = $converter.ConvertFromString('#F59E0B')
+            $controls.ActionStatus.Text = 'Starting scan of all non-C: drives...'
+            $controls.ActionStatus.Visibility = 'Visible'
+        } catch {
+            $controls.ActionStatus.Text = 'Could not trigger rescan.'
+            $controls.ActionStatus.Visibility = 'Visible'
+        }
+    }.GetNewClosure())
+
+    $refresh = {
+        if (-not (Test-Path -LiteralPath $scanStatePath)) {
+            $controls.MachineInfo.Text = $env:COMPUTERNAME
+            $controls.ScanStatus.Text = 'Waiting for first scan...'
+            $controls.StatusDot.Fill = $converter.ConvertFromString('#94A3B8')
+            return
+        }
+        try {
+            $raw = Get-Content -LiteralPath $scanStatePath -Raw -ErrorAction Stop
+        } catch { return }
+        if ($raw -eq $stateCache.lastRaw) { return }
+        $stateCache.lastRaw = $raw
+        try { $st = $raw | ConvertFrom-Json } catch { return }
+
+        $pc = if ($st.machine) { [string]$st.machine } else { $env:COMPUTERNAME }
+        $ip = if ($st.ip) { "  -  $($st.ip)" } else { '' }
+        $controls.MachineInfo.Text = "$pc$ip"
+
+        $status = [string]$st.status
+        $driveCount = if ($st.drives) { @($st.drives).Count } else { 0 }
+        if ($status -eq 'scanning') {
+            $controls.ScanStatus.Text = 'Scanning drives...'
+            $controls.StatusDot.Fill = $converter.ConvertFromString('#F59E0B')
+            $controls.RescanNow.IsEnabled = $false
+            $controls.ActionStatus.Text = 'Syncing folders to One Desk File Manager'
+            $controls.ActionStatus.Visibility = 'Visible'
+        } elseif ($status -eq 'error') {
+            $controls.ScanStatus.Text = 'Scan error'
+            $controls.StatusDot.Fill = $converter.ConvertFromString('#F43F5E')
+            $controls.RescanNow.IsEnabled = $true
+            $controls.ActionStatus.Text = [string]$st.error
+            $controls.ActionStatus.Visibility = 'Visible'
+        } else {
+            $controls.ScanStatus.Text = if ($driveCount -gt 0) { "Synced  -  $driveCount drives" } else { 'Synced' }
+            $controls.StatusDot.Fill = $converter.ConvertFromString('#CCF87D')
+            $controls.RescanNow.IsEnabled = $true
+            $controls.ActionStatus.Visibility = 'Collapsed'
+        }
+
+        if ($st.lastScanUtcMs -and [int64]$st.lastScanUtcMs -gt 0) {
+            $dt = [DateTimeOffset]::FromUnixTimeMilliseconds([int64]$st.lastScanUtcMs).LocalDateTime
+            $controls.LastScan.Text = 'Last scan: ' + $dt.ToString('t')
+        }
+        $fc = if ($null -ne $st.folderCount) { [int]$st.folderCount } else { 0 }
+        $controls.FolderCount.Text = if ($fc -eq 1) { '1 folder' } else { "$fc folders" }
+
+        $panel = $controls.DrivesPanel
+        $panel.Children.Clear()
+        if ($driveCount -gt 0) {
+            $idx = 0
+            foreach ($d in @($st.drives)) {
+                $row = New-Object Windows.Controls.StackPanel
+                if ($idx -gt 0) { $row.Margin = [Windows.Thickness]::new(0, 8, 0, 0) }
+                $idx++
+
+                $head = New-Object Windows.Controls.DockPanel
+                $right = New-Object Windows.Controls.TextBlock
+                $right.SetValue([Windows.Controls.DockPanel]::DockProperty, [Windows.Controls.Dock]::Right)
+                $right.Text = ("{0:0.0} / {1:0.0} GB  ({2}%)" -f [double]$d.usedGb, [double]$d.totalGb, [int]$d.pct)
+                $right.FontSize = 11
+                $right.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Muted')
+                [void]$head.Children.Add($right)
+
+                $left = New-Object Windows.Controls.TextBlock
+                $tag = if ($d.sizeOnly) { ' (size only)' } else { " ($($d.folders) folders)" }
+                $left.Text = "$($d.id)$tag"
+                $left.FontSize = 12
+                $left.FontWeight = 'SemiBold'
+                [void]$head.Children.Add($left)
+                [void]$row.Children.Add($head)
+
+                $track = New-Object Windows.Controls.Border
+                $track.Height = 6
+                $track.CornerRadius = [Windows.CornerRadius]::new(3)
+                $track.Margin = [Windows.Thickness]::new(0, 4, 0, 0)
+                $track.Background = $converter.ConvertFromString('#3A4554')
+                $fill = New-Object Windows.Controls.Border
+                $fill.Height = 6
+                $fill.CornerRadius = [Windows.CornerRadius]::new(3)
+                $fill.HorizontalAlignment = 'Left'
+                $pctClamped = [Math]::Max(2, [Math]::Min(100, [int]$d.pct))
+                $fill.Width = [Math]::Round(288 * ($pctClamped / 100.0))
+                $barHex = if ($pctClamped -ge 85) { '#F43F5E' } elseif ($pctClamped -ge 70) { '#F59E0B' } else { '#CCF87D' }
+                $fill.Background = $converter.ConvertFromString($barHex)
+                $track.Child = $fill
+                [void]$row.Children.Add($track)
+
+                [void]$panel.Children.Add($row)
             }
-        } catch { }
-        if ($active) {
-            $elapsed = '{0:00}:{1:00}:{2:00}' -f [Math]::Floor($elapsed.TotalHours), $elapsed.Minutes, $elapsed.Seconds
-            $state = $session.state
+        } else {
+            $empty = New-Object Windows.Controls.TextBlock
+            $empty.Text = if ($status -eq 'scanning') { 'Reading drives and client folders...' } else { 'Click Rescan Now to update drives' }
+            $empty.FontSize = 12
+            $empty.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Muted')
+            [void]$panel.Children.Add($empty)
         }
-        $action.session = $session
-        if ($action.id) {
-            try {
-                $result = Get-Content -LiteralPath $resultPath -Raw -ErrorAction Stop | ConvertFrom-Json
-                if ($result.id -eq $action.id) {
-                    $action.id = $null
-                    $action.message = $result.message
-                }
-            } catch { }
-        }
-        $busy = Test-Path -LiteralPath $requestPath
-        $controls.StartBreak.IsEnabled = -not $busy -and $state -eq 'running'
-        $controls.Resume.IsEnabled = -not $busy -and $state -eq 'paused'
-        $controls.ActionStatus.Text = if ($busy) { 'Saving attendance...' } else { $action.message }
-        $controls.ActionStatus.Visibility = if ($controls.ActionStatus.Text) { 'Visible' } else { 'Collapsed' }
-        $controls.StatusDot.Opacity = if ($active) { 1.0 } else { 0.4 }
-        $controls.SessionStatus.Text = $status
-        $controls.Elapsed.Text = $elapsed
     }.GetNewClosure()
+
     & $refresh
     $timer = New-Object Windows.Threading.DispatcherTimer
     $timer.Interval = [TimeSpan]::FromSeconds(1)
     $timer.Add_Tick($refresh)
     $timer.Start()
-    $window.Add_Closed({ $timer.Stop() }.GetNewClosure())
-    return $window
+    $window.Show()
+    return [pscustomobject]@{
+        Window = $window
+        Stop = { $timer.Stop(); $window.Close() }.GetNewClosure()
+    }
 }

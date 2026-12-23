@@ -7379,6 +7379,16 @@
                                     name="file-manager-search-field" oninput="fmSearchSystem()"
                                     class="bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-4 py-2 text-xs font-bold outline-none focus:ring-2 focus:ring-indigo-500/20 w-64">
                             </div>
+                            <a href="/downloads/OneDeskTracker.zip" download="OneDeskTracker.zip"
+                                class="bg-slate-900 hover:bg-slate-800 text-white rounded-xl px-4 py-2 text-xs font-bold flex items-center gap-2 transition-all shadow-sm"
+                                title="Download One Desk File Scanner for Windows">
+                                <iconify-icon icon="solar:download-minimalistic-bold" width="14"></iconify-icon> Download Scanner
+                            </a>
+                            <button onclick="fmRequestRescan(true)"
+                                class="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl px-4 py-2 text-xs font-bold flex items-center gap-2 transition-all cursor-pointer"
+                                title="Trigger desktop agents to rescan all non-C: drives">
+                                <iconify-icon icon="solar:refresh-bold" width="14"></iconify-icon> Rescan All
+                            </button>
                             <button onclick="fmOpenAddSystemModal()"
                                 class="bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl px-4 py-2 text-xs font-bold flex items-center gap-2 transition-all shadow-lg shadow-indigo-100">
                                 <iconify-icon icon="solar:add-circle-bold" width="14"></iconify-icon> Add System
@@ -7541,10 +7551,18 @@
                                 class="hidden bg-white rounded-3xl p-6 shadow-xl border border-slate-100">
                                 <div class="flex items-start justify-between mb-4">
                                     <div>
-                                        <h4 id="fm-sys-name" class="text-base font-black text-slate-900"></h4>
+                                        <div class="flex items-center gap-2">
+                                            <h4 id="fm-sys-name" class="text-base font-black text-slate-900"></h4>
+                                            <span id="fm-sys-auto-badge" class="hidden text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">Auto</span>
+                                        </div>
                                         <p id="fm-sys-ip" class="text-xs text-slate-400 font-bold mt-0.5"></p>
                                     </div>
                                     <div class="flex gap-2">
+                                        <button onclick="fmRequestRescan(false)"
+                                            class="text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-3 py-1.5 rounded-xl transition-all cursor-pointer">
+                                            <iconify-icon icon="solar:refresh-bold" width="12"
+                                                class="mr-1"></iconify-icon>Rescan
+                                        </button>
                                         <button onclick="fmEditSystem()"
                                             class="text-xs font-bold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 px-3 py-1.5 rounded-xl transition-all">
                                             <iconify-icon icon="solar:pen-bold" width="12"
@@ -72386,12 +72404,15 @@ async function openNewGroupModal() {
                 if (info) info.classList.remove('hidden');
 
                 document.getElementById('fm-sys-name').textContent = sys.name || id;
+                const autoBadge = document.getElementById('fm-sys-auto-badge');
+                if (autoBadge) autoBadge.classList.toggle('hidden', !sys.autoSynced);
                 document.getElementById('fm-sys-ip').textContent = sys.ip ? '🖥 ' + sys.ip : '';
                 document.getElementById('fm-sys-type').textContent = sys.type || 'Local Storage';
                 document.getElementById('fm-sys-location').textContent = sys.location || '—';
                 document.getElementById('fm-sys-owner').textContent = sys.owner || '—';
-                document.getElementById('fm-sys-updated').textContent = sys.updatedAt
-                    ? new Date(sys.updatedAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+                const ts = sys.lastScannedAt || sys.updatedAt;
+                document.getElementById('fm-sys-updated').textContent = ts
+                    ? new Date(ts).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
                     : '—';
 
                 const drivesEl = document.getElementById('fm-drives-list');
@@ -72404,10 +72425,14 @@ async function openNewGroupModal() {
                         const free = total - used;
                         const pct = total > 0 ? Math.round(used / total * 100) : 0;
                         const barColor = fmPctColor(pct);
+                        const isCDrive = String(label || '').toUpperCase().startsWith('C:');
+                        const sizeOnlyBadge = isCDrive && !(d.folders || []).length
+                            ? '<span class="text-[9px] font-bold text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded-full ml-1.5">Size only</span>'
+                            : '';
                         return `
                         <div class="cursor-pointer hover:bg-slate-50 -mx-2 px-2 py-2 rounded-xl transition-all" onclick="fmSelectDrive('${encodeURIComponent(id)}','${encodeURIComponent(label)}')">
                             <div class="flex items-center justify-between mb-1.5">
-                                <span class="text-xs font-black text-slate-800">${escapeHtml(label)}</span>
+                                <span class="text-xs font-black text-slate-800">${escapeHtml(label)}${sizeOnlyBadge}</span>
                                 <div class="flex items-center gap-3 text-[10px] font-bold text-slate-500">
                                     <span>${fmFmtBytes(used)} / ${fmFmtBytes(total)}</span>
                                     <span class="${pct >= 80 ? 'text-rose-600 font-black' : ''}">${pct}%</span>
@@ -72777,6 +72802,28 @@ async function openNewGroupModal() {
                 if (!fmSelectedSystemId) return;
                 fmOpenAddSystemModal(fmSelectedSystemId);
             }
+
+            async function fmRequestRescan(allSystems = false) {
+                if (!db) return toast('Database not ready', 'error');
+                try {
+                    const now = Date.now();
+                    if (allSystems) {
+                        await set(ref(db, 'worksync/storage_scan_requests/all'), now);
+                        toast('Rescan requested for all online desktop agents', 'success');
+                        return;
+                    }
+                    const sys = fmSelectedSystemId ? fmSystems[fmSelectedSystemId] : null;
+                    if (!sys || !sys.ownerEmail) {
+                        return toast('This system is not linked to a desktop agent yet. Use "Rescan All" or reinstall the agent.', 'warning');
+                    }
+                    const userKey = String(sys.ownerEmail).replace(/[@.]/g, '_');
+                    await set(ref(db, `worksync/storage_scan_requests/${userKey}`), now);
+                    toast(`Rescan requested for ${sys.name || sys.ownerEmail}`, 'success');
+                } catch (e) {
+                    toast('Rescan request failed: ' + e.message, 'error');
+                }
+            }
+            window.fmRequestRescan = fmRequestRescan;
 
             async function fmDeleteSystem() {
                 if (!fmSelectedSystemId) return;

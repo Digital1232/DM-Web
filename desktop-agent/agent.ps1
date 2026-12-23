@@ -178,7 +178,7 @@ function Get-IdToken {
 function Invoke-Db([string]$method, [string]$path, $data) {
     $uri = "$DbUrl/$path.json?auth=$(Get-IdToken)"
     if ($null -eq $data) { return Invoke-RestMethod -Method $method -Uri $uri -TimeoutSec 20 }
-    $json = $data | ConvertTo-Json -Depth 6 -Compress
+    $json = $data | ConvertTo-Json -Depth 8 -Compress
     return Invoke-RestMethod -Method $method -Uri $uri -TimeoutSec 20 -ContentType 'application/json; charset=utf-8' `
         -Body ([Text.Encoding]::UTF8.GetBytes($json))
 }
@@ -279,8 +279,10 @@ function Update-Session {
 
 # ---------------------------------------------------------------- main loop
 . (Join-Path $PSScriptRoot 'attendance-action.ps1')
+. (Join-Path $PSScriptRoot 'storage-scan.ps1')
 Write-Log "Agent $AgentVersion started for $($cfg.email) on $Machine (pid $PID)"
 Load-LocalState
+Load-StorageScanState
 $CurrentApp = ''
 $LastFlush = Get-Date
 $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -298,6 +300,9 @@ while ($true) {
         if (((Get-Date) - $SessionCheckedAt).TotalSeconds -ge $SessionCheckSeconds) { Update-Session }
         try { Invoke-WidgetAttendanceAction } catch {
             Write-Log "Widget attendance request is pending ($($_.Exception.GetType().Name))."
+        }
+        try { Invoke-LocalStorageTriggerIfPending } catch {
+            Write-Log "Local storage trigger error: $($_.Exception.Message)"
         }
 
         if ($SessionRunning -and $delta -gt 0) {
@@ -331,6 +336,9 @@ while ($true) {
                     lastSeen = [long]([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
                     state = $SessionState; currentApp = $CurrentApp
                 }) | Out-Null
+            try { Invoke-StorageScanIfDue } catch {
+                Write-Log "Storage scan check error: $($_.Exception.Message)"
+            }
         }
     } catch {
         Write-Log "Loop error: $($_.Exception.Message)"
