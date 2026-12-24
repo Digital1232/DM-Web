@@ -52268,31 +52268,50 @@ async function openNewGroupModal() {
                     userCompletedTasks.forEach(t => addItem(t.id, t, '', t.status));
 
                     if (completedPopupEmail(userEmail) === completedPopupEmail(SNEHA_EMAIL)) {
+                        const findPoolTask = (tid) => {
+                            const tidLower = String(tid || '').trim().toLowerCase();
+                            return pool.find(tk => tk && String(tk.id || '').trim().toLowerCase() === tidLower);
+                        };
+
+                        const snehaNorm = completedPopupEmail(SNEHA_EMAIL);
                         const todaySelections = snehaSelections.filter(s =>
-                            (s.userId || '').toLowerCase() === SNEHA_EMAIL &&
+                            s && completedPopupEmail(s.userId || s.userEmail || s.email) === snehaNorm &&
                             Number(s.timestamp || 0) >= todayStartTsVal &&
                             Number(s.timestamp || 0) < todayEndTsVal
                         );
                         const selectionsByTask = new Map();
                         todaySelections.forEach(s => {
                             if (!s.taskId) return;
-                            if (!selectionsByTask.has(s.taskId)) selectionsByTask.set(s.taskId, new Set());
-                            (s.selectedItems || []).forEach(item => selectionsByTask.get(s.taskId).add(item));
+                            if (!selectionsByTask.has(s.taskId)) {
+                                selectionsByTask.set(s.taskId, { items: new Set(), sample: s });
+                            }
+                            const entry = selectionsByTask.get(s.taskId);
+                            (s.selectedItems || s.selectedSections || []).forEach(item => entry.items.add(item));
                         });
-                        selectionsByTask.forEach((items, taskId) => {
-                            const t = tasks.find(tk => tk.id === taskId);
+                        selectionsByTask.forEach(({ items, sample }, taskId) => {
+                            const t = findPoolTask(taskId) || {
+                                id: taskId,
+                                desc: sample.taskDesc || taskId,
+                                client: sample.client || 'Other',
+                                status: 'Content Work'
+                            };
                             const label = items.size ? `[ ${Array.from(items).join(', ')} ]` : '';
                             addItem(taskId, t, label, 'Content Work');
                         });
 
                         const todayQc = qcReports.filter(r =>
-                            (r.qcEmail || '').toLowerCase().trim() === SNEHA_EMAIL &&
+                            r && completedPopupEmail(r.qcEmail || r.reviewerEmail || r.userId || r.userEmail) === snehaNorm &&
                             Number(r.timestamp || 0) >= todayStartTsVal &&
                             Number(r.timestamp || 0) < todayEndTsVal
                         );
                         todayQc.forEach(r => {
                             if (!r.taskId) return;
-                            const t = tasks.find(tk => tk.id === r.taskId);
+                            const t = findPoolTask(r.taskId) || {
+                                id: r.taskId,
+                                desc: r.taskDesc || r.taskId,
+                                client: r.client || 'Other',
+                                status: 'QC Done'
+                            };
                             const qcType = r.type ? String(r.type).trim() : 'Review';
                             addItem(r.taskId, t, `[QC – ${qcType}]`, 'QC Done');
                         });
