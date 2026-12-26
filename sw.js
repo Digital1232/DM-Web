@@ -18,7 +18,6 @@ const PRECACHE_ASSETS = [
   './js/mobile-app.js',
   './js/shoot-mode.js',
   './js/toasts.js',
-  './js/december-snow.js',
   './img/december-santa.svg',
   './img/december-xmas-tree.svg',
   './img/app-icon-192.jpg',
