@@ -33,6 +33,12 @@ $pidFile = Join-Path $Dir 'agent.pid'
 if (Test-Path $pidFile) {
     try { Stop-Process -Id ([int](Get-Content $pidFile)) -Force -ErrorAction Stop } catch { }
 }
+try {
+    Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
+        Where-Object { $_.CommandLine -like '*OneDeskTracker*agent.ps1*' } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+} catch { }
+Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
 
 $email = (Read-Host '  One Desk email').Trim()
 $sec = Read-Host '  One Desk password' -AsSecureString
