@@ -7085,6 +7085,16 @@
                                 <div id="qc-history-list" class="space-y-3"></div>
                             </div>
 
+                            <section id="video-qc" hidden class="rounded-2xl border border-slate-200 p-5 space-y-3">
+                                <div class="flex flex-wrap items-center gap-3">
+                                    <button type="button" id="video-qc-run" class="rounded-xl bg-indigo-600 text-white px-4 py-2 font-bold text-sm">Run AI QC</button>
+                                    <select id="video-qc-file" aria-label="Jira video attachment" hidden class="max-w-full rounded-lg border p-2 text-sm"></select>
+                                </div>
+                                <p class="text-xs text-slate-500">Gemini receives a copy of the selected Jira video and brief. Review findings before submitting QC.</p>
+                                <p id="video-qc-status" role="status" class="text-sm"></p>
+                                <video id="video-qc-player" controls playsinline hidden class="max-h-96 w-full rounded-xl"></video>
+                                <div id="video-qc-results" class="space-y-3"></div>
+                            </section>
                             <div id="qc-checklist-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
                                 <!-- Checklist categories injected here -->
                             </div>
@@ -19614,6 +19624,7 @@
             }
 
             function loadQcTaskDetails(id) {
+                window.OneDeskVideoQC?.reset();
                 const task = tasks.find(t => t.id === id);
                 const container = document.getElementById('qc-form-container');
                 const empty = document.getElementById('qc-empty-state');
@@ -19723,7 +19734,7 @@
                     <div class="space-y-2 flex-1">
                         ${allItems.map(item => ` 
                             <label class="flex items-start gap-3 p-3 bg-white border border-slate-100 rounded-xl cursor-pointer hover:border-indigo-200 transition-all group">
-                                <input type="checkbox" name="qc_item" value="${cat.category}|${item}" onchange="updateQcApproveButtonState()" class="w-4 h-4 rounded mt-0.5 text-rose-600 focus:ring-rose-500">
+                                <input type="checkbox" name="qc_item" value="${escapeHtml(cat.category + '|' + item)}" onchange="updateQcApproveButtonState()" class="w-4 h-4 rounded mt-0.5 text-rose-600 focus:ring-rose-500">
                                 <span class="text-[11px] font-bold text-slate-700 group-hover:text-rose-600 transition-colors">${escapeHtml(item)}</span>
                             </label>
                         `).join('')}
@@ -19732,6 +19743,8 @@
                 }).join('');
 
                 updateQcApproveButtonState();
+                const task = tasks.find(t => t.id === document.getElementById('qc-task-select').value);
+                window.OneDeskVideoQC?.reset(type === 'video' && task && !task.manual && !isInternalTaskId(task.id) && canViewQcPortal() ? task.id : '');
             }
 
             function addQcCustomItem(category) {
@@ -46079,6 +46092,84 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                 }
             }
 
+            async function sendAgentDm(email, text) {
+                const sender = currentUser?.email;
+                const recipient = getChatSafeUsersList().find(user => user.email.toLowerCase() === email.toLowerCase());
+                if (!sender || !recipient || sender.toLowerCase() === email.toLowerCase() || !text.trim()) {
+                    throw new Error('Choose a valid chat recipient and message.');
+                }
+                const payload = { senderEmail: sender, senderName: currentUser.name || sender, text, timestamp: Date.now() };
+                await publishChatMessage(dmId(sender, email), payload, text, [eKey(sender), eKey(email)]);
+            }
+
+            async function publishChatMessage(targetConvId, payload, lastMsg, dmMembers) {
+                const savedText = payload.text;
+                // Parallel Firebase push & conversation update
+                const convUpdateData = {
+                    lastMessage: lastMsg,
+                    lastTimestamp: Date.now(),
+                    lastSenderEmail: currentUser.email,
+                    lastSenderName: currentUser.name || currentUser.email
+                };
+                if (targetConvId.startsWith('dm_')) {
+                    convUpdateData.type = 'dm';
+                    const parts = dmMembers || targetConvId.replace('dm_', '').split('_');
+                    if (parts.length >= 2) {
+                        convUpdateData.members = {
+                            [parts[0]]: true,
+                            [parts[1]]: true
+                        };
+                    }
+                }
+                // ⚡ Immediately update local in-memory conversations and disk cache
+                if (typeof chatConversations !== 'undefined' && chatConversations) {
+                    chatConversations[targetConvId] = { ...(chatConversations[targetConvId] || {}), ...convUpdateData };
+                    const altId = getAltDmId(targetConvId);
+                    if (altId) chatConversations[altId] = { ...(chatConversations[altId] || {}), ...convUpdateData };
+                    if (typeof saveConversationsDiskCache === 'function') saveConversationsDiskCache();
+                    if (typeof renderChatSidebar === 'function') renderChatSidebar();
+                }
+
+                const updates = [
+                    push(ref(db, `worksync/messages/${targetConvId}`), payload),
+                    update(ref(db, `worksync/conversations/${targetConvId}`), convUpdateData)
+                ];
+                const altTargetConvId = getAltDmId(targetConvId);
+                if (altTargetConvId) {
+                    updates.push(
+                        update(ref(db, `worksync/conversations/${altTargetConvId}`), convUpdateData).catch(() => { })
+                    );
+                }
+                await Promise.all(updates);
+
+                // Trigger push notification to DM/group recipients from sender
+                if (window.PushManager && typeof window.PushManager.notifyChatRecipients === 'function') {
+                    const convObj = (typeof chatConversations !== 'undefined' && chatConversations) ? chatConversations[targetConvId] : null;
+                    window.PushManager.notifyChatRecipients({
+                        convId: targetConvId,
+                        conv: convObj,
+                        senderEmail: currentUser.email,
+                        senderName: currentUser.name || currentUser.email,
+                        text: savedText,
+                        attachmentName: payload.attachmentName,
+                        attachmentsCount: payload.attachments ? payload.attachments.length : 0
+                    });
+                }
+
+                // Mark conversation as read for sender
+                const senderKey = eKey(currentUser.email);
+                const storedLastSeenKey = 'worksync_last_read_' + senderKey;
+                try {
+                    const stored = JSON.parse(localStorage.getItem(storedLastSeenKey) || '{}');
+                    stored[targetConvId] = convUpdateData.lastTimestamp;
+                    if (altTargetConvId) stored[altTargetConvId] = convUpdateData.lastTimestamp;
+                    localStorage.setItem(storedLastSeenKey, JSON.stringify(stored));
+                } catch (e) { }
+                unreadCounts[targetConvId] = 0;
+                if (altTargetConvId) unreadCounts[altTargetConvId] = 0;
+                renderChatBadge();
+            }
+
             async function sendMessage() {
                 if (isSendingChatMsg) return;
                 const input = document.getElementById('msg-input');
@@ -46172,70 +46263,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         return;
                     }
 
-                    // Parallel Firebase push & conversation update
-                    const convUpdateData = {
-                        lastMessage: lastMsg,
-                        lastTimestamp: Date.now(),
-                        lastSenderEmail: currentUser.email,
-                        lastSenderName: currentUser.name || currentUser.email
-                    };
-                    if (targetConvId.startsWith('dm_')) {
-                        convUpdateData.type = 'dm';
-                        const parts = targetConvId.replace('dm_', '').split('_');
-                        if (parts.length >= 2) {
-                            convUpdateData.members = {
-                                [parts[0]]: true,
-                                [parts[1]]: true
-                            };
-                        }
-                    }
-                    // ⚡ Immediately update local in-memory conversations and disk cache
-                    if (typeof chatConversations !== 'undefined' && chatConversations) {
-                        chatConversations[targetConvId] = { ...(chatConversations[targetConvId] || {}), ...convUpdateData };
-                        const altId = getAltDmId(targetConvId);
-                        if (altId) chatConversations[altId] = { ...(chatConversations[altId] || {}), ...convUpdateData };
-                        if (typeof saveConversationsDiskCache === 'function') saveConversationsDiskCache();
-                        if (typeof renderChatSidebar === 'function') renderChatSidebar();
-                    }
-
-                    const updates = [
-                        push(ref(db, `worksync/messages/${targetConvId}`), payload),
-                        update(ref(db, `worksync/conversations/${targetConvId}`), convUpdateData)
-                    ];
-                    const altTargetConvId = getAltDmId(targetConvId);
-                    if (altTargetConvId) {
-                        updates.push(
-                            update(ref(db, `worksync/conversations/${altTargetConvId}`), convUpdateData).catch(() => { })
-                        );
-                    }
-                    await Promise.all(updates);
-
-                    // Trigger push notification to DM/group recipients from sender
-                    if (window.PushManager && typeof window.PushManager.notifyChatRecipients === 'function') {
-                        const convObj = (typeof chatConversations !== 'undefined' && chatConversations) ? chatConversations[targetConvId] : null;
-                        window.PushManager.notifyChatRecipients({
-                            convId: targetConvId,
-                            conv: convObj,
-                            senderEmail: currentUser.email,
-                            senderName: currentUser.name || currentUser.email,
-                            text: savedText,
-                            attachmentName: payload.attachmentName,
-                            attachmentsCount: payload.attachments ? payload.attachments.length : 0
-                        });
-                    }
-
-                    // Mark conversation as read for sender
-                    const senderKey = eKey(currentUser.email);
-                    const storedLastSeenKey = 'worksync_last_read_' + senderKey;
-                    try {
-                        const stored = JSON.parse(localStorage.getItem(storedLastSeenKey) || '{}');
-                        stored[targetConvId] = convUpdateData.lastTimestamp;
-                        if (altTargetConvId) stored[altTargetConvId] = convUpdateData.lastTimestamp;
-                        localStorage.setItem(storedLastSeenKey, JSON.stringify(stored));
-                    } catch (e) { }
-                    unreadCounts[targetConvId] = 0;
-                    if (altTargetConvId) unreadCounts[altTargetConvId] = 0;
-                    renderChatBadge();
+                    await publishChatMessage(targetConvId, payload, lastMsg);
                 } catch (err) {
                     console.error('Failed to send message:', err);
                     toast('Failed to send message: ' + err.message, 'error');
@@ -70342,8 +70370,119 @@ async function openNewGroupModal() {
                 updateStats();
                 return task;
             }
+            async function agentCreateStrategyEvent({ title, client, email, date, format } = {}) {
+                if (typeof canViewStrategyCalendar === 'function' && !canViewStrategyCalendar()) {
+                    throw new Error('You do not have permission to create Strategy Calendar events.');
+                }
+                const cleanTitle = String(title || '').trim();
+                const cleanClient = String(client || '').trim();
+                const postDate = /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) ? String(date) : localTodayYmd();
+                if (!cleanTitle) throw new Error('Task title is required.');
+                if (!cleanClient) throw new Error('Client is required.');
+                const cleanFormat = ['Video', 'Poster', 'Printing Material', 'Carousel', 'Story', 'Reel'].includes(format)
+                    ? format
+                    : '';
+                let owner = String(email || currentUser?.email || '').trim().toLowerCase();
+                if (cleanFormat === 'Poster' || cleanFormat === 'Printing Material') {
+                    owner = 'karthikavilpower@gmail.com';
+                }
+                const calculatedDueDate = typeof calculateDueDate4DaysBefore === 'function'
+                    ? calculateDueDate4DaysBefore(postDate)
+                    : postDate;
+                const evPayload = {
+                    title: cleanTitle,
+                    date: postDate,
+                    postDate,
+                    duedate: calculatedDueDate,
+                    platform: '',
+                    category: '',
+                    owner,
+                    client: cleanClient,
+                    status: 'To Do',
+                    desc: '',
+                    format: cleanFormat,
+                    folderPath: '',
+                    jiraId: '',
+                    videosCount: cleanFormat === 'Video' ? 1 : 0,
+                    postersCount: cleanFormat === 'Poster' ? 1 : 0,
+                    createdAt: Date.now(),
+                    createdBy: currentUser?.email || owner,
+                    updatedBy: currentUser?.email || owner,
+                    updatedAt: Date.now()
+                };
+                const pushPromise = push(ref(db, 'worksync/strategy_events'), evPayload);
+                const newEventId = pushPromise?.key;
+                let timer;
+                try {
+                    await Promise.race([
+                        pushPromise,
+                        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Strategy Calendar save was not confirmed. Check the calendar before retrying.')), 10000); })
+                    ]);
+                } finally { clearTimeout(timer); }
+                if (newEventId && typeof strategyEvents !== 'undefined' && strategyEvents) {
+                    strategyEvents[newEventId] = { ...evPayload };
+                }
+
+                const projectKey = getJiraProjectKeyForDate(postDate);
+                const jiraUrl = `https://${JIRA.domain}/rest/api/3/issue`;
+                const jiraPayload = {
+                    fields: {
+                        project: { key: projectKey },
+                        summary: cleanTitle,
+                        issuetype: { name: 'Task' },
+                        labels: [cleanClient.replace(/\s+/g, '_')],
+                        duedate: calculatedDueDate
+                    }
+                };
+                if (owner) {
+                    const assigneeUser = allUsersMap.get(owner.toLowerCase()) || { email: owner, name: owner };
+                    const accountId = await findJiraAccountId(assigneeUser);
+                    if (accountId) jiraPayload.fields.assignee = { id: accountId };
+                }
+                const res = await jiraRequest(jiraUrl, 'post', jiraPayload);
+                const jiraKey = res?.success ? (res.data?.key || res.key) : '';
+                if (!jiraKey) {
+                    throw new Error(`Strategy event saved, but Jira task failed: ${jiraErrorMessage(res)}`);
+                }
+                if (newEventId) {
+                    await update(ref(db, `worksync/strategy_events/${newEventId}`), { jiraId: jiraKey }).catch(() => {});
+                    if (typeof strategyEvents !== 'undefined' && strategyEvents && strategyEvents[newEventId]) {
+                        strategyEvents[newEventId].jiraId = jiraKey;
+                    }
+                }
+                if (cleanFormat === 'Video' && typeof createJiraThumbnailSubtaskForParent === 'function') {
+                    await createJiraThumbnailSubtaskForParent({
+                        parentKey: jiraKey,
+                        projectKey,
+                        title: cleanTitle,
+                        dueDate: calculatedDueDate,
+                        labels: jiraPayload.fields.labels,
+                        skipRemoteCheck: true,
+                        showCreatedToast: true
+                    }).catch(() => {});
+                }
+                if (typeof syncTasks === 'function') await syncTasks(true).catch(() => {});
+                if (typeof renderStrategyCalendar === 'function') renderStrategyCalendar();
+                const ownerName = (owner && allUsersMap.get(owner.toLowerCase())?.name) || owner || 'Unassigned';
+                return { id: jiraKey, eventId: newEventId, title: cleanTitle, client: cleanClient, assignee: ownerName, owner, postDate, duedate: calculatedDueDate, format: cleanFormat };
+            }
             window.__oneDeskAgentBridge = {
+                openVideoQc(taskId) {
+                    const task = tasks.find(t => isSameTaskId(t.id, taskId));
+                    if (!canViewQcPortal() || !task || task.manual || isInternalTaskId(task.id) || !isPendingQcTask(task)) return false;
+                    switchView('qc');
+                    renderQcTasks();
+                    loadQcTaskDetails(task.id);
+                    document.getElementById('qc-type').value = 'video';
+                    renderQcChecklist();
+                    document.getElementById('video-qc').scrollIntoView({ block: 'center' });
+                    return true;
+                },
+                sendDm: sendAgentDm,
+                getChatUsers: getChatSafeUsersList,
                 createTask: agentCreateInternalTask,
+                createStrategyEvent: agentCreateStrategyEvent,
+                canViewStrategyCalendar: () => (typeof canViewStrategyCalendar === 'function' ? canViewStrategyCalendar() : false),
                 getClients: () => getClientCatalog(),
                 getTasks: () => (Array.isArray(tasks) ? tasks : []),
                 getUserPlan: email => getUserDailyPlans(email),
@@ -79347,6 +79486,7 @@ async function openNewGroupModal() {
     <script defer src="js/oneReport.js"></script>
     <script defer src="js/dashboard-redesign.js"></script>
     <script defer src="js/desk-pet.js"></script>
+    <script defer src="js/video-qc.js"></script>
     <script defer src="js/ai-agent.js"></script>
     <!-- Pongal Harvest 2027 (disabled for now)
     <link rel="stylesheet" href="harvest2027.css">

@@ -71,6 +71,10 @@
         busy: false,
         mode: 'local', // 'local' | 'gemini'
         messages: [],
+        view: 'tasks',
+        filter: 'open',
+        query: '',
+        review: null,
         nextMsgId: 1,
         initialized: false,
         userEmail: '',
@@ -130,6 +134,8 @@
 
     function getUsersList() {
         const map = new Map();
+        const current = getCurrentUser();
+        if (current?.email) map.set(current.email.toLowerCase(), current);
         try {
             if (Array.isArray(window.USERS)) {
                 window.USERS.forEach(function (u) {
@@ -408,13 +414,21 @@
         return { client: '', options: [], rest: '' };
     }
 
+    function inferStrategyFormat(text) {
+        if (/\b(?:video|reel|reels|short|shorts)\b/i.test(text)) return 'Video';
+        if (/\b(?:printing|print|flyer|brochure|banner|flex)\b/i.test(text)) return 'Printing Material';
+        if (/\bposter\b/i.test(text)) return 'Poster';
+        return '';
+    }
+
     // Asks for whatever is missing, or returns the confirmation card
     function continueCreate(draft) {
         state.pending = null;
+        const isStrategy = draft.kind === 'strategy';
         const who = draft.user.name || draft.user.email;
         if (!draft.title) {
             state.pending = { field: 'title', draft: draft };
-            return { reply: `What is the title of the new task for ${who}${draft.client ? ' (' + draft.client + ')' : ''}? Type "cancel" to stop.` };
+            return { reply: `What is the title of the new ${isStrategy ? 'Strategy Calendar (Jira)' : 'internal'} task for ${who}${draft.client ? ' (' + draft.client + ')' : ''}? Type "cancel" to stop.` };
         }
         if (!draft.client) {
             state.pending = { field: 'client', draft: draft };
@@ -422,6 +436,20 @@
             return {
                 reply: (draft.clientText && !options.length ? `I couldn't find a client called "${draft.clientText}". ` : '') +
                     (options.length > 1 ? `Which client do you mean: ${options.slice(0, 6).join(', ')}?` : `Which client is "${draft.title}" for?`) + ' Type "cancel" to stop.'
+            };
+        }
+        if (isStrategy) {
+            const format = draft.format || inferStrategyFormat(draft.title);
+            const assignedNote = (format === 'Poster' || format === 'Printing Material') ? 'Karthika (auto)' : who;
+            return {
+                reply: 'Ready to create this Strategy Calendar (Jira) task. Confirm below:',
+                actions: [{
+                    type: 'create_strategy_task', needsConfirm: true,
+                    title: draft.title, client: draft.client, assigneeEmail: draft.user.email,
+                    date: draft.duedate, format: format,
+                    label: `Create Strategy (Jira): ${draft.title}`,
+                    detail: `${assignedNote} • ${draft.client} • Post ${draft.duedate}${format ? ' • ' + format : ''}`
+                }]
             };
         }
         return {
@@ -454,20 +482,29 @@
     }
 
     function startCreate(raw) {
-        const m = raw.match(/^(?:please\s+|can you\s+|could you\s+|i want to\s+|i need to\s+)*(?:create|add|make|new)\b((?:\s+(?:a|an|the|new|one|me|internal|manual|jira))*)\s+task\b\s*(.*)$/i);
+        const m = raw.match(/^(?:please\s+|can you\s+|could you\s+|i want to\s+|i need to\s+)*(?:create|add|make|new)\b((?:\s+(?:a|an|the|new|one|me|internal|manual|jira|strategy|content|cal[ae]nd[ae]r))*)\s+task\b\s*(.*)$/i);
         if (!m) return null;
-        if (/\bjira\b/i.test(m[1])) {
-            return { reply: 'I can create internal tasks only. For a Jira task, please use Add Task in the Tasks Hub.', actions: [{ type: 'navigate', view: 'tasks', label: 'Open Tasks Hub' }] };
-        }
+        let kind = /\b(?:jira|strategy|content\s+cal[ae]nd[ae]r)\b/i.test(m[1]) ? 'strategy' : 'internal';
         let rest = m[2].replace(/[?.!]+$/, '');
-        const draft = { title: '', client: '', user: getCurrentUser(), duedate: todayIso(), priority: 'Medium' };
+        const draft = { kind: kind, title: '', client: '', user: getCurrentUser(), duedate: todayIso(), priority: 'Medium', format: '' };
         const take = function (re) {
             const hit = rest.match(re);
             if (!hit) return '';
             rest = (rest.slice(0, hit.index) + ' ' + rest.slice(hit.index + hit[0].length)).trim();
-            return hit[1].trim();
+            return (hit[1] || '').trim();
         };
-        const stop = '(?=\\s*(?:[,;:]|\\b(?:client|title|titled|called|named|due|priority|for|assigned?|to)\\b|$))';
+        const stop = '(?=\\s*(?:[,;:]|\\b(?:client|title|titled|called|named|due|priority|for|assigned?|to|in|on|as)\\b|$))';
+
+        // Detect destination hints anywhere in the sentence (e.g. "in strategy calendar", "for jira", "(internal)")
+        const strategyHintRe = /\s*\(\s*(?:strategy\s+cal[ae]nd[ae]r(?:\s*\(\s*jira\s*\))?|content\s+cal[ae]nd[ae]r(?:\s*\(\s*jira\s*\))?|jira(?:\s+task)?|strategy)\s*\)|\s*(?:\b(?:in|on|for|under|into|to|as)\s+)?(?:the\s+)?\b(?:strategy\s+cal[ae]nd[ae]r|content\s+cal[ae]nd[ae]r|jira(?:\s+task)?|strategy)\b(?:\s*\(\s*jira\s*\))?/i;
+        const internalHintRe = /\s*\(\s*internal(?:\s+tasks?)?\s*\)|\s*(?:\b(?:in|on|for|under|into|to|as)\s+)?(?:an?\s+|the\s+)?\binternal(?:\s+tasks?)?\b/i;
+        if (strategyHintRe.test(rest)) {
+            draft.kind = 'strategy';
+            rest = rest.replace(strategyHintRe, ' ').replace(/\s*\(\s*\)/g, '').replace(/\s+/g, ' ').trim();
+        } else if (internalHintRe.test(rest)) {
+            draft.kind = 'internal';
+            rest = rest.replace(internalHintRe, ' ').replace(/\s*\(\s*\)/g, '').replace(/\s+/g, ' ').trim();
+        }
 
         // Take a clearly marked title out first, so its words are never read as names or dates
         draft.title = take(/(?:\b(?:title|titled|called|named)(?:\s+is)?\s*[:=-]?\s*)?["“]([^"”]+)["”]/i);
@@ -508,11 +545,14 @@
         if (!draft.title) draft.title = rest.replace(/^[\s,;:-]+|[\s,;:-]+$/g, '').replace(/^(and|with|to)\b\s*/i, '');
         if (/^(and|with|,)*$/i.test(draft.title)) draft.title = '';
         draft.title = draft.title.slice(0, 200);
+        if (draft.kind === 'strategy' && draft.title) draft.format = inferStrategyFormat(draft.title);
         return draft.user ? continueCreate(draft) : null;
     }
 
     /* ── Message Helpers ──────────────────────────────────────────────── */
     function addMessage(role, text, extra) {
+        state.view = 'chat';
+        state.review = null;
         const msg = {
             id: state.nextMsgId++,
             role: role,
@@ -541,11 +581,52 @@
     async function executeAction(action) {
         if (!action || !action.type) return;
 
+        if (action.type === 'send_dm') {
+            const session = state.session;
+            try {
+                await getBridge().sendDm(action.email, action.text);
+                if (session === state.session) addMessage('assistant', 'Message sent to ' + action.name + '.');
+            } catch (error) {
+                if (session === state.session) addMessage('assistant', 'Could not confirm delivery. Check Chat before retrying.');
+            }
+            return;
+        }
+
+        if (action.type === 'video_qc') {
+            if (getBridge().openVideoQc?.(action.taskId)) {
+                closeDrawer();
+                window.OneDeskVideoQC?.start();
+            }
+            else addMessage('assistant', 'Choose a Jira task in the QC queue and check your QC access.');
+            return;
+        }
         if (action.type === 'navigate') {
             const ok = navigateTo(action.view);
             const cleanLabel = String(action.label || action.view).replace(/^\s*open\s+/i, '');
             if (ok) notify('Opened ' + cleanLabel, 'success');
             else addMessage('assistant', 'Could not open that view right now.');
+            return;
+        }
+
+        if (action.type === 'create_strategy_task') {
+            const bridge = getBridge();
+            if (typeof bridge.createStrategyEvent !== 'function') {
+                addMessage('assistant', 'The app is still loading. Please refresh the page and try again.');
+                return;
+            }
+            const session = state.session;
+            try {
+                const created = await bridge.createStrategyEvent({
+                    title: action.title, client: action.client, email: action.assigneeEmail, date: action.date, format: action.format
+                });
+                if (session === state.session) {
+                    addMessage('assistant', `Done! Created Strategy Calendar event & Jira task ${created.id} for ${created.assignee} (post ${created.postDate}, due ${created.duedate}).`, {
+                        actions: [{ type: 'navigate', view: 'strategy-calendar', label: 'Open Strategy Calendar' }]
+                    });
+                }
+            } catch (err) {
+                if (session === state.session) addMessage('assistant', `"${action.title}" was not created: ${err.message || err}`);
+            }
             return;
         }
 
@@ -619,16 +700,56 @@
     }
 
     /* ── Local Smart Command Engine ───────────────────────────────────── */
+    function parseDirectMessage(raw) {
+        const match = raw.match(/^(?:please\s+)?send\s+([\s\S]+)\s+to\s+([^\n]+)$/i);
+        if (!match) return null;
+        const text = match[1].trim().replace(/^"([\s\S]*)"$/, '$1').trim();
+        const recipient = match[2].trim().toLowerCase();
+        if (!text) return { reply: 'What message would you like to send?' };
+        const users = getBridge().getChatUsers?.() || getUsersList();
+        const matches = users.filter(user => {
+            const name = String(user.name || '').trim().toLowerCase();
+            return user.email && user.email.toLowerCase() !== state.userEmail &&
+                [user.email.toLowerCase(), name, name.split(/\s+/)[0]].includes(recipient);
+        });
+        if (!matches.length) return { reply: 'I couldn’t find that person in Chat. Try their full name or email.' };
+        if (matches.length > 1) return { reply: 'Which person do you mean? Repeat the command with their email.\n' +
+            matches.map(user => user.name + ' · ' + user.email).join('\n') };
+        const user = matches[0];
+        return { directMessage: { type: 'send_dm', email: user.email, name: user.name || user.email, text } };
+    }
+
     function runLocalEngine(input) {
         const raw = String(input || '').trim();
         const lower = raw.toLowerCase();
         const allTasks = getTasks();
         const today = todayIso();
         if (state.pending) return answerPending(raw);
+        const directMessage = parseDirectMessage(raw);
+        if (directMessage) return directMessage;
         const scope = findScope(raw);
 
         // 1. Move / update status command (with confirmation)
         const taskId = extractTaskId(raw);
+        const namedQc = raw.match(/^(?:please\s+)?(?:do|run|start|perform)\s+(?:ai\s+)?(?:video\s+)?(?:qc|quality check)\s+(?:for|on)\s+(.+)$/i);
+        if (namedQc && !taskId) {
+            const query = namedQc[1].trim().toLowerCase();
+            const matches = allTasks.filter(task => task && !task.manual && isQcLike(task.status) &&
+                [taskTitle(task), task.client].some(value => String(value || '').toLowerCase().includes(query)));
+            if (!matches.length) return { reply: 'No matching Jira task in Quality Check. Try the task ID.' };
+            const actions = matches.map(task => ({
+                type: 'video_qc', taskId: task.id, label: task.id + ' · ' + taskTitle(task)
+            }));
+            if (actions.length === 1) return { videoReview: actions[0] };
+            return { reply: 'Which task should I review?', actions };
+        }
+        if (taskId && /\b(?:qc|quality check)\b/i.test(raw) && /\b(?:run|review|check|video|analyse|analyze)\b/i.test(raw) &&
+            !/\b(?:move|mark|set|change|update|send)\b/i.test(raw)) {
+            const task = findTaskById(taskId);
+            if (!task) return { reply: 'I could not find that task in One Desk.' };
+            return { reply: 'Choose the Jira video in the QC form to start the review.',
+                actions: [{ type: 'video_qc', taskId: task.id, label: 'Review video · ' + task.id }] };
+        }
         const creating = taskId ? null : startCreate(raw);
         if (creating) return creating;
         if (taskId && /\b(move|mark|set|change|update|send)\b/i.test(lower)) {
@@ -985,15 +1106,19 @@
                 if (item) out.actions.push({ type: 'navigate', view: item.view, label: 'Open ' + item.label });
                 return;
             }
-            if (a.type === 'create_task') {
+            if (a.type === 'create_task' || a.type === 'create_strategy_task') {
                 const user = findUserByEmail(a.assigneeEmail) || getCurrentUser();
                 const found = findClient(a.client);
-                const date = String(a.duedate || '');
+                const date = String(a.date || a.duedate || '');
+                const title = String(a.title || '').trim().slice(0, 200);
+                const isStrategy = a.type === 'create_strategy_task';
                 const next = continueCreate({
-                    title: String(a.title || '').trim().slice(0, 200), user: user,
+                    kind: isStrategy ? 'strategy' : 'internal',
+                    title: title, user: user,
                     client: found.client, clientOptions: found.options, clientText: String(a.client || ''),
                     duedate: /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= todayIso() ? date : todayIso(),
-                    priority: ['High', 'Medium', 'Low'].includes(a.priority) ? a.priority : 'Medium'
+                    priority: ['High', 'Medium', 'Low'].includes(a.priority) ? a.priority : 'Medium',
+                    format: a.format || (isStrategy ? inferStrategyFormat(title) : '')
                 });
                 if (next.actions) out.actions.push(...next.actions);
                 else out.reply = next.reply;
@@ -1060,6 +1185,14 @@
         try {
             // 1. Try instant local command engine first
             const local = runLocalEngine(clean);
+            if (local?.videoReview) {
+                await executeAction(local.videoReview);
+                return;
+            }
+            if (local?.directMessage) {
+                await executeAction(local.directMessage);
+                return;
+            }
             if (local) {
                 addMessage('assistant', local.reply, local);
                 return;
@@ -1077,7 +1210,8 @@
                 '• "Today\'s summary" / "Overdue tasks" / "Team workload"',
                 '• "Open daily plan" / "Open QC portal" / "Open settings"',
                 '• "Show tasks for Barath" / "Search reels"',
-                '• "Create a task for Barath client 3Jo: Diwali poster"',
+                '• "Create a task for Barath client 3Jo: Diwali poster (internal)"',
+                '• "Create a task New Year Poster for IVN in strategy calendar" (Jira + Strategy Calendar)',
                 '• "Move DEC-123 to Quality Check" (asks to confirm)',
                 '• "Assign DEC-123 to Sneha" / "Add DEC-123 to daily plan"',
                 '• "Summarize my daily plan" / "My overdue tasks"',
@@ -1096,62 +1230,285 @@
         if (document.getElementById(STYLE_ID)) return;
         const style = document.createElement('style');
         style.id = STYLE_ID;
-        style.textContent = [
-            'html.no-user #' + ROOT_ID + '{display:none!important;}',
-            '#' + ROOT_ID + '{font-family:Inter,system-ui,-apple-system,sans-serif;position:fixed;z-index:960;}',
-            '.oda-fab{position:fixed;left:18px;bottom:18px;z-index:960;display:inline-flex;align-items:center;gap:8px;padding:10px 15px;border-radius:999px;border:1px solid rgba(255,255,255,0.22);background:linear-gradient(135deg,#b8257f 0%,#7c3aed 100%);color:#fff;font-size:12px;font-weight:800;letter-spacing:.01em;cursor:pointer;box-shadow:0 8px 26px -6px rgba(124,58,237,0.75);transition:transform .2s cubic-bezier(.34,1.56,.64,1),box-shadow .2s ease;}',
-            '.oda-fab:hover{transform:translateY(-2px) scale(1.03);box-shadow:0 12px 30px -6px rgba(224,55,155,0.8);}',
-            '.oda-fab kbd{font-size:9px;font-weight:800;opacity:.85;background:rgba(255,255,255,0.18);padding:2px 5px;border-radius:5px;font-family:inherit;}',
-            '.oda-backdrop{position:fixed;inset:0;z-index:959;background:rgba(5,3,8,0.32);backdrop-filter:blur(2px);}',
-            '.oda-drawer{position:fixed;top:0;right:0;bottom:0;z-index:961;width:min(400px,100vw);display:flex;flex-direction:column;background:#ffffff;color:#0f172a;border-left:1px solid rgba(15,23,42,0.1);box-shadow:-12px 0 40px rgba(15,23,42,0.22);animation:odaSlide .2s ease-out;}',
-            '.dark .oda-drawer{background:linear-gradient(160deg,#1a0c26 0%,#0f0719 55%,#1b1033 100%);color:#f8fafc;border-left-color:rgba(226,150,255,0.24);}',
-            '.oda-hdr{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid rgba(100,116,139,0.2);}',
-            '.oda-hdr-left{display:flex;align-items:center;gap:9px;}',
-            '.oda-avatar{width:32px;height:32px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:16px;background:linear-gradient(135deg,#b8257f 0%,#7c3aed 100%);color:#fff;box-shadow:0 4px 14px -4px rgba(178,60,220,0.75);}',
-            '.oda-title{font-size:13px;font-weight:900;line-height:1.2;}',
-            '.oda-badge{display:inline-block;font-size:9px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;padding:2px 6px;border-radius:999px;background:rgba(124,58,237,0.14);color:#7c3aed;margin-top:2px;}',
-            '.dark .oda-badge{background:rgba(192,132,252,0.2);color:#e9d5ff;}',
-            '.oda-hdr-btns{display:flex;align-items:center;gap:4px;}',
-            '.oda-icon-btn{border:none;background:transparent;color:inherit;opacity:.65;cursor:pointer;font-size:12px;font-weight:800;padding:5px 8px;border-radius:8px;}',
-            '.oda-icon-btn:hover{opacity:1;background:rgba(100,116,139,0.14);}',
-            '.oda-chips{display:flex;flex-wrap:wrap;gap:6px;padding:10px 14px;border-bottom:1px solid rgba(100,116,139,0.14);}',
-            '.oda-chip{border:1px solid rgba(124,58,237,0.28);background:rgba(124,58,237,0.06);color:#5b21b6;border-radius:999px;padding:4px 10px;font-size:10px;font-weight:800;cursor:pointer;transition:all .15s;}',
-            '.oda-chip:hover{background:#7c3aed;color:#fff;border-color:#7c3aed;}',
-            '.dark .oda-chip{color:#e9d5ff;background:rgba(155,92,255,0.14);border-color:rgba(216,180,254,0.28);}',
-            '.dark .oda-chip:hover{background:linear-gradient(135deg,#b8257f 0%,#7c3aed 100%);border-color:rgba(255,255,255,0.3);}',
-            '.oda-feed{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:10px;}',
-            '.oda-msg{max-width:92%;padding:9px 12px;border-radius:14px;font-size:12px;line-height:1.48;white-space:pre-wrap;word-break:break-word;}',
-            '.oda-msg-user{align-self:flex-end;background:linear-gradient(135deg,#b8257f 0%,#7c3aed 100%);color:#fff;border-bottom-right-radius:4px;}',
-            '.oda-msg-assistant{align-self:flex-start;background:#f1f5f9;color:#0f172a;border:1px solid rgba(15,23,42,0.07);border-bottom-left-radius:4px;}',
-            '.dark .oda-msg-assistant{background:rgba(255,255,255,0.06);color:#f1f5f9;border-color:rgba(226,150,255,0.16);}',
-            '.oda-tasks{margin-top:8px;display:flex;flex-direction:column;gap:6px;}',
-            '.oda-task-card{padding:7px 9px;border-radius:10px;background:#fff;border:1px solid rgba(15,23,42,0.08);font-size:11px;}',
-            '.dark .oda-task-card{background:rgba(10,5,17,0.75);border-color:rgba(226,150,255,0.2);}',
-            '.oda-task-top{display:flex;justify-content:space-between;gap:6px;font-weight:800;}',
-            '.oda-task-id{color:#7c3aed;}',
-            '.dark .oda-task-id{color:#d8b4fe;}',
-            '.oda-task-meta{opacity:.7;font-size:10px;margin-top:2px;}',
-            '.oda-actions{margin-top:8px;display:flex;flex-direction:column;gap:6px;}',
-            '.oda-confirm{padding:8px 10px;border-radius:10px;border:1px solid rgba(124,58,237,0.35);background:rgba(124,58,237,0.08);font-size:11px;}',
-            '.oda-confirm-detail{opacity:.8;font-size:10px;margin:2px 0 7px;}',
-            '.oda-btn-row{display:flex;gap:6px;flex-wrap:wrap;}',
-            '.oda-btn{border:none;border-radius:8px;padding:6px 10px;font-size:11px;font-weight:800;cursor:pointer;background:rgba(100,116,139,0.18);color:inherit;}',
-            '.oda-btn-primary{background:linear-gradient(135deg,#b8257f 0%,#7c3aed 100%);color:#fff;}',
-            '.oda-btn-primary:hover{filter:brightness(1.08);}',
-            '.oda-draft{margin-top:8px;padding:9px;border-radius:10px;background:#fff;border:1px solid rgba(15,23,42,0.1);font-size:11px;}',
-            '.dark .oda-draft{background:rgba(10,5,17,0.8);border-color:rgba(226,150,255,0.22);}',
-            '.oda-draft pre{margin:6px 0;white-space:pre-wrap;font-family:ui-monospace,monospace;font-size:10.5px;line-height:1.45;}',
-            '.oda-form{display:flex;gap:8px;padding:12px 14px;border-top:1px solid rgba(100,116,139,0.2);}',
-            '.oda-input{flex:1;border-radius:12px;border:1px solid rgba(100,116,139,0.35);background:transparent;color:inherit;font-size:12px;padding:9px 11px;outline:none;}',
-            '.oda-input:focus{border-color:#9b5cff;box-shadow:0 0 0 2px rgba(155,92,255,0.22);}',
-            '.oda-send{border:none;border-radius:12px;padding:0 14px;background:linear-gradient(135deg,#b8257f 0%,#7c3aed 100%);color:#fff;font-size:12px;font-weight:800;cursor:pointer;}',
-            '.oda-send:disabled{opacity:.5;cursor:not-allowed;}',
-            'body.oda-open #toast-container,body.oda-open .toast-container,body.oda-open #mobile-push-notification{right:416px !important;transition:right .2s ease;}',
-            '@keyframes odaSlide{from{transform:translateX(24px);opacity:0}to{transform:translateX(0);opacity:1}}',
-            '@media (max-width:640px){.oda-fab{left:12px;bottom:74px;padding:9px 12px;}.oda-fab kbd{display:none;}}',
-            '@media print{#' + ROOT_ID + '{display:none!important;}}'
-        ].join('');
+        style.textContent = `
+            html.no-user #${ROOT_ID} { display: none !important; }
+            #${ROOT_ID} {
+                --oda-bg: #fffefa;
+                --oda-ink: #182c30;
+                --oda-muted: #52676a;
+                --oda-line: #dbe4df;
+                --oda-soft: #eef4f0;
+                --oda-brand: #086b5b;
+                --oda-on-brand: #fff;
+                --oda-card: #fff;
+                --oda-user: #183c39;
+                --oda-user-text: #fff;
+                font: 14px/1.5 Inter, system-ui, sans-serif;
+                color: var(--oda-ink);
+                position: fixed;
+                z-index: 960;
+            }
+            .dark #${ROOT_ID} {
+                --oda-bg: #152123;
+                --oda-ink: #f2f7f5;
+                --oda-muted: #b0c3bf;
+                --oda-line: #36494a;
+                --oda-soft: #213537;
+                --oda-brand: #8be4c5;
+                --oda-on-brand: #123b30;
+                --oda-card: #1c2b2d;
+                --oda-user: #c4f1e3;
+                --oda-user-text: #153b34;
+            }
+            #${ROOT_ID} * { box-sizing: border-box; }
+            #${ROOT_ID} button, #${ROOT_ID} textarea { font: inherit; color: inherit; }
+            #${ROOT_ID} button { cursor: pointer; border: 0; font-weight: 600; }
+            #${ROOT_ID} button:focus-visible, .oda-shortcuts summary:focus-visible {
+                outline: 3px solid var(--oda-brand);
+                outline-offset: 3px;
+            }
+            #${ROOT_ID} .oda-fab, #${ROOT_ID} .oda-btn-primary, #${ROOT_ID} .oda-send {
+                background: var(--oda-brand);
+                color: var(--oda-on-brand);
+            }
+            .oda-fab {
+                position: fixed;
+                left: 18px;
+                bottom: 18px;
+                display: flex;
+                align-items: center;
+                gap: 12px;
+                padding: 11px 16px;
+                border-radius: 14px;
+                box-shadow: 0 5px 18px #102b2826;
+            }
+            .oda-fab kbd { font: inherit; font-size: 12px; opacity: .9; }
+            .oda-backdrop { position: fixed; inset: 0; background: #0a1b211f; }
+            .oda-drawer {
+                position: fixed;
+                inset: 16px 16px 16px auto;
+                width: min(474px, calc(100vw - 32px));
+                display: flex;
+                flex-direction: column;
+                background: var(--oda-bg);
+                border: 1px solid var(--oda-line);
+                border-radius: 24px;
+                overflow: hidden;
+                box-shadow: 0 18px 66px #102b2830;
+            }
+            .oda-hdr, .oda-hdr-left, .oda-hdr-btns, .oda-btn-row {
+                display: flex;
+                align-items: center;
+                gap: 10px;
+            }
+            .oda-hdr {
+                justify-content: space-between;
+                padding: 19px 22px;
+                border-bottom: 1px solid var(--oda-line);
+            }
+            .oda-title { font-weight: 700; font-size: 17px; letter-spacing: -.4px; }
+            .oda-badge { color: var(--oda-muted); font-size: 12px; }
+            .oda-badge::before {
+                content: '';
+                display: inline-block;
+                width: 7px;
+                height: 7px;
+                margin-right: 6px;
+                background: var(--oda-brand);
+                border-radius: 50%;
+            }
+            .oda-icon-btn, .oda-chip, .oda-btn {
+                background: var(--oda-soft);
+                padding: 9px 13px;
+                border-radius: 11px;
+            }
+            #${ROOT_ID} .oda-icon-btn { background: transparent; color: var(--oda-muted); font-size: 13px; }
+            #${ROOT_ID} .oda-close { font-size: 24px; padding: 2px 10px; font-weight: 400; }
+            #${ROOT_ID} .oda-icon-btn:hover, .oda-chip:hover, .oda-btn:hover { background: var(--oda-line); }
+            .oda-feed {
+                flex: 1;
+                min-height: 0;
+                overflow-y: auto;
+                overscroll-behavior: contain;
+                padding: 24px;
+                display: flex;
+                flex-direction: column;
+                gap: 22px;
+            }
+            .oda-hdr { background: #142d36; color: #fff; }
+            .oda-hdr .oda-badge, #${ROOT_ID} .oda-hdr .oda-icon-btn { color: #c4ddd9; }
+            .oda-hdr .oda-badge::before { background: #76edc1; }
+            #${ROOT_ID} .oda-hdr .oda-icon-btn:hover { background: #ffffff1a; }
+            .oda-tabs, .oda-filters, .oda-tools { display: flex; gap: 6px; align-items: center; }
+            .oda-tabs { padding: 12px 20px 0; }
+            .oda-tabs button, .oda-filters button {
+                flex: 1;
+                background: transparent;
+                border-radius: 10px;
+                padding: 9px 6px;
+                color: var(--oda-muted);
+            }
+            .oda-tabs button[aria-pressed="true"], .oda-filters button[aria-pressed="true"] {
+                background: var(--oda-soft);
+                color: var(--oda-brand);
+            }
+            .oda-workspace { padding: 14px 20px 0; }
+            .oda-search, .oda-status-select {
+                width: 100%;
+                color: var(--oda-ink);
+                background: var(--oda-card);
+                border: 1px solid var(--oda-line);
+                border-radius: 11px;
+                font: inherit;
+                padding: 11px;
+            }
+            .oda-search:focus, .oda-status-select:focus { outline: 2px solid var(--oda-brand); }
+            .oda-filters { margin-top: 10px; font-size: 13px; }
+            .oda-feed.oda-queue { padding: 14px 20px; gap: 10px; }
+            .oda-queue .oda-task-card { flex-shrink: 0; }
+            .oda-queue .oda-task-card:has(.oda-confirm) { border-color: var(--oda-brand); }
+            .oda-task-title { font-weight: 600; overflow-wrap: anywhere; }
+            .oda-tools { margin-top: 12px; }
+            .oda-tools .oda-status-select { flex: 1; min-width: 0; padding: 8px; }
+            .oda-tools .oda-btn { font-size: 13px; }
+            .oda-queue .oda-confirm { margin-top: 12px; }
+            .oda-empty { color: var(--oda-muted); margin: 12px 0; }
+            .oda-queue .oda-task-meta { overflow-wrap: anywhere; }
+            .oda-late { color: #b54527; font-weight: 600; }
+            .dark .oda-late { color: #ffac91; }
+            .oda-queue .oda-task-top { flex-wrap: wrap; }
+            .oda-shortcuts[open] { max-height: 34vh; overflow: auto; }
+            .oda-chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+            .oda-chip {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 8px;
+                text-align: left;
+                min-height: 54px;
+            }
+            .oda-chip span { color: var(--oda-brand); font-size: 19px; font-weight: 400; }
+            .oda-msg { white-space: pre-wrap; overflow-wrap: anywhere; flex-shrink: 0; }
+            .oda-msg-user {
+                align-self: flex-end;
+                max-width: 88%;
+                padding: 11px 16px;
+                background: var(--oda-user);
+                color: var(--oda-user-text);
+                border-radius: 17px 17px 4px 17px;
+            }
+            .oda-msg-assistant { line-height: 1.65; }
+            .oda-tasks, .oda-actions { margin-top: 12px; display: grid; gap: 9px; }
+            .oda-task-card, .oda-draft, .oda-confirm {
+                background: var(--oda-card);
+                border: 1px solid var(--oda-line);
+                padding: 14px 16px;
+                border-radius: 14px;
+                white-space: normal;
+            }
+            .oda-task-top {
+                display: flex;
+                justify-content: space-between;
+                gap: 10px;
+                font-size: 12px;
+                color: var(--oda-muted);
+                margin-bottom: 4px;
+            }
+            .oda-task-id { color: var(--oda-brand); font-weight: 700; }
+            .oda-task-meta, .oda-confirm-detail { color: var(--oda-muted); font-size: 13px; margin-top: 5px; }
+            .oda-confirm-detail { white-space: pre-wrap; overflow-wrap: anywhere; }
+            .oda-confirm { background: var(--oda-soft); }
+            .oda-btn-row { margin-top: 12px; flex-wrap: wrap; }
+            .oda-confirm .oda-btn:not(.oda-btn-primary) { background: var(--oda-card); }
+            .oda-draft { margin-top: 12px; }
+            .oda-draft pre { margin: 12px 0; white-space: pre-wrap; font: inherit; }
+            .oda-footer { padding: 12px 20px 20px; border-top: 1px solid var(--oda-line); }
+            .oda-shortcuts summary { cursor: pointer; padding: 3px 0 11px; color: var(--oda-brand); font-weight: 600; }
+            .oda-shortcuts .oda-chips { margin-bottom: 12px; }
+            .oda-form {
+                display: flex;
+                align-items: flex-end;
+                gap: 8px;
+                padding: 8px;
+                border: 1px solid var(--oda-line);
+                background: var(--oda-card);
+                border-radius: 17px;
+            }
+            .oda-form:focus-within { border-color: var(--oda-brand); }
+            .oda-input {
+                min-width: 0;
+                flex: 1;
+                padding: 10px 8px;
+                resize: none;
+                border: 0;
+                outline: none;
+                background: transparent;
+                max-height: 120px;
+            }
+            .oda-input::placeholder { color: var(--oda-muted); }
+            .oda-send { padding: 11px 18px; border-radius: 11px; }
+            .oda-send:disabled { opacity: .55; cursor: wait; }
+            body.oda-open #toast-container, body.oda-open .toast-container, body.oda-open #mobile-push-notification {
+                right: 506px !important;
+            }
+            @media (max-width: 640px) {
+                .oda-fab { left: 12px; bottom: 74px; }
+                .oda-fab kbd { display: none; }
+                .oda-drawer { inset: 0; width: 100%; height: 100dvh; border: 0; border-radius: 0; }
+                .oda-feed, .oda-hdr { padding: 16px; }
+                .oda-footer { padding: 10px 14px max(14px, env(safe-area-inset-bottom)); }
+                .oda-chip { font-size: 13px; padding: 9px; }
+                #${ROOT_ID} .oda-input { font-size: 16px; }
+                body.oda-open #toast-container, body.oda-open .toast-container, body.oda-open #mobile-push-notification {
+                    right: 12px !important;
+                }
+            }
+            @media (max-height: 600px) {
+                .oda-hdr { padding-block: 8px; }
+                .oda-shortcuts[open] { max-height: 30vh; overflow: auto; }
+                .oda-footer { padding-block: 8px; }
+            }
+            @media print { #${ROOT_ID} { display: none !important; } }
+        `;
         document.head.appendChild(style);
+    }
+
+    function renderTaskQueue(container) {
+        const me = getCurrentUser();
+        if (!me?.email) return;
+        const today = todayIso();
+        const planned = new Set(getPlannedTasks(me, today).map(task => String(task.id)));
+        const query = state.query.trim().toLowerCase();
+        const tasks = getTasks().filter(task => task && task.id && isTaskOf(task, me) &&
+            !isDoneStatus(task.status) && [task.id, taskTitle(task), task.client].join(' ').toLowerCase().includes(query));
+        const filtered = tasks.filter(task => state.filter === 'open' ||
+            (state.filter === 'late' ? isOverdue(task) : planned.has(String(task.id))));
+        filtered.sort((a, b) => String(a.duedate || '9999').localeCompare(String(b.duedate || '9999')));
+        const scroll = container.scrollTop;
+        container.innerHTML = filtered.slice(0, 30).map(task => {
+            const id = escapeHtml(task.id);
+            const statuses = validStatuses(task).filter(status => status !== task.status);
+            const review = state.review && String(state.review.taskId) === String(task.id) ? state.review : null;
+            const due = task.duedate ? 'Due ' + String(task.duedate).slice(0, 10) : '';
+            const meta = [task.client, due].filter(Boolean).join(' · ');
+            const controls = review ? '<div class="oda-confirm"><strong>' + escapeHtml(review.label) + '</strong>' +
+                '<div class="oda-confirm-detail">' + escapeHtml(review.detail) + '</div>' +
+                '<div class="oda-btn-row"><button class="oda-btn oda-btn-primary" data-oda-apply>Confirm</button>' +
+                '<button class="oda-btn" data-oda-dismiss>Cancel</button></div></div>' :
+                '<div class="oda-tools">' +
+                (statuses.length ? '<select class="oda-status-select" aria-label="Change status for ' + id + '" data-oda-status="' + id + '">' +
+                    '<option value="">Change status</option>' + statuses.map(status =>
+                        '<option value="' + escapeHtml(status) + '">' + escapeHtml(status) + '</option>').join('') + '</select>' : '') +
+                (planned.has(String(task.id)) ? '<span class="oda-task-meta">Planned today</span>' :
+                    '<button class="oda-btn" data-oda-plan="' + id + '">Plan today</button>') + '</div>';
+            return '<article class="oda-task-card"><div class="oda-task-top"><span class="oda-task-id">' + id +
+                '</span><span>' + escapeHtml(task.status || '—') + '</span></div><div class="oda-task-title">' +
+                escapeHtml(taskTitle(task)) + '</div><div class="oda-task-meta' + (isOverdue(task) ? ' oda-late' : '') +
+                '">' + escapeHtml(meta) + '</div>' + controls + '</article>';
+        }).join('') || '<p class="oda-empty">No matching tasks.</p>';
+        if (filtered.length > 30) container.insertAdjacentHTML('beforeend', '<p class="oda-empty">Showing 30 tasks. Narrow your search to see more.</p>');
+        container.scrollTop = scroll;
+        if (state.review) container.querySelector('[data-oda-apply]')?.focus();
     }
 
     function render() {
@@ -1171,7 +1528,7 @@
         if (!state.open) {
             root.innerHTML =
                 '<button type="button" class="oda-fab" data-oda-open title="Open OneDesk AI Agent (Ctrl+K)">' +
-                '<span>✨ AI Agent</span>' +
+                '<span>AI Agent</span>' +
                 '<kbd>Ctrl+K</kbd>' +
                 '</button>';
             root.querySelector('[data-oda-open]')?.addEventListener('click', openDrawer);
@@ -1179,7 +1536,7 @@
         }
 
         const chipsHtml = QUICK_CHIPS.map(function (c, i) {
-            return '<button type="button" class="oda-chip" data-oda-chip="' + i + '">' + escapeHtml(c.label) + '</button>';
+            return '<button type="button" class="oda-chip" data-oda-chip="' + i + '">' + escapeHtml(c.label) + '<span aria-hidden="true">↗</span></button>';
         }).join('');
 
         const msgsHtml = state.messages.map(function (m) {
@@ -1217,39 +1574,105 @@
             return '<div class="oda-msg oda-msg-' + m.role + '">' + escapeHtml(m.text) + extraHtml + '</div>';
         }).join('');
 
-        const badgeLabel = state.mode === 'gemini' ? 'Gemini AI' : 'Smart Local';
+        const badgeLabel = state.mode === 'gemini' ? 'Gemini AI' : 'Local commands';
+        const chips = '<div class="oda-chips">' + chipsHtml + '</div>';
+        const queue = state.view === 'tasks';
+        const tabs = '<div class="oda-tabs">' + [['tasks', 'My tasks'], ['chat', 'Ask agent']].map(([view, label]) =>
+            '<button data-oda-view="' + view + '" aria-pressed="' + (state.view === view) + '">' + label + '</button>').join('') + '</div>';
+        const workspace = '<div class="oda-workspace"><input type="search" class="oda-search" aria-label="Search my tasks" ' +
+            'placeholder="Search task, ID or client" value="' + escapeHtml(state.query) + '">' +
+            '<div class="oda-filters">' + [['open', 'Open'], ['late', 'Overdue'], ['today', 'Today’s plan']].map(([filter, label]) =>
+                '<button data-oda-filter="' + filter + '" aria-pressed="' + (state.filter === filter) + '">' + label + '</button>').join('') + '</div></div>';
 
         root.innerHTML =
             '<div class="oda-backdrop" data-oda-close></div>' +
             '<aside class="oda-drawer" role="dialog" aria-label="OneDesk AI Agent">' +
             '<div class="oda-hdr">' +
             '<div class="oda-hdr-left">' +
-            '<div class="oda-avatar">✨</div>' +
-            '<div><div class="oda-title">OneDesk AI Agent</div><span class="oda-badge">' + badgeLabel + '</span></div>' +
+            '<div><div class="oda-title">One Desk AI Agent</div><span class="oda-badge">' + badgeLabel + '</span></div>' +
             '</div>' +
             '<div class="oda-hdr-btns">' +
-            '<button type="button" class="oda-icon-btn" data-oda-clear title="Clear chat">Clear</button>' +
-            '<button type="button" class="oda-icon-btn" data-oda-close title="Close (Esc)">✕</button>' +
+            (!queue && state.messages.length ? '<button type="button" class="oda-icon-btn" data-oda-clear>Clear chat</button>' : '') +
+            '<button type="button" class="oda-icon-btn oda-close" data-oda-close aria-label="Close agent" title="Close (Esc)">×</button>' +
             '</div>' +
             '</div>' +
-            '<div class="oda-chips">' + chipsHtml + '</div>' +
-            '<div class="oda-feed">' + msgsHtml + (state.busy ? '<div class="oda-msg oda-msg-assistant">Thinking…</div>' : '') + '</div>' +
+            tabs + (queue ? workspace + '<div class="oda-feed oda-queue" aria-label="My open tasks"></div>' :
+            '<div class="oda-feed" role="log" aria-label="Conversation">' + (msgsHtml || chips) +
+            (state.busy ? '<div class="oda-msg oda-msg-assistant">Thinking…</div>' : '') + '</div>') +
+            '<div class="oda-footer">' +
+            (queue || msgsHtml ? '<details class="oda-shortcuts"><summary>Quick actions</summary>' + chips + '</details>' : '') +
             '<form class="oda-form" data-oda-form>' +
-            '<input class="oda-input" data-oda-input type="text" placeholder="Ask anything or run a OneDesk command…" autocomplete="off"/>' +
+            '<textarea class="oda-input" data-oda-input rows="1" aria-label="Message AI Agent" placeholder="Ask about your tasks…" ></textarea>' +
             '<button type="submit" class="oda-send"' + (state.busy ? ' disabled' : '') + '>Send</button>' +
-            '</form>' +
+            '</form></div>' +
             '</aside>';
 
         if (typed) root.querySelector('[data-oda-input]').value = typed;
+        if (queue) renderTaskQueue(root.querySelector('.oda-queue'));
         bindDrawerEvents(root);
     }
 
     function bindDrawerEvents(root) {
+        root.querySelectorAll('[data-oda-view]').forEach(btn => btn.addEventListener('click', () => {
+            state.view = btn.dataset.odaView;
+            state.review = null;
+            render();
+            if (state.view === 'chat') scrollToBottom();
+        }));
+        const queue = root.querySelector('.oda-queue');
+        if (queue) {
+            root.querySelector('.oda-search').addEventListener('input', event => {
+                state.query = event.target.value;
+                state.review = null;
+                renderTaskQueue(queue);
+                queue.scrollTop = 0;
+            });
+            root.querySelectorAll('[data-oda-filter]').forEach(btn => btn.addEventListener('click', () => {
+                state.filter = btn.dataset.odaFilter;
+                state.review = null;
+                render();
+            }));
+            queue.addEventListener('change', event => {
+                const select = event.target;
+                const task = findTaskById(select.dataset.odaStatus);
+                if (!task || !select.value || !validStatuses(task).includes(select.value)) return;
+                state.review = proposeStatus(task, select.value);
+                renderTaskQueue(queue);
+            });
+            queue.addEventListener('click', event => {
+                const button = event.target.closest('button');
+                if (!button) return;
+                if (button.hasAttribute('data-oda-plan')) {
+                    const task = findTaskById(button.dataset.odaPlan);
+                    const user = getCurrentUser();
+                    if (!task || !isTaskOf(task, user)) return;
+                    state.review = proposePlan(task, user, todayIso());
+                } else if (button.hasAttribute('data-oda-apply') && state.review) {
+                    const action = state.review;
+                    const task = findTaskById(action.taskId);
+                    const me = getCurrentUser();
+                    state.review = null;
+                    if (!task || !isTaskOf(task, me) || isDoneStatus(task.status) ||
+                        (action.type === 'update_status' && (!validStatuses(task).includes(action.status) ||
+                            proposeStatus(task, action.status).detail !== action.detail)) ||
+                        (action.type === 'add_to_daily_plan' && action.date !== todayIso())) {
+                        addMessage('assistant', 'This task changed. Review it again before confirming.');
+                        return;
+                    }
+                    renderTaskQueue(queue);
+                    executeAction(action);
+                    return;
+                } else {
+                    state.review = null;
+                }
+                renderTaskQueue(queue);
+            });
+        }
         root.querySelectorAll('[data-oda-close]').forEach(el => el.addEventListener('click', closeDrawer));
         root.querySelector('[data-oda-clear]')?.addEventListener('click', function () {
             state.messages = [];
             state.pending = null;
-            seedGreeting();
+            render();
         });
         root.querySelectorAll('[data-oda-chip]').forEach(function (btn) {
             btn.addEventListener('click', function () {
@@ -1297,21 +1720,27 @@
         const form = root.querySelector('[data-oda-form]');
         const input = root.querySelector('[data-oda-input]');
         if (form && input) {
+            const resizeInput = () => {
+                input.style.height = 'auto';
+                input.style.height = input.scrollHeight + 'px';
+            };
+            input.addEventListener('input', resizeInput);
+            if (input.value) resizeInput();
+            input.addEventListener('keydown', function (event) {
+                if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+                    event.preventDefault();
+                    if (!state.busy) form.requestSubmit();
+                }
+            });
             form.addEventListener('submit', function (e) {
                 e.preventDefault();
                 const val = input.value.trim();
-                if (!val) return;
+                if (!val || state.busy) return;
                 input.value = '';
                 ask(val);
             });
-            if (!state.busy) setTimeout(() => input.focus(), 40);
+            if (!state.busy && state.view === 'chat') setTimeout(() => input.focus(), 40);
         }
-    }
-
-    function seedGreeting() {
-        const me = getCurrentUser();
-        const first = me && me.name ? me.name.split(' ')[0] : 'there';
-        addMessage('assistant', `Hey ${first}! I’m your OneDesk AI Agent. Try a quick button above, or ask me to find tasks, summarize Daily Plan, create/move/assign a task, or draft a report.`);
     }
 
     function openDrawer() {
@@ -1319,8 +1748,8 @@
         if (!state.userEmail) return;
         state.open = true;
         document.body.classList.add('oda-open');
-        if (state.messages.length === 0) seedGreeting();
-        else render();
+        render();
+        scrollToBottom();
     }
 
     function closeDrawer() {
@@ -1376,6 +1805,10 @@
         const email = isEnabled() ? signedInEmail() : '';
         if (email === state.userEmail) return;
         state.userEmail = email;
+        state.view = 'tasks';
+        state.query = '';
+        state.filter = 'open';
+        state.review = null;
         state.session++;
         state.pending = null;
         state.messages = [];

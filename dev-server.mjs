@@ -1,10 +1,12 @@
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import os from 'os';
+import dotenv from 'dotenv';
+import videoQc from './api/video-qc.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+dotenv.config({ path: path.join(__dirname, '.env.local') });
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -23,6 +25,10 @@ app.use((req, res, next) => {
   next();
 });
 
+app.options('/api/video-qc', videoQc);
+app.post('/api/video-qc', express.json({ limit: '64kb' }), videoQc);
+app.use('/api', (_req, res) => res.status(404).json({ error: 'API unavailable on this local server.' }));
+
 // Serve static assets from project root
 app.use(express.static(__dirname, {
   index: 'index.html',
@@ -38,27 +44,11 @@ app.get('*', (req, res, next) => {
   }
 });
 
-const server = app.listen(PORT, () => {
+const server = app.listen(PORT, '127.0.0.1', () => {
   const localUrl = `http://localhost:${PORT}`;
-  
-  // Find local network IP
-  const interfaces = os.networkInterfaces();
-  let networkUrl = '';
-  for (const name of Object.keys(interfaces)) {
-    for (const net of interfaces[name] || []) {
-      if (net.family === 'IPv4' && !net.internal) {
-        networkUrl = `http://${net.address}:${PORT}`;
-        break;
-      }
-    }
-    if (networkUrl) break;
-  }
 
   console.log(`\n🚀 Local server running!`);
   console.log(`➜ Local:   ${localUrl}`);
-  if (networkUrl) {
-    console.log(`➜ Network: ${networkUrl}`);
-  }
   console.log(`Serving files from: ${__dirname}\n`);
 });
 
