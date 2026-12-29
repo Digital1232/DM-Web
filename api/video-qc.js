@@ -2,7 +2,7 @@ const { applyCors, verifyFirebaseBearer } = require('./_auth');
 const { createHmac, timingSafeEqual } = require('node:crypto');
 
 const google = 'https://generativelanguage.googleapis.com';
-const maxBytes = 100 * 1024 * 1024;
+const maxBytes = 500 * 1024 * 1024;
 const chunkSize = 3 * 1024 * 1024;
 const formats = new Set(['video/mp4', 'video/webm', 'video/quicktime', 'video/mpeg']);
 
@@ -10,8 +10,8 @@ function fail(status, message) {
     throw Object.assign(new Error(message), { status });
 }
 
-async function request(url, options, service) {
-    const response = await fetch(url, { signal: AbortSignal.timeout(90000), ...options });
+async function request(url, options, service, timeoutMs = 90000) {
+    const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), ...options });
     if (!response.ok) fail(502, service + ' returned HTTP ' + response.status + '.');
     return response;
 }
@@ -63,7 +63,7 @@ async function upload(video, content, headers) {
     const result = await request(url, {
         method: 'POST', duplex: 'half', redirect: 'error', body: content.body,
         headers: { 'Content-Length': String(video.size), 'X-Goog-Upload-Offset': '0', 'X-Goog-Upload-Command': 'upload, finalize' }
-    }, 'Gemini upload');
+    }, 'Gemini upload', 240000);
     const { file } = await result.json();
     if (!/^files\/[a-zA-Z0-9-]+$/.test(file?.name)) fail(502, 'Gemini did not return a video reference.');
     return file.name;
@@ -114,7 +114,7 @@ module.exports = async (req, res) => {
         if (action === 'list') return res.json({ videos });
         const video = videos.find(v => v.id === attachment);
         if (!video || !Number.isSafeInteger(video.size) || video.size < 1 || video.size > maxBytes) {
-            fail(400, 'Choose a supported Jira video up to 100 MB.');
+            fail(400, 'Choose a supported Jira video up to 500 MB.');
         }
         const path = 'attachment/content/' + video.id + '?redirect=false';
         if (action === 'preview') {
