@@ -70221,6 +70221,88 @@ async function openNewGroupModal() {
             window.populateIndivPerfUserFilter = populateIndivPerfUserFilter; window.renderIndivPerfReport = renderIndivPerfReport;
             window.populateClientPerfFilter = populateClientPerfFilter; window.renderClientPerfReport = renderClientPerfReport;
             window.renderClientDeliveryDashboard = renderClientDeliveryDashboard;
+            // ── AI Agent bridge (js/ai-agent.js) ──
+            // Every change the agent makes goes through the app's own assign / plan code.
+            async function agentAssignTask({ taskId, email, date = '' }) {
+                if (!currentUser?.email) throw new Error('Please sign in first.');
+                const targetEmail = String(email || '').trim().toLowerCase();
+                const myEmail = String(currentUser.email).trim().toLowerCase();
+                const targetUser = allUsersMap.get(targetEmail) || knownUserByEmail(targetEmail);
+                if (!targetUser) throw new Error('That team member was not found.');
+                if (targetEmail !== myEmail && !isAdmin()) throw new Error('Only admins can assign or plan tasks for other people.');
+                if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('That plan date is not valid.');
+
+                const task = tasks.find(t => t && isSameTaskId(t.id, taskId));
+                if (!task) throw new Error(`Task "${taskId}" was not found.`);
+                const alreadyTheirs = assigneeMatches(task, targetEmail);
+                const isInternal = Boolean(task.manual || isInternalTask(task)) && !task.isStrategyEvent;
+                const ownerEmail = task.assigneeEmail || task.userId || '';
+                const oldKey = task._firebaseOwnerKey || eKey(ownerEmail || currentUser.email);
+                const newKey = eKey(targetEmail);
+                const movesInternal = isInternal && !alreadyTheirs && oldKey !== newKey;
+                if (movesInternal && (task.shootPlan || task.recurringId || task.murugeshTask || task.ajithTask || task.palaniTask || isMorningLearningTask(task))) {
+                    throw new Error('Shoot, recurring and learning tasks must be reassigned from the task editor.');
+                }
+
+                const updates = {};
+                let movedTask = null;
+                if (movesInternal) {
+                    movedTask = {
+                        ...task,
+                        assignee: targetUser.name || targetEmail.split('@')[0],
+                        assigneeEmail: targetEmail,
+                        userId: targetEmail,
+                        _firebaseOwnerKey: newKey,
+                        updatedAt: Date.now()
+                    };
+                    // JSON round trip drops undefined values, which Firebase rejects
+                    updates[`worksync/manual_tasks/${newKey}/${task.id}`] = JSON.parse(JSON.stringify(movedTask));
+                    updates[`worksync/manual_tasks/${oldKey}/${task.id}`] = null;
+                } else if (task.isStrategyEvent && !alreadyTheirs) {
+                    updates[`worksync/strategy_events/${task.eventId || task.id}/owner`] = targetEmail;
+                }
+                const planEntry = date ? { date, assignedBy: currentUser.email, assignedAt: Date.now() } : null;
+                if (planEntry) updates[`worksync/daily_plans/${newKey}/${task.id}`] = planEntry;
+
+                // Updates Jira first, and saves nothing if Jira refuses the new assignee
+                await saveDailyPlanTransfers(updates, [{
+                    task, taskId: task.id, oldEmail: alreadyTheirs ? targetEmail : ownerEmail, newEmail: targetEmail
+                }]);
+
+                if (movedTask) {
+                    const idx = tasks.findIndex(t => t && isSameTaskId(t.id, task.id));
+                    if (idx !== -1) tasks[idx] = movedTask;
+                }
+                if (planEntry) {
+                    if (!dailyPlans[newKey]) dailyPlans[newKey] = {};
+                    dailyPlans[newKey][task.id] = planEntry;
+                    try { localStorage.setItem('worksync_daily_plans', JSON.stringify(dailyPlans)); } catch (e) { }
+                }
+                try {
+                    if (planEntry || !alreadyTheirs) {
+                        await checkAndCreateThumbnailSubTask(movedTask || task, targetEmail, true,
+                            planEntry ? { assignToDailyPlan: true, planDate: date, requireVideoEditor: true } : {});
+                    }
+                } catch (e) { console.warn('[AI Agent] Thumbnail sub-task check failed:', e); }
+                renderTasks();
+                renderDailyPlan();
+                if (isInternalTabActive()) renderInternalTasks();
+                updateStats();
+            }
+            window.__oneDeskAgentBridge = {
+                getTasks: () => (Array.isArray(tasks) ? tasks : []),
+                getUserPlan: email => getUserDailyPlans(email),
+                getCurrentUser: () => currentUser,
+                getWorkUsers: () => (Array.isArray(currentWorkUsers) ? currentWorkUsers : []),
+                getActiveView: () => activeView,
+                isAdmin: () => isAdmin(),
+                isDone: status => isCompletedTask(status),
+                isTaskOf: (task, email) => assigneeMatches(task, email),
+                getStatuses: task => isInternalTask(task)
+                    ? [...INTERNAL_TASK_STATUSES]
+                    : [...new Set([...MANUAL_TASK_STATUSES, ...tasks.filter(t => t && !isInternalTask(t)).map(t => t.status).filter(Boolean)])],
+                assignTask: agentAssignTask
+            };
             window.renderDailyPlan = renderDailyPlan; window.refreshDailyPlanWithJiraSync = refreshDailyPlanWithJiraSync; window.openAssignPlanModal = openAssignPlanModal;
             window.setDailyPlanView = setDailyPlanView; window.openDailyPlanTextReport = openDailyPlanTextReport;
             window.setDpCalMode = setDpCalMode; window.shiftDpCalPeriod = shiftDpCalPeriod; window.goDpCalToday = goDpCalToday;
@@ -79210,6 +79292,7 @@ async function openNewGroupModal() {
     <script defer src="js/oneReport.js"></script>
     <script defer src="js/dashboard-redesign.js"></script>
     <script defer src="js/desk-pet.js"></script>
+    <script defer src="js/ai-agent.js"></script>
     <!-- Pongal Harvest 2027 (disabled for now)
     <link rel="stylesheet" href="harvest2027.css">
     <script defer src="js/harvest2027-config.js"></script>
