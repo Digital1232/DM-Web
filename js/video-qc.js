@@ -88,18 +88,238 @@
         status.textContent = video.filename;
     }
 
+    async function ensureVideoLoaded(video, signal) {
+        if (videoUrl) return;
+        const parts = [];
+        let offset = 0;
+        while (offset < video.size) {
+            status.textContent = 'Loading video… ' + Math.floor(offset * 100 / video.size) + '%';
+            const part = await request('preview', { attachment: video.id, offset }, signal);
+            if (signal.aborted) return;
+            if (!part.size || offset + part.size > video.size) throw new Error('Incomplete video preview.');
+            parts.push(part);
+            offset += part.size;
+        }
+        videoUrl = URL.createObjectURL(new Blob(parts, { type: video.mimeType }));
+        player.src = videoUrl;
+        player.hidden = false;
+        await new Promise((resolve, reject) => {
+            if (player.readyState >= 2) return resolve();
+            const timer = setTimeout(() => reject(new Error('Video preview timed out.')), 15000);
+            player.addEventListener('loadeddata', () => { clearTimeout(timer); resolve(); }, { once: true });
+            player.addEventListener('error', () => { clearTimeout(timer); reject(new Error('Could not decode video.')); }, { once: true });
+        });
+    }
+
+    async function captureFrame(video, seconds, signal) {
+        await ensureVideoLoaded(video, signal);
+        if (signal.aborted) return null;
+        player.pause();
+        const target = Math.max(0, Math.min(seconds, Number.isFinite(player.duration) ? Math.max(0, player.duration - 0.1) : seconds));
+        await new Promise((resolve, reject) => {
+            if (Math.abs(player.currentTime - target) < 0.05 && player.readyState >= 2) return resolve();
+            const timer = setTimeout(() => reject(new Error('Frame seek timed out.')), 10000);
+            player.addEventListener('seeked', () => { clearTimeout(timer); resolve(); }, { once: true });
+            player.currentTime = target;
+        });
+        const srcW = player.videoWidth || 640;
+        const srcH = player.videoHeight || 360;
+        const scale = srcW > 1280 ? 1280 / srcW : 1;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(srcW * scale);
+        canvas.height = Math.round(srcH * scale);
+        canvas.getContext('2d').drawImage(player, 0, 0, canvas.width, canvas.height);
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+        if (!blob) throw new Error('Could not capture frame.');
+        return { blob, dataUrl: canvas.toDataURL('image/png') };
+    }
+
+    function openFeedbackPopup(video, items, signal) {
+        let dialog = document.getElementById('video-qc-feedback-modal');
+        if (dialog) dialog.remove();
+        dialog = document.createElement('dialog');
+        dialog.id = 'video-qc-feedback-modal';
+        dialog.className = 'w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-black/50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100';
+
+        const header = document.createElement('div');
+        header.className = 'flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4 dark:border-slate-700';
+        const heading = document.createElement('div');
+        const h3 = document.createElement('h3');
+        h3.className = 'text-base font-bold';
+        h3.textContent = `QC Feedback — ${issue}`;
+        const sub = document.createElement('p');
+        sub.className = 'text-xs text-slate-500';
+        sub.textContent = video.filename;
+        heading.append(h3, sub);
+        const closeBtn = button('Close', () => { dialog.close(); dialog.remove(); });
+        header.append(heading, closeBtn);
+
+        const body = document.createElement('div');
+        body.className = 'max-h-[75vh] space-y-4 overflow-y-auto p-5';
+
+        const reviewer = window.auth?.currentUser?.email || 'reviewer';
+        const notesText = (document.getElementById('qc-notes')?.value || '').trim();
+        const textLines = items.length
+            ? items.map(it => `• ${it.time} · ${it.label} — ${it.reason}`)
+            : (notesText ? notesText.split(/\r?\n/).filter(Boolean).map(l => '• ' + l) : []);
+        const feedbackText = [
+            `AI Video QC Feedback — ${issue} (${video.filename})`,
+            `Reviewed by: ${reviewer}`,
+            '',
+            ...(textLines.length ? textLines : ['No issues selected.'])
+        ].join('\n');
+
+        const textWrap = document.createElement('div');
+        textWrap.className = 'space-y-2';
+        const textHeader = document.createElement('div');
+        textHeader.className = 'flex items-center justify-between gap-2';
+        const textLabel = document.createElement('strong');
+        textLabel.className = 'text-sm';
+        textLabel.textContent = 'Copyable QC Text';
+        const copyTextBtn = document.createElement('button');
+        copyTextBtn.type = 'button';
+        copyTextBtn.className = 'rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white';
+        copyTextBtn.textContent = 'Copy Text';
+        const textarea = document.createElement('textarea');
+        textarea.rows = Math.min(10, Math.max(5, feedbackText.split('\n').length + 1));
+        textarea.className = 'w-full rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100';
+        textarea.value = feedbackText;
+        copyTextBtn.addEventListener('click', async () => {
+            try {
+                await navigator.clipboard.writeText(textarea.value);
+                copyTextBtn.textContent = 'Copied!';
+                setTimeout(() => { copyTextBtn.textContent = 'Copy Text'; }, 1800);
+            } catch {
+                textarea.select();
+                document.execCommand('copy');
+                copyTextBtn.textContent = 'Copied!';
+                setTimeout(() => { copyTextBtn.textContent = 'Copy Text'; }, 1800);
+            }
+        });
+        textHeader.append(textLabel, copyTextBtn);
+        textWrap.append(textHeader, textarea);
+        body.append(textWrap);
+
+        if (items.length) {
+            const shotWrap = document.createElement('div');
+            shotWrap.className = 'space-y-3';
+            const shotHeader = document.createElement('div');
+            shotHeader.className = 'flex items-center justify-between gap-2';
+            const shotLabel = document.createElement('strong');
+            shotLabel.className = 'text-sm';
+            shotLabel.textContent = 'Timestamps & Screenshots';
+            const captureAllBtn = document.createElement('button');
+            captureAllBtn.type = 'button';
+            captureAllBtn.className = 'rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white';
+            captureAllBtn.textContent = 'Capture All Screenshots';
+            shotHeader.append(shotLabel, captureAllBtn);
+            shotWrap.append(shotHeader);
+
+            const captureHandlers = [];
+            for (const item of items) {
+                const card = document.createElement('div');
+                card.className = 'rounded-xl border border-slate-200 p-3 space-y-2 dark:border-slate-700';
+                const cardTitle = document.createElement('div');
+                cardTitle.className = 'text-sm font-semibold';
+                cardTitle.textContent = `${item.time} · ${item.label}`;
+                const cardReason = document.createElement('p');
+                cardReason.className = 'text-xs text-slate-600 dark:text-slate-300';
+                cardReason.textContent = item.reason;
+                const preview = document.createElement('img');
+                preview.alt = `${item.time} frame`;
+                preview.hidden = true;
+                preview.className = 'max-h-60 w-full rounded-lg border border-slate-200 object-contain bg-black dark:border-slate-700';
+                const actions = document.createElement('div');
+                actions.className = 'flex flex-wrap items-center gap-2';
+                const shotStatus = document.createElement('span');
+                shotStatus.className = 'text-xs text-slate-500';
+                let latestBlob = null;
+
+                async function runCapture() {
+                    if (grabBtn.disabled) return;
+                    grabBtn.disabled = true;
+                    shotStatus.textContent = 'Capturing…';
+                    try {
+                        const frame = await captureFrame(video, item.seconds, signal);
+                        if (!frame || signal.aborted) return;
+                        latestBlob = frame.blob;
+                        preview.src = frame.dataUrl;
+                        preview.hidden = false;
+                        copyImgBtn.hidden = false;
+                        dlBtn.hidden = false;
+                        shotStatus.textContent = 'Ready';
+                    } catch (err) {
+                        shotStatus.textContent = err?.message || 'Capture failed';
+                    } finally {
+                        grabBtn.disabled = false;
+                    }
+                }
+                const grabBtn = button('Capture frame', runCapture);
+                const copyImgBtn = button('Copy image', async () => {
+                    if (!latestBlob) return;
+                    try {
+                        if (!window.ClipboardItem || !navigator.clipboard?.write) {
+                            throw new Error('Image copy not supported — use Download PNG.');
+                        }
+                        await navigator.clipboard.write([new ClipboardItem({ 'image/png': latestBlob })]);
+                        shotStatus.textContent = 'Image copied! Paste in Jira.';
+                    } catch (err) {
+                        shotStatus.textContent = err?.message || 'Could not copy image — use Download PNG.';
+                    }
+                });
+                copyImgBtn.hidden = true;
+                const dlBtn = button('Download PNG', () => {
+                    if (!latestBlob) return;
+                    const a = document.createElement('a');
+                    const url = URL.createObjectURL(latestBlob);
+                    a.href = url;
+                    a.download = `${issue}-${item.time.replace(':', 'm')}s.png`;
+                    a.click();
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                });
+                dlBtn.hidden = true;
+                captureHandlers.push(async () => {
+                    if (!latestBlob) await runCapture();
+                });
+                actions.append(grabBtn, copyImgBtn, dlBtn, shotStatus);
+                card.append(cardTitle, cardReason, preview, actions);
+                shotWrap.append(card);
+            }
+
+            captureAllBtn.addEventListener('click', async () => {
+                captureAllBtn.disabled = true;
+                captureAllBtn.textContent = 'Capturing…';
+                for (const fn of captureHandlers) {
+                    if (signal.aborted) break;
+                    await fn();
+                }
+                captureAllBtn.disabled = false;
+                captureAllBtn.textContent = 'Capture All Screenshots';
+            });
+            body.append(shotWrap);
+        }
+
+        dialog.append(header, body);
+        dialog.addEventListener('cancel', () => dialog.remove());
+        document.body.append(dialog);
+        dialog.showModal();
+    }
+
     function showFindings(report, video, checks, signal) {
         status.textContent = video.filename + ' · ' + report.findings.length + ' suggested issues';
-        const accepted = [];
+        const activeItems = [];
         for (const finding of report.findings) {
             const check = checks[finding.index];
+            const label = check.value.replace('|', ' · ');
+            const time = Math.floor(finding.seconds / 60) + ':' + String(finding.seconds % 60).padStart(2, '0');
+            const item = { seconds: finding.seconds, time, label, reason: finding.reason, added: false, dismissed: false };
+            activeItems.push(item);
             const row = document.createElement('article');
             row.className = 'rounded-xl border border-slate-200 p-3 text-sm';
             const title = document.createElement('strong');
-            title.textContent = check.value.replace('|', ' · ');
+            title.textContent = label;
             const reason = document.createElement('p');
             reason.textContent = finding.reason;
-            const time = Math.floor(finding.seconds / 60) + ':' + String(finding.seconds % 60).padStart(2, '0');
             const seek = button('Play ' + time, async () => {
                 if (player.dataset.loading) return;
                 player.dataset.loading = 'true';
@@ -111,49 +331,29 @@
                 if (signal.aborted || !check.isConnected) return;
                 check.checked = true;
                 check.dispatchEvent(new Event('change', { bubbles: true }));
-                const line = `${time} · ${check.value.replace('|', ' · ')} — ${finding.reason}`;
-                accepted.push(line);
+                item.added = true;
                 const notes = document.getElementById('qc-notes');
                 notes.value = [notes.value, video.filename + ' · ' + time + ' · ' + finding.reason].filter(Boolean).join('\n');
                 notes.dispatchEvent(new Event('input', { bubbles: true }));
                 row.replaceChildren(title, reason, seek, document.createTextNode('Added to report'));
             });
-            row.append(title, reason, seek, accept, button('Dismiss', () => row.remove()));
+            const dismiss = button('Dismiss', () => {
+                item.dismissed = true;
+                row.remove();
+            });
+            row.append(title, reason, seek, accept, dismiss);
             results.append(row);
         }
-        const postJira = document.createElement('button');
-        postJira.type = 'button';
-        postJira.className = 'rounded-xl bg-emerald-600 text-white px-4 py-2 font-bold text-sm';
-        postJira.textContent = 'Post QC corrections to Jira comments';
-        postJira.addEventListener('click', async () => {
-            if (postJira.disabled) return;
-            const notesText = (document.getElementById('qc-notes')?.value || '').trim();
-            const bodyLines = accepted.length ? accepted : (notesText ? [notesText] : []);
-            if (!bodyLines.length) {
-                status.textContent = 'Click "Add to report" on at least one finding (or enter QC notes) first.';
-                return;
-            }
-            const reviewer = window.auth?.currentUser?.email || 'reviewer';
-            const comment = [
-                `AI Video QC Corrections (${video.filename}) — reviewed by ${reviewer}`,
-                ...bodyLines.map(line => '• ' + line)
-            ].join('\n');
-            postJira.disabled = true;
-            postJira.textContent = 'Posting to Jira…';
-            try {
-                await request('comment', { comment }, signal);
-                if (signal.aborted) return;
-                postJira.textContent = 'Posted to Jira';
-                status.textContent = `QC corrections posted to Jira comments on ${issue}.`;
-            } catch (error) {
-                if (!signal.aborted) {
-                    postJira.disabled = false;
-                    postJira.textContent = 'Post QC corrections to Jira comments';
-                    status.textContent = error.message;
-                }
-            }
+        const popupBtn = document.createElement('button');
+        popupBtn.type = 'button';
+        popupBtn.className = 'rounded-xl bg-emerald-600 text-white px-4 py-2 font-bold text-sm';
+        popupBtn.textContent = 'Copy QC Feedback & Screenshots';
+        popupBtn.addEventListener('click', () => {
+            const added = activeItems.filter(it => it.added && !it.dismissed);
+            const items = added.length ? added : activeItems.filter(it => !it.dismissed);
+            openFeedbackPopup(video, items, signal);
         });
-        results.append(postJira);
+        results.append(popupBtn);
         const limitations = document.createElement('p');
         limitations.className = 'text-xs text-slate-500';
         limitations.textContent = ['Check the video manually before approval.', ...report.limitations].join(' ');
