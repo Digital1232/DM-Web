@@ -164,7 +164,22 @@
             showFindings(report, video, checks, signal);
             run.hidden = true;
         } catch (error) {
-            if (!signal.aborted) status.textContent = error.message;
+            if (!signal.aborted) {
+                status.textContent = error.message;
+                if (/Verify your email/i.test(error.message) && typeof window.sendOneDeskEmailVerification === 'function') {
+                    const verifyBtn = button('Send verification email', async () => {
+                        verifyBtn.disabled = true;
+                        verifyBtn.textContent = 'Sending…';
+                        try {
+                            await window.sendOneDeskEmailVerification();
+                            status.textContent = 'Verification email sent! Open the link in your inbox, then sign out and sign back in.';
+                        } catch (sendErr) {
+                            status.textContent = 'Could not send verification email: ' + (sendErr?.message || sendErr);
+                        }
+                    });
+                    status.append(' ', verifyBtn);
+                }
+            }
         } finally {
             if (!signal.aborted) {
                 run.disabled = false;

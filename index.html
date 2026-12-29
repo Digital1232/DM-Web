@@ -17181,7 +17181,7 @@
     <script type="module">
         console.log('[Module] Firebase module script starting...');
         let initializeApp, getDatabase, ref, onValue, onChildAdded, off, set, push, update, remove, onDisconnect, query, orderByChild, orderByKey, equalTo, limitToLast, startAt, endAt, endBefore, get;
-        let getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged;
+        let getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, sendEmailVerification;
         let getStorage, sRef, uploadBytes, getDownloadURL;
 
         // Helper: import with timeout to prevent indefinite hanging on slow/blocked CDN
@@ -17247,7 +17247,7 @@
             }
             ({ initializeApp } = fb.app);
             ({ getDatabase, ref, onValue, onChildAdded, off, set, push, update, remove, onDisconnect, query, orderByChild, orderByKey, equalTo, limitToLast, startAt, endAt, endBefore, get } = fb.database);
-            ({ getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } = fb.auth);
+            ({ getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, sendEmailVerification } = fb.auth);
             ({ getStorage, ref: sRef, uploadBytes, getDownloadURL } = fb.storage);
             console.log('[Module] Firebase imports complete');
         } catch (err) {
@@ -17482,6 +17482,12 @@
 
             // Expose Firebase objects to window for cross-module access (Meta Integration, etc.)
             window.auth = auth;
+            window.sendOneDeskEmailVerification = () => {
+                if (!auth.currentUser || typeof sendEmailVerification !== 'function') {
+                    return Promise.reject(new Error('Sign in again to send a verification email.'));
+                }
+                return sendEmailVerification(auth.currentUser);
+            };
             window.db = db;
             window.storage = storage;
             window.firebaseAuth = auth; // Alias for shim compatibility
