@@ -16,11 +16,12 @@ async function request(url, options, service) {
     return response;
 }
 
-async function jira(path, headers = {}) {
+async function jira(path, headers = {}, options = {}) {
     const domain = process.env.JIRA_DOMAIN || 'vilpowerdigitalmarketing.atlassian.net';
     const credentials = (process.env.JIRA_AUTH_EMAIL || 'digitalmarketing@vilpower.com') + ':' + process.env.JIRA_TOKEN;
     return request('https://' + domain + '/rest/api/3/' + path, {
         redirect: 'error',
+        ...options,
         headers: { Authorization: 'Basic ' + Buffer.from(credentials).toString('base64'), ...headers }
     }, 'Jira');
 }
@@ -107,9 +108,29 @@ module.exports = async (req, res) => {
         if (!user.email_verified) fail(403, `Verify your email (${email}) in Firebase before running AI QC.`);
         if (!reviewers.includes(email)) fail(403, `AI QC access is not enabled for ${email}.`);
         if (!process.env.JIRA_TOKEN || !process.env.GEMINI_API_KEY) fail(503, 'Jira or Gemini is missing server configuration.');
-        const { action, issue, attachment, checklist, token, offset } = req.body || {};
+        const { action, issue, attachment, checklist, token, offset, comment } = req.body || {};
         if (typeof issue !== 'string' || !/^[A-Z][A-Z0-9_]+-\d+$/.test(issue)) fail(400, 'Select a Jira task.');
-        if (!['list', 'start', 'status', 'preview'].includes(action)) fail(400, 'Invalid review action.');
+        if (!['list', 'start', 'status', 'preview', 'comment'].includes(action)) fail(400, 'Invalid review action.');
+        if (action === 'comment') {
+            if (typeof comment !== 'string' || !comment.trim() || comment.length > 10000) {
+                fail(400, 'Add at least one QC correction before posting to Jira.');
+            }
+            const lines = comment.trim().split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(0, 100);
+            const adf = {
+                type: 'doc',
+                version: 1,
+                content: lines.map(text => ({
+                    type: 'paragraph',
+                    content: [{ type: 'text', text: text.slice(0, 1000) }]
+                }))
+            };
+            const response = await jira('issue/' + issue + '/comment', { 'Content-Type': 'application/json' }, {
+                method: 'POST',
+                body: JSON.stringify({ body: adf })
+            });
+            const created = await response.json();
+            return res.json({ posted: true, commentId: created?.id || null });
+        }
         const { videos, brief } = await getIssue(issue);
         if (action === 'list') return res.json({ videos });
         const video = videos.find(v => v.id === attachment);

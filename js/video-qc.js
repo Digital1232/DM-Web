@@ -90,6 +90,7 @@
 
     function showFindings(report, video, checks, signal) {
         status.textContent = video.filename + ' · ' + report.findings.length + ' suggested issues';
+        const accepted = [];
         for (const finding of report.findings) {
             const check = checks[finding.index];
             const row = document.createElement('article');
@@ -110,6 +111,8 @@
                 if (signal.aborted || !check.isConnected) return;
                 check.checked = true;
                 check.dispatchEvent(new Event('change', { bubbles: true }));
+                const line = `${time} · ${check.value.replace('|', ' · ')} — ${finding.reason}`;
+                accepted.push(line);
                 const notes = document.getElementById('qc-notes');
                 notes.value = [notes.value, video.filename + ' · ' + time + ' · ' + finding.reason].filter(Boolean).join('\n');
                 notes.dispatchEvent(new Event('input', { bubbles: true }));
@@ -118,6 +121,39 @@
             row.append(title, reason, seek, accept, button('Dismiss', () => row.remove()));
             results.append(row);
         }
+        const postJira = document.createElement('button');
+        postJira.type = 'button';
+        postJira.className = 'rounded-xl bg-emerald-600 text-white px-4 py-2 font-bold text-sm';
+        postJira.textContent = 'Post QC corrections to Jira comments';
+        postJira.addEventListener('click', async () => {
+            if (postJira.disabled) return;
+            const notesText = (document.getElementById('qc-notes')?.value || '').trim();
+            const bodyLines = accepted.length ? accepted : (notesText ? [notesText] : []);
+            if (!bodyLines.length) {
+                status.textContent = 'Click "Add to report" on at least one finding (or enter QC notes) first.';
+                return;
+            }
+            const reviewer = window.auth?.currentUser?.email || 'reviewer';
+            const comment = [
+                `AI Video QC Corrections (${video.filename}) — reviewed by ${reviewer}`,
+                ...bodyLines.map(line => '• ' + line)
+            ].join('\n');
+            postJira.disabled = true;
+            postJira.textContent = 'Posting to Jira…';
+            try {
+                await request('comment', { comment }, signal);
+                if (signal.aborted) return;
+                postJira.textContent = 'Posted to Jira';
+                status.textContent = `QC corrections posted to Jira comments on ${issue}.`;
+            } catch (error) {
+                if (!signal.aborted) {
+                    postJira.disabled = false;
+                    postJira.textContent = 'Post QC corrections to Jira comments';
+                    status.textContent = error.message;
+                }
+            }
+        });
+        results.append(postJira);
         const limitations = document.createElement('p');
         limitations.className = 'text-xs text-slate-500';
         limitations.textContent = ['Check the video manually before approval.', ...report.limitations].join(' ');
