@@ -1157,7 +1157,7 @@
     function render() {
         injectStyles();
         let root = document.getElementById(ROOT_ID);
-        if (!state.userEmail) { // signed out: no button, no chat
+        if (!state.userEmail) { // signed out or turned off: no button, no chat
             if (root) root.remove();
             return;
         }
@@ -1334,11 +1334,46 @@
         else openDrawer();
     }
 
-    // Start clean whenever someone signs in, signs out or switches account
+    /* ── On/off switch in Configuration. Off by default, saved per user in this browser. ── */
+    function signedInEmail() {
+        if (document.documentElement.classList.contains('no-user')) return '';
+        const me = getCurrentUser();
+        return String(me && me.email || '').toLowerCase();
+    }
+
+    function isEnabled() {
+        const email = signedInEmail();
+        try { return !!email && localStorage.getItem('onedesk_ai_agent_enabled:' + email) === 'true'; } catch (e) { return false; }
+    }
+
+    function setEnabled(on) {
+        const email = signedInEmail();
+        if (!email) return;
+        try {
+            localStorage.setItem('onedesk_ai_agent_enabled:' + email, String(!!on));
+        } catch (e) {
+            notify('This browser could not save the setting.', 'error');
+            return;
+        }
+        syncUser();
+        renderToggle();
+        notify(on ? 'AI Agent turned on' : 'AI Agent turned off', 'success');
+    }
+
+    function renderToggle() {
+        const toggle = document.getElementById('ai-agent-toggle');
+        const knob = document.getElementById('ai-agent-knob');
+        if (!toggle || !knob) return;
+        const on = isEnabled();
+        toggle.className = `w-12 h-7 rounded-full relative transition-colors shrink-0 cursor-pointer ${on ? 'bg-emerald-500' : 'bg-slate-300'}`;
+        knob.className = `absolute top-1 w-5 h-5 rounded-full bg-white shadow transition-all ${on ? 'right-1' : 'left-1'}`;
+        toggle.setAttribute('aria-pressed', String(on));
+    }
+
+    // Start clean whenever someone signs in, signs out, switches account or turns the agent on or off.
+    // state.userEmail stays empty while the agent is off, which hides the button and disables Ctrl+K.
     function syncUser() {
-        const signedOut = document.documentElement.classList.contains('no-user');
-        const me = signedOut ? null : getCurrentUser();
-        const email = String(me && me.email || '').toLowerCase();
+        const email = isEnabled() ? signedInEmail() : '';
         if (email === state.userEmail) return;
         state.userEmail = email;
         state.session++;
@@ -1372,6 +1407,9 @@
         open: openDrawer,
         close: closeDrawer,
         toggle: toggleDrawer,
+        isEnabled: isEnabled,
+        setEnabled: setEnabled,
+        renderToggle: renderToggle,
         ask: function (text) {
             if (!state.open) openDrawer();
             return state.userEmail ? ask(text) : undefined;
