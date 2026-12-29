@@ -1,1 +1,1 @@
-module.exports = require('../lib/firebase-api-auth.cjs');
+module.exports = require('./_lib/firebase-api-auth.cjs');

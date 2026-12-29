@@ -3,16 +3,8 @@ const { applyCors, verifyFirebaseBearer } = require('./_auth');
 
 const JIRA_DOMAIN = process.env.JIRA_DOMAIN || 'vilpowerdigitalmarketing.atlassian.net';
 
-function setCorsHeaders(res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-}
-
-function sendJson(res, statusCode, payload) {
 function sendJson(req, res, statusCode, payload) {
   res.statusCode = statusCode;
-  setCorsHeaders(res);
   applyCors(req, res, { methods: 'POST,OPTIONS', headers: 'Content-Type, Authorization' });
   res.setHeader('Content-Type', 'application/json');
   res.end(JSON.stringify(payload));
@@ -21,13 +13,11 @@ function sendJson(req, res, statusCode, payload) {
 module.exports = async function handler(req, res) {
   if (req.method === 'OPTIONS') {
     res.statusCode = 204;
-    setCorsHeaders(res);
     applyCors(req, res, { methods: 'POST,OPTIONS', headers: 'Content-Type, Authorization' });
     return res.end();
   }
 
   if (req.method !== 'POST') {
-    return sendJson(res, 405, { success: false, status: 405, error: 'Method not allowed' });
     return sendJson(req, res, 405, { success: false, status: 405, error: 'Method not allowed' });
   }
 
@@ -41,7 +31,6 @@ module.exports = async function handler(req, res) {
   const token = process.env.JIRA_TOKEN;
 
   if (!token) {
-    return sendJson(res, 500, {
     return sendJson(req, res, 500, {
       success: false,
       status: 500,
@@ -68,7 +57,6 @@ module.exports = async function handler(req, res) {
     const { issueKey, fileName, fileData } = body || {};
 
     if (!issueKey || !fileName || !fileData) {
-      return sendJson(res, 400, {
       return sendJson(req, res, 400, {
         success: false,
         status: 400,
@@ -87,7 +75,6 @@ module.exports = async function handler(req, res) {
 
     // Build multipart/form-data body
     const boundary = '----WebKitFormBoundary' + Math.random().toString(36).substring(2);
-    const postDataHeader = `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${fileName}"\r\nContent-Type: application/octet-stream\r\n\r\n`;
     const postDataHeader = `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${safeFileName}"\r\nContent-Type: application/octet-stream\r\n\r\n`;
     const postDataFooter = `\r\n--${boundary}--\r\n`;
 
@@ -118,14 +105,12 @@ module.exports = async function handler(req, res) {
       data = { raw: responseText };
     }
 
-    return sendJson(res, 200, {
     return sendJson(req, res, 200, {
       success: jiraResponse.ok,
       status: jiraResponse.status,
       data
     });
   } catch (error) {
-    return sendJson(res, 500, {
     return sendJson(req, res, 500, {
       success: false,
       status: 500,

@@ -6,9 +6,9 @@
 
 import admin from 'firebase-admin';
 import crypto from 'node:crypto';
-import auth from '../lib/firebase-api-auth.cjs';
+import auth from './_lib/firebase-api-auth.cjs';
 const { applyCors, ensureFirebaseAdmin, verifyFirebaseBearer } = auth;
-import analytics from '../lib/meta-video-analytics.cjs';
+import analytics from './_lib/meta-video-analytics.cjs';
 const { discoverAnalyticsPages, fetchVideoPage, isVideoSource } = analytics;
 
 function metaDb() {
