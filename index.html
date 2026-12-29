@@ -70289,7 +70289,48 @@ async function openNewGroupModal() {
                 if (isInternalTabActive()) renderInternalTasks();
                 updateStats();
             }
+            // Same record the Add Task window saves for an internal task
+            async function agentCreateInternalTask({ title, client, email, duedate, priority }) {
+                if (!currentUser?.email) throw new Error('Please sign in first.');
+                const targetEmail = String(email || '').trim().toLowerCase();
+                const user = allUsersMap.get(targetEmail) || knownUserByEmail(targetEmail);
+                if (!user) throw new Error('That team member was not found.');
+                if (!title || !client) throw new Error('A task needs a title and a client.');
+                const createdDate = localTodayYmd();
+                const taskId = await getNextInternalTaskId(new Date());
+                const task = {
+                    id: taskId,
+                    desc: title,
+                    client,
+                    status: 'To do',
+                    priority: priority || 'Medium',
+                    assignee: user.name || targetEmail,
+                    assigneeEmail: targetEmail,
+                    manual: true,
+                    taskType: 'internal',
+                    userId: targetEmail,
+                    createdBy: currentUser.email,
+                    createdAt: Date.now(),
+                    createdDate,
+                    duedate: duedate || createdDate
+                };
+                let timer;
+                try {
+                    await Promise.race([
+                        set(ref(db, `worksync/manual_tasks/${eKey(targetEmail)}/${taskId}`), task),
+                        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('The save was not confirmed. Check the task list before trying again.')), 10000); })
+                    ]);
+                } finally { clearTimeout(timer); }
+                tasks = mergeTasksById([task, ...tasks]);
+                PerfOptimizer.invalidateCache('filterTasks');
+                renderTasks();
+                renderInternalTasks();
+                updateStats();
+                return task;
+            }
             window.__oneDeskAgentBridge = {
+                createTask: agentCreateInternalTask,
+                getClients: () => getClientCatalog(),
                 getTasks: () => (Array.isArray(tasks) ? tasks : []),
                 getUserPlan: email => getUserDailyPlans(email),
                 getCurrentUser: () => currentUser,

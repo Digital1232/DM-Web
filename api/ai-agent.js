@@ -44,6 +44,7 @@ function buildSystemPrompt(context) {
         '    // { "type": "update_status", "taskId": "DEC-123", "status": "Quality Check", "label": "Move DEC-123 to Quality Check" }',
         '    // { "type": "assign_task", "taskId": "DEC-123", "assigneeEmail": "person@example.com", "label": "Assign DEC-123 to Person" }',
         '    // { "type": "add_to_daily_plan", "taskId": "DEC-123", "userEmail": "person@example.com", "date": "YYYY-MM-DD", "label": "Add DEC-123 to Daily Plan" }',
+        '    // { "type": "create_task", "title": "Fix product listing", "assigneeEmail": "person@example.com", "client": "exact name from clients", "duedate": "YYYY-MM-DD", "priority": "High|Medium|Low", "label": "Create task" } (internal tasks only)',
         '    // { "type": "draft", "title": "Daily Status Report", "text": "..." }',
         '  ]',
         '}',

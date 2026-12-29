@@ -74,6 +74,7 @@
         nextMsgId: 1,
         initialized: false,
         userEmail: '',
+        pending: null, // half-finished new task waiting for a title or client
         session: 0 // bumped on login/logout so late replies are dropped
     };
 
@@ -169,10 +170,19 @@
             if (score > best) { best = score; found = [u]; }
             else if (score === best) found.push(u);
         });
+        if (!found.length) {
+            // Short forms: "palani" for Palanirajan
+            found = users.filter(u => String(u.name || '').toLowerCase().split(/\s+/).some(n => words.some(w => w.length >= 4 && n.startsWith(w))));
+        }
+        // Some people also have old email accounts; use their main staff entry
+        const staff = Array.isArray(window.USERS) ? window.USERS : [];
+        found = Array.from(new Map(found.map(function (u) {
+            const main = staff.find(m => String(m.email).toLowerCase() === String(u.email).toLowerCase()) ||
+                staff.find(m => isTaskOf({ id: 'M-0', manual: true, assigneeEmail: String(u.email).toLowerCase() }, m)) || u;
+            return [String(main.email).toLowerCase(), findUserByEmail(main.email) || main];
+        })).values());
         if (found.length > 1) {
-            // The same person can exist under a second email; prefer the main staff list
-            const staff = new Set((Array.isArray(window.USERS) ? window.USERS : []).map(u => String(u.email).toLowerCase()));
-            const main = found.filter(u => staff.has(String(u.email).toLowerCase()));
+            const main = found.filter(u => staff.some(m => String(m.email).toLowerCase() === String(u.email).toLowerCase()));
             if (main.length) found = main;
         }
         if (found.length > 1) return { ambiguous: found };
@@ -381,6 +391,126 @@
         return false;
     }
 
+    /* ── New internal task ── */
+    function findClient(text) {
+        const norm = s => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+        const b = getBridge();
+        const clients = typeof b.getClients === 'function' ? Array.from(b.getClients() || []) : [];
+        const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+        // Longest run of leading words that names a client; what's left over is returned as rest
+        for (let n = words.length; n > 0; n--) {
+            const q = norm(words.slice(0, n).join(' '));
+            if (q.length < 2) continue;
+            const exact = clients.filter(c => norm(c) === q);
+            const hits = exact.length ? exact : clients.filter(c => (norm(c) + ' ').startsWith(q + ' ') || (q.length >= 3 && norm(c).startsWith(q)));
+            if (hits.length) return { client: hits.length === 1 ? hits[0] : '', options: hits, rest: words.slice(n).join(' ') };
+        }
+        return { client: '', options: [], rest: '' };
+    }
+
+    // Asks for whatever is missing, or returns the confirmation card
+    function continueCreate(draft) {
+        state.pending = null;
+        const who = draft.user.name || draft.user.email;
+        if (!draft.title) {
+            state.pending = { field: 'title', draft: draft };
+            return { reply: `What is the title of the new task for ${who}${draft.client ? ' (' + draft.client + ')' : ''}? Type "cancel" to stop.` };
+        }
+        if (!draft.client) {
+            state.pending = { field: 'client', draft: draft };
+            const options = draft.clientOptions || [];
+            return {
+                reply: (draft.clientText && !options.length ? `I couldn't find a client called "${draft.clientText}". ` : '') +
+                    (options.length > 1 ? `Which client do you mean: ${options.slice(0, 6).join(', ')}?` : `Which client is "${draft.title}" for?`) + ' Type "cancel" to stop.'
+            };
+        }
+        return {
+            reply: 'Ready to create this internal task. Confirm below:',
+            actions: [{
+                type: 'create_task', needsConfirm: true,
+                title: draft.title, client: draft.client, assigneeEmail: draft.user.email,
+                duedate: draft.duedate, priority: draft.priority,
+                label: `Create: ${draft.title}`,
+                detail: `${who} • ${draft.client} • Due ${draft.duedate} • ${draft.priority} priority`
+            }]
+        };
+    }
+
+    function answerPending(raw) {
+        const pending = state.pending;
+        state.pending = null;
+        if (/^(cancel|stop|never ?mind|no)[.!]?$/i.test(raw)) return { reply: 'Cancelled. No task was created.' };
+        const draft = pending.draft;
+        if (pending.field === 'title') {
+            draft.title = raw.replace(/^(the\s+)?title(\s+is)?\s*[:=-]?\s*/i, '').replace(/^["“]|["”]$/g, '').trim().slice(0, 200);
+        } else {
+            const text = raw.replace(/^client(\s+name)?(\s+is)?\s*[:=-]?\s*/i, '');
+            const found = findClient(text);
+            draft.client = found.client;
+            draft.clientOptions = found.options;
+            draft.clientText = text;
+        }
+        return continueCreate(draft);
+    }
+
+    function startCreate(raw) {
+        const m = raw.match(/^(?:please\s+|can you\s+|could you\s+|i want to\s+|i need to\s+)*(?:create|add|make|new)\b((?:\s+(?:a|an|the|new|one|me|internal|manual|jira))*)\s+task\b\s*(.*)$/i);
+        if (!m) return null;
+        if (/\bjira\b/i.test(m[1])) {
+            return { reply: 'I can create internal tasks only. For a Jira task, please use Add Task in the Tasks Hub.', actions: [{ type: 'navigate', view: 'tasks', label: 'Open Tasks Hub' }] };
+        }
+        let rest = m[2].replace(/[?.!]+$/, '');
+        const draft = { title: '', client: '', user: getCurrentUser(), duedate: todayIso(), priority: 'Medium' };
+        const take = function (re) {
+            const hit = rest.match(re);
+            if (!hit) return '';
+            rest = (rest.slice(0, hit.index) + ' ' + rest.slice(hit.index + hit[0].length)).trim();
+            return hit[1].trim();
+        };
+        const stop = '(?=\\s*(?:[,;:]|\\b(?:client|title|titled|called|named|due|priority|for|assigned?|to)\\b|$))';
+
+        // Take a clearly marked title out first, so its words are never read as names or dates
+        draft.title = take(/(?:\b(?:title|titled|called|named)(?:\s+is)?\s*[:=-]?\s*)?["“]([^"”]+)["”]/i);
+        const clientText = take(new RegExp('\\b(?:for\\s+)?client(?:\\s+name)?(?:\\s+is)?\\s*[:=-]?\\s*(.+?)' + stop, 'i'));
+        if (!draft.title) draft.title = take(/\b(?:title|titled|called|named)(?:\s+is)?\s*[:=-]?\s*(.+?)(?=\s*(?:[,;]|\b(?:for|due|priority|assigned?)\b|$))/i);
+        if (!draft.title) draft.title = take(/:\s*(.+)$/);
+
+        const priority = take(/\b((?:high|medium|low)\s+priority|priority\s*[:=-]?\s*(?:high|medium|low))\b/i).match(/high|medium|low/i);
+        if (priority) draft.priority = priority[0][0].toUpperCase() + priority[0].slice(1).toLowerCase();
+
+        const when = parseDate(rest);
+        if (when.rest !== rest) {
+            if (!when.date || when.date < todayIso()) return { reply: `I couldn't read that due date. Use today, tomorrow, or a date like ${todayIso()}.` };
+            draft.duedate = when.date;
+            rest = when.rest.replace(/\b(?:due(?:\s+(?:date|on|by))?|by|on)\s*[:=-]?\s*(?=$|,|\bfor\b)/i, ' ').replace(/\s+/g, ' ').trim();
+        }
+
+        if (clientText) {
+            const found = findClient(clientText);
+            draft.client = found.client;
+            draft.clientOptions = found.options;
+            draft.clientText = clientText;
+            if (found.client && found.rest) rest += ' ' + found.rest;
+        }
+        const target = take(new RegExp('\\b(?:assign(?:ed)?\\s+to|for|to)\\s+(.+?)' + stop, 'i'));
+        if (target) {
+            const named = findUserInText(target);
+            if (named.ambiguous) return whichUser(named.ambiguous);
+            if (named.user) draft.user = named.user;
+            else if (!/^(me|myself)$/i.test(target)) {
+                const found = clientText ? { options: [] } : findClient(target);
+                if (!found.options.length) return { reply: `I couldn't find a team member called "${target}". Please use their name or email.` };
+                draft.client = found.client;
+                draft.clientOptions = found.options;
+                if (found.rest) rest += ' ' + found.rest;
+            }
+        }
+        if (!draft.title) draft.title = rest.replace(/^[\s,;:-]+|[\s,;:-]+$/g, '').replace(/^(and|with|to)\b\s*/i, '');
+        if (/^(and|with|,)*$/i.test(draft.title)) draft.title = '';
+        draft.title = draft.title.slice(0, 200);
+        return draft.user ? continueCreate(draft) : null;
+    }
+
     /* ── Message Helpers ──────────────────────────────────────────────── */
     function addMessage(role, text, extra) {
         const msg = {
@@ -416,6 +546,24 @@
             const cleanLabel = String(action.label || action.view).replace(/^\s*open\s+/i, '');
             if (ok) notify('Opened ' + cleanLabel, 'success');
             else addMessage('assistant', 'Could not open that view right now.');
+            return;
+        }
+
+        if (action.type === 'create_task') {
+            const bridge = getBridge();
+            if (typeof bridge.createTask !== 'function') {
+                addMessage('assistant', 'The app is still loading. Please refresh the page and try again.');
+                return;
+            }
+            const session = state.session;
+            try {
+                const task = await bridge.createTask({
+                    title: action.title, client: action.client, email: action.assigneeEmail, duedate: action.duedate, priority: action.priority
+                });
+                if (session === state.session) addMessage('assistant', `Done! Created ${task.id} for ${task.assignee}:`, { tasks: [task] });
+            } catch (err) {
+                if (session === state.session) addMessage('assistant', `"${action.title}" was not created: ${err.message || err}`);
+            }
             return;
         }
 
@@ -476,10 +624,13 @@
         const lower = raw.toLowerCase();
         const allTasks = getTasks();
         const today = todayIso();
+        if (state.pending) return answerPending(raw);
         const scope = findScope(raw);
 
         // 1. Move / update status command (with confirmation)
         const taskId = extractTaskId(raw);
+        const creating = taskId ? null : startCreate(raw);
+        if (creating) return creating;
         if (taskId && /\b(move|mark|set|change|update|send)\b/i.test(lower)) {
             const task = findTaskById(taskId);
             const parsed = task && !/\bplan\b/i.test(lower) ? parseStatus(task, raw.replace(taskId, ' ')) : null;
@@ -807,6 +958,7 @@
             },
             dailyPlanToday: about ? { person: about.name, taskIds: planned.map(t => t.id) } : null,
             users: getUsersList().slice(0, 25).map(u => ({ name: u.name, email: u.email })),
+            clients: (typeof getBridge().getClients === 'function' ? Array.from(getBridge().getClients() || []) : []).slice(0, 80),
             note: 'tasks is a selection; use counts for totals',
             tasks: Array.from(picked.values()).map(t => ({
                 id: t.id,
@@ -831,6 +983,20 @@
             if (a.type === 'navigate') {
                 const item = VIEW_ALIASES.find(v => v.view === a.view);
                 if (item) out.actions.push({ type: 'navigate', view: item.view, label: 'Open ' + item.label });
+                return;
+            }
+            if (a.type === 'create_task') {
+                const user = findUserByEmail(a.assigneeEmail) || getCurrentUser();
+                const found = findClient(a.client);
+                const date = String(a.duedate || '');
+                const next = continueCreate({
+                    title: String(a.title || '').trim().slice(0, 200), user: user,
+                    client: found.client, clientOptions: found.options, clientText: String(a.client || ''),
+                    duedate: /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= todayIso() ? date : todayIso(),
+                    priority: ['High', 'Medium', 'Low'].includes(a.priority) ? a.priority : 'Medium'
+                });
+                if (next.actions) out.actions.push(...next.actions);
+                else out.reply = next.reply;
                 return;
             }
             const task = findTaskById(a.taskId);
@@ -872,7 +1038,7 @@
             const data = await res.json();
             if (data && data.configured && data.mode === 'gemini') {
                 state.mode = 'gemini';
-                return { reply: data.reply || 'Done.', ...cleanRemoteActions(data.actions) };
+                return { reply: data.reply || 'Done.', ...cleanRemoteActions(data.actions) }; // may replace reply with a question
             }
             if (data && data.mode === 'local_fallback') {
                 return { reply: 'The AI service is busy right now. Please try again in a minute. Commands like "My overdue tasks" still work.' };
@@ -911,6 +1077,7 @@
                 '• "Today\'s summary" / "Overdue tasks" / "Team workload"',
                 '• "Open daily plan" / "Open QC portal" / "Open settings"',
                 '• "Show tasks for Barath" / "Search reels"',
+                '• "Create a task for Barath client 3Jo: Diwali poster"',
                 '• "Move DEC-123 to Quality Check" (asks to confirm)',
                 '• "Assign DEC-123 to Sneha" / "Add DEC-123 to daily plan"',
                 '• "Summarize my daily plan" / "My overdue tasks"',
@@ -1081,11 +1248,13 @@
         root.querySelectorAll('[data-oda-close]').forEach(el => el.addEventListener('click', closeDrawer));
         root.querySelector('[data-oda-clear]')?.addEventListener('click', function () {
             state.messages = [];
+            state.pending = null;
             seedGreeting();
         });
         root.querySelectorAll('[data-oda-chip]').forEach(function (btn) {
             btn.addEventListener('click', function () {
                 const idx = Number(btn.getAttribute('data-oda-chip'));
+                state.pending = null;
                 if (QUICK_CHIPS[idx]) ask(QUICK_CHIPS[idx].prompt);
             });
         });
@@ -1142,7 +1311,7 @@
     function seedGreeting() {
         const me = getCurrentUser();
         const first = me && me.name ? me.name.split(' ')[0] : 'there';
-        addMessage('assistant', `Hey ${first}! I’m your OneDesk AI Agent. Try a quick button above, or ask me to find tasks, summarize Daily Plan, move/assign a task, or draft a report.`);
+        addMessage('assistant', `Hey ${first}! I’m your OneDesk AI Agent. Try a quick button above, or ask me to find tasks, summarize Daily Plan, create/move/assign a task, or draft a report.`);
     }
 
     function openDrawer() {
@@ -1173,6 +1342,7 @@
         if (email === state.userEmail) return;
         state.userEmail = email;
         state.session++;
+        state.pending = null;
         state.messages = [];
         state.busy = false;
         state.open = false;
