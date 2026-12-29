@@ -101,8 +101,11 @@ module.exports = async (req, res) => {
     if (req.method !== 'POST') return res.status(405).end();
     try {
         const user = await verifyFirebaseBearer(req);
-        const reviewers = (process.env.QC_AI_REVIEWERS || '').toLowerCase().split(',').map(s => s.trim());
-        if (!user.email || !user.email_verified || !reviewers.includes(user.email.toLowerCase())) fail(403, 'AI QC access is limited to authorized reviewers.');
+        const reviewers = (process.env.QC_AI_REVIEWERS || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
+        const email = (user.email || '').toLowerCase();
+        if (!email) fail(403, 'AI QC requires a signed-in account with an email address.');
+        if (!user.email_verified) fail(403, `Verify your email (${email}) in Firebase before running AI QC.`);
+        if (!reviewers.includes(email)) fail(403, `AI QC access is not enabled for ${email}.`);
         if (!process.env.JIRA_TOKEN || !process.env.GEMINI_API_KEY) fail(503, 'Jira or Gemini is missing server configuration.');
         const { action, issue, attachment, checklist, token, offset } = req.body || {};
         if (typeof issue !== 'string' || !/^[A-Z][A-Z0-9_]+-\d+$/.test(issue)) fail(400, 'Select a Jira task.');
