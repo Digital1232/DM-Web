@@ -7,14 +7,16 @@
     const results = document.getElementById('video-qc-results');
     const player = document.getElementById('video-qc-player');
     let issue = '';
+    let mode = 'video';
     let videos = [];
     let controller;
     let videoUrl;
 
-    function reset(taskId = '') {
+    function reset(taskId = '', nextMode = 'video') {
         controller?.abort();
         controller = new AbortController();
         issue = taskId;
+        mode = nextMode === 'poster' ? 'poster' : 'video';
         section.hidden = !issue;
         videos = [];
         picker.replaceChildren();
@@ -22,7 +24,7 @@
         picker.disabled = false;
         run.hidden = false;
         run.disabled = false;
-        run.textContent = 'Run AI QC';
+        run.textContent = mode === 'poster' ? 'Run AI Poster QC' : 'Run AI QC';
         status.textContent = '';
         results.replaceChildren();
         if (videoUrl) {
@@ -45,7 +47,7 @@
         const response = await fetch('/api/video-qc', {
             method: 'POST', signal,
             headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-            body: JSON.stringify({ issue, action, ...data })
+            body: JSON.stringify({ issue, action, mode, ...data })
         }).catch(error => {
             if (signal.aborted) throw error;
             throw new Error('Cannot reach the AI QC server. Check the connection and try again.');
@@ -200,7 +202,7 @@
         textWrap.append(textHeader, textarea);
         body.append(textWrap);
 
-        if (items.length) {
+        if (items.length && mode !== 'poster') {
             const shotWrap = document.createElement('div');
             shotWrap.className = 'space-y-3';
             const shotHeader = document.createElement('div');
@@ -306,12 +308,13 @@
     }
 
     function showFindings(report, video, checks, signal) {
+        const isPoster = mode === 'poster';
         status.textContent = video.filename + ' · ' + report.findings.length + ' suggested issues';
         const activeItems = [];
         for (const finding of report.findings) {
             const check = checks[finding.index];
             const label = check.value.replace('|', ' · ');
-            const time = Math.floor(finding.seconds / 60) + ':' + String(finding.seconds % 60).padStart(2, '0');
+            const time = isPoster ? 'Poster' : (Math.floor(finding.seconds / 60) + ':' + String(finding.seconds % 60).padStart(2, '0'));
             const item = { seconds: finding.seconds, time, label, reason: finding.reason, added: false, dismissed: false };
             activeItems.push(item);
             const row = document.createElement('article');
@@ -320,7 +323,7 @@
             title.textContent = label;
             const reason = document.createElement('p');
             reason.textContent = finding.reason;
-            const seek = button('Play ' + time, async () => {
+            const seek = isPoster ? null : button('Play ' + time, async () => {
                 if (player.dataset.loading) return;
                 player.dataset.loading = 'true';
                 try { await jump(video, finding.seconds, signal); }
@@ -333,21 +336,21 @@
                 check.dispatchEvent(new Event('change', { bubbles: true }));
                 item.added = true;
                 const notes = document.getElementById('qc-notes');
-                notes.value = [notes.value, video.filename + ' · ' + time + ' · ' + finding.reason].filter(Boolean).join('\n');
+                notes.value = [notes.value, video.filename + (isPoster ? '' : ' · ' + time) + ' · ' + finding.reason].filter(Boolean).join('\n');
                 notes.dispatchEvent(new Event('input', { bubbles: true }));
-                row.replaceChildren(title, reason, seek, document.createTextNode('Added to report'));
+                row.replaceChildren(title, reason, ...(seek ? [seek] : []), document.createTextNode('Added to report'));
             });
             const dismiss = button('Dismiss', () => {
                 item.dismissed = true;
                 row.remove();
             });
-            row.append(title, reason, seek, accept, dismiss);
+            row.append(title, reason, ...(seek ? [seek] : []), accept, dismiss);
             results.append(row);
         }
         const popupBtn = document.createElement('button');
         popupBtn.type = 'button';
         popupBtn.className = 'rounded-xl bg-emerald-600 text-white px-4 py-2 font-bold text-sm';
-        popupBtn.textContent = 'Copy QC Feedback & Screenshots';
+        popupBtn.textContent = isPoster ? 'Copy Poster QC Feedback' : 'Copy QC Feedback & Screenshots';
         popupBtn.addEventListener('click', () => {
             const added = activeItems.filter(it => it.added && !it.dismissed);
             const items = added.length ? added : activeItems.filter(it => !it.dismissed);
@@ -356,7 +359,7 @@
         results.append(popupBtn);
         const limitations = document.createElement('p');
         limitations.className = 'text-xs text-slate-500';
-        limitations.textContent = ['Check the video manually before approval.', ...report.limitations].join(' ');
+        limitations.textContent = [isPoster ? 'Check the poster manually before approval.' : 'Check the video manually before approval.', ...report.limitations].join(' ');
         results.append(limitations);
     }
 
@@ -371,31 +374,41 @@
                 const data = await request('list', {}, signal);
                 if (signal.aborted) return;
                 videos = data.videos;
-                if (!videos.length) throw new Error('No supported video attachment found. Check the Jira issue for a video file.');
+                if (!videos.length) {
+                    throw new Error(mode === 'poster'
+                        ? 'No supported poster image (PNG/JPG/WebP) found in Jira.'
+                        : 'No supported video attachment found. Check the Jira issue for a video file.');
+                }
                 picker.replaceChildren(...videos.map(video => new Option(video.filename + ' · ' +
                     (video.size / 1048576).toFixed(1) + ' MB', video.id)));
                 picker.hidden = false;
                 if (videos.length > 1) {
                     picker.selectedIndex = -1;
-                    status.textContent = 'Select the version to review, then choose Run AI QC.';
+                    status.textContent = mode === 'poster'
+                        ? 'Select the poster to review, then choose Run AI Poster QC.'
+                        : 'Select the version to review, then choose Run AI QC.';
                     return;
                 }
             }
             const video = videos.find(file => file.id === picker.value);
-            if (!video) throw new Error('Select a video first.');
+            if (!video) throw new Error(mode === 'poster' ? 'Select a poster first.' : 'Select a video first.');
             const checks = Array.from(document.querySelectorAll('#qc-checklist-grid input[name="qc_item"]'))
                 .filter(check => !check.value.startsWith('Final Approval|'));
             const data = { attachment: video.id, checklist: checks.map(check => check.value) };
-            status.textContent = 'Sending the Jira video to Gemini…';
+            status.textContent = mode === 'poster' ? 'Sending the Jira poster to Gemini…' : 'Sending the Jira video to Gemini…';
             const job = await request('start', data, signal);
             if (signal.aborted) return;
-            status.textContent = 'Reviewing the video and audio…';
             let report;
-            do {
-                await new Promise(resolve => setTimeout(resolve, 4000));
-                if (signal.aborted) return;
-                report = await request('status', { ...data, token: job.token }, signal);
-            } while (report.processing && !signal.aborted);
+            if (Array.isArray(job.findings)) {
+                report = job;
+            } else {
+                status.textContent = 'Reviewing the video and audio…';
+                do {
+                    await new Promise(resolve => setTimeout(resolve, 4000));
+                    if (signal.aborted) return;
+                    report = await request('status', { ...data, token: job.token }, signal);
+                } while (report.processing && !signal.aborted);
+            }
             if (signal.aborted) return;
             showFindings(report, video, checks, signal);
             run.hidden = true;
