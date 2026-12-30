@@ -40,7 +40,7 @@ function buildSystemPrompt(context) {
         '  "reply": "helpful concise message",',
         '  "actions": [',
         '    // optional array of proposed actions:',
-        '    // { "type": "navigate", "view": "dashboard|tasks|dailyplan|qc|strategy-calendar|reports|social-analytics|marketing-hub|sales-hub|meta-ads|hr|chat|discussions|announcements|files-manager|notes|dpr|shoots|monthly-plan|settings", "label": "Open QC Portal" }',
+        '    // { "type": "navigate", "view": "dashboard|tasks|dailyplan|qc|strategy-calendar|reports|social-analytics|marketing-hub|meta-ads|hr|chat|discussions|announcements|files-manager|notes|dpr|shoots|settings", "label": "Open QC Portal" }',
         '    // { "type": "update_status", "taskId": "DEC-123", "status": "Quality Check", "label": "Move DEC-123 to Quality Check" }',
         '    // { "type": "assign_task", "taskId": "DEC-123", "assigneeEmail": "person@example.com", "label": "Assign DEC-123 to Person" }',
         '    // { "type": "add_to_daily_plan", "taskId": "DEC-123", "userEmail": "person@example.com", "date": "YYYY-MM-DD", "label": "Add DEC-123 to Daily Plan" }',
