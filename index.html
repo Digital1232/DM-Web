@@ -14309,7 +14309,14 @@
                             oninput="window.handleApSearchInput ? window.handleApSearchInput() : filterAssignPlanTasks()"
                             class="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-4 py-2.5 text-sm outline-none focus:ring-4 focus:ring-indigo-500/10 transition-all">
                     </div>
-                    <div class="grid grid-cols-3 gap-2 mb-2">
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-2">
+                        <select id="ap-source-filter" onchange="filterAssignPlanTasks()"
+                            title="Task Type"
+                            class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none focus:ring-4 focus:ring-indigo-500/10 transition-all font-bold text-slate-600 truncate">
+                            <option value="jira" selected>Jira</option>
+                            <option value="internal">Internal</option>
+                            <option value="both">Both</option>
+                        </select>
                         <select id="ap-client-filter" onchange="filterAssignPlanTasks()"
                             class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none focus:ring-4 focus:ring-indigo-500/10 transition-all font-bold text-slate-600 truncate">
                             <option value="">All Clients</option>
@@ -64789,6 +64796,9 @@ async function openNewGroupModal() {
                     sel.innerHTML = '<option value="">Error loading users</option>';
                 }
 
+                const sourceSel = document.getElementById('ap-source-filter');
+                if (sourceSel) sourceSel.value = 'jira';
+
                 const clients = getClientCatalog && getClientCatalog();
                 const clientSel = document.getElementById('ap-client-filter');
                 if (clientSel) clientSel.innerHTML = '<option value="">All Clients</option>' + (clients || []).map(c => `<option value="${c}">${escapeHtml(c)}</option>`).join('');
@@ -64927,6 +64937,7 @@ async function openNewGroupModal() {
                 const userEmail = document.getElementById('ap-user').value;
                 const term = document.getElementById('ap-task-search').value;
                 const searchLower = (term || '').toLowerCase();
+                const sourceFilter = (document.getElementById('ap-source-filter')?.value || 'both').toLowerCase();
                 const clientFilter = document.getElementById('ap-client-filter')?.value || '';
                 const statusFilter = document.getElementById('ap-status-filter')?.value || '';
                 const typeFilter = document.getElementById('ap-type-filter')?.value || '';
@@ -64990,6 +65001,18 @@ async function openNewGroupModal() {
                 }
 
                 let filtered = allTaskPool;
+
+                if (sourceFilter === 'jira' || sourceFilter === 'internal') {
+                    const isJiraSourceTask = (t) => {
+                        if (!t) return false;
+                        if (typeof isInternalTask === 'function' && isInternalTask(t)) return false;
+                        const tId = String(t.id || t.jiraId || '').trim().toUpperCase();
+                        const hasJiraKey = /^[A-Z][A-Z0-9_]*-\d+$/.test(tId);
+                        if (typeof isJiraCloudTask === 'function') return isJiraCloudTask(t);
+                        return hasJiraKey && !t.manual && String(t.taskType || '').toLowerCase() !== 'internal';
+                    };
+                    filtered = filtered.filter(t => sourceFilter === 'jira' ? isJiraSourceTask(t) : !isJiraSourceTask(t));
+                }
 
                 if (clientFilter) filtered = filtered.filter(t => (typeof isMatchingClient === 'function' ? isMatchingClient(t.client, clientFilter) : (t.client === clientFilter)));
                 if (statusFilter) filtered = filtered.filter(t => t.status === statusFilter);
