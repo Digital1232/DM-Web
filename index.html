@@ -68391,7 +68391,11 @@ async function openNewGroupModal() {
             window.__oneDeskAgentBridge = {
                 openVideoQc(taskId) {
                     const task = tasks.find(t => isSameTaskId(t.id, taskId));
-                    if (!canViewQcPortal() || !task || task.manual || isInternalTaskId(task.id) || !isPendingQcTask(task)) return false;
+                    if (!currentUser || !task || task.manual || isInternalTaskId(task.id) || !isPendingQcTask(task)) return false;
+                    if (!canViewQcPortal()) {
+                        const checks = QC_VIDEO_CHECKLIST.flatMap(cat => cat.items.map(item => cat.category + '|' + item));
+                        return window.OneDeskVideoQC?.openPreview(task.id, checks) || false;
+                    }
                     switchView('qc');
                     renderQcTasks();
                     loadQcTaskDetails(task.id);
@@ -77357,7 +77361,7 @@ async function openNewGroupModal() {
     <script defer src="js/oneReport.js"></script>
     <script defer src="js/dashboard-redesign.js"></script>
     <script defer src="js/desk-pet.js"></script>
-    <script defer src="js/video-qc.js"></script>
+    <script defer src="js/video-qc.js?cache-bust=qc-access-1"></script>
     <script defer src="js/ai-agent.js"></script>
     <!-- Pongal Harvest 2027 (disabled for now)
     <link rel="stylesheet" href="harvest2027.css">

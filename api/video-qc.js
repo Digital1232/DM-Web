@@ -1,4 +1,4 @@
-const { applyCors, verifyFirebaseBearer } = require('./_auth');
+const { applyCors, verifyFirebaseBearer, ensureFirebaseAdmin } = require('./_auth');
 const { createHmac, timingSafeEqual } = require('node:crypto');
 
 const google = 'https://generativelanguage.googleapis.com';
@@ -20,7 +20,8 @@ async function request(url, options, service, timeoutMs = 90000) {
 
 async function jira(path, headers = {}) {
     const domain = process.env.JIRA_DOMAIN || 'vilpowerdigitalmarketing.atlassian.net';
-    const credentials = (process.env.JIRA_AUTH_EMAIL || 'digitalmarketing@vilpower.com') + ':' + process.env.JIRA_TOKEN;
+    const email = process.env.JIRA_AUTH_EMAIL || process.env.JIRA_USERNAME || 'digitalmarketing@vilpower.com';
+    const credentials = email + ':' + (process.env.JIRA_TOKEN || process.env.JIRA_API_TOKEN);
     return request('https://' + domain + '/rest/api/3/' + path, {
         redirect: 'error',
         headers: { Authorization: 'Basic ' + Buffer.from(credentials).toString('base64'), ...headers }
@@ -130,12 +131,24 @@ module.exports = async (req, res) => {
     if (req.method !== 'POST') return res.status(405).end();
     try {
         const user = await verifyFirebaseBearer(req);
-        const reviewers = (process.env.QC_AI_REVIEWERS || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
         const email = (user.email || '').toLowerCase();
         if (!email) fail(403, 'AI QC requires a signed-in account with an email address.');
         if (!user.email_verified) fail(403, `Verify your email (${email}) in Firebase before running AI QC.`);
-        if (!reviewers.includes(email)) fail(403, `AI QC access is not enabled for ${email}.`);
-        if (!process.env.JIRA_TOKEN || !process.env.GEMINI_API_KEY) fail(503, 'Jira or Gemini is missing server configuration.');
+        const admin = ensureFirebaseAdmin();
+        const key = email.replace(/[@.]/g, '_');
+        if (/[#$\[\]/]/.test(key)) fail(403, 'Invalid One Desk account.');
+        const [account, profile] = await Promise.all([
+            admin.auth().getUser(user.uid),
+            admin.database().ref('worksync/users/' + key).get()
+        ]);
+        const member = profile.val();
+        if (account.disabled || account.email?.toLowerCase() !== email ||
+            member?.email?.toLowerCase() !== email || (member.uid && member.uid !== user.uid) ||
+            member.disabled || member.isActive === false) {
+            fail(403, 'AI QC requires an active One Desk account.');
+        }
+        if (!process.env.JIRA_TOKEN && !process.env.JIRA_API_TOKEN) fail(503, 'AI QC needs a Jira API token on the server.');
+        if (!process.env.GEMINI_API_KEY) fail(503, 'AI QC needs a Gemini API key on the server.');
         const { action, issue, attachment, checklist, token, offset, mode } = req.body || {};
         if (typeof issue !== 'string' || !/^[A-Z][A-Z0-9_]+-\d+$/.test(issue)) fail(400, 'Select a Jira task.');
         if (!['list', 'start', 'status', 'preview'].includes(action)) fail(400, 'Invalid review action.');

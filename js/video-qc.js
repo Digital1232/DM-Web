@@ -11,6 +11,28 @@
     let videos = [];
     let controller;
     let videoUrl;
+    let previewChecks = null;
+
+    function openPreview(taskId, checks) {
+        const dialog = document.createElement('dialog');
+        dialog.className = 'w-full max-w-3xl rounded-2xl p-5 bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100 backdrop:bg-black/50';
+        const title = document.createElement('h2');
+        title.textContent = 'AI QC · ' + taskId;
+        const home = section.parentNode;
+        const next = section.nextSibling;
+        dialog.append(title, button('Close', () => dialog.close()), section);
+        document.body.append(dialog);
+        previewChecks = checks.map(value => ({ value }));
+        reset(taskId);
+        dialog.addEventListener('close', () => {
+            previewChecks = null;
+            reset();
+            home.insertBefore(section, next);
+            dialog.remove();
+        }, { once: true });
+        dialog.showModal();
+        return true;
+    }
 
     function reset(taskId = '', nextMode = 'video') {
         controller?.abort();
@@ -37,9 +59,6 @@
     }
 
     async function request(action, data, signal) {
-        if (location.protocol === 'file:') {
-            throw new Error('Open One Desk at http://localhost:3000/#qc to use AI QC. Local files cannot connect to the API.');
-        }
         const user = window.auth?.currentUser;
         if (!user) throw new Error('Sign in to run AI QC.');
         const token = await user.getIdToken();
@@ -160,7 +179,7 @@
         body.className = 'max-h-[75vh] space-y-4 overflow-y-auto p-5';
 
         const reviewer = window.auth?.currentUser?.email || 'reviewer';
-        const notesText = (document.getElementById('qc-notes')?.value || '').trim();
+        const notesText = previewChecks ? '' : (document.getElementById('qc-notes')?.value || '').trim();
         const textLines = items.length
             ? items.map(it => `• ${it.time} · ${it.label} — ${it.reason}`)
             : (notesText ? notesText.split(/\r?\n/).filter(Boolean).map(l => '• ' + l) : []);
@@ -344,7 +363,7 @@
                 item.dismissed = true;
                 row.remove();
             });
-            row.append(title, reason, ...(seek ? [seek] : []), accept, dismiss);
+            row.append(title, reason, ...(seek ? [seek] : []), ...(previewChecks ? [] : [accept]), dismiss);
             results.append(row);
         }
         const popupBtn = document.createElement('button');
@@ -365,6 +384,18 @@
 
     run.addEventListener('click', async () => {
         if (!issue || run.disabled) return;
+        if (location.protocol === 'file:') {
+            const link = document.createElement('a');
+            link.href = 'http://127.0.0.1:3001/#qc';
+            link.textContent = 'Open local One Desk QC';
+            link.className = 'underline font-semibold';
+            const live = document.createElement('a');
+            live.href = 'https://onedesk.vilpower.com/#qc';
+            live.textContent = 'Open live One Desk QC';
+            live.className = link.className;
+            status.replaceChildren('Choose a server to review ' + issue + '. ', link, ' · ', live);
+            return;
+        }
         const signal = controller.signal;
         run.disabled = true;
         picker.disabled = true;
@@ -392,7 +423,7 @@
             }
             const video = videos.find(file => file.id === picker.value);
             if (!video) throw new Error(mode === 'poster' ? 'Select a poster first.' : 'Select a video first.');
-            const checks = Array.from(document.querySelectorAll('#qc-checklist-grid input[name="qc_item"]'))
+            const checks = (previewChecks || Array.from(document.querySelectorAll('#qc-checklist-grid input[name="qc_item"]')))
                 .filter(check => !check.value.startsWith('Final Approval|'));
             const data = { attachment: video.id, checklist: checks.map(check => check.value) };
             status.textContent = mode === 'poster' ? 'Sending the Jira poster to Gemini…' : 'Sending the Jira video to Gemini…';
@@ -441,7 +472,7 @@
             const selected = picker.value;
             const files = videos;
             const options = Array.from(picker.options);
-            reset(issue);
+            reset(issue, mode);
             videos = files;
             picker.replaceChildren(...options);
             picker.value = selected;
@@ -449,5 +480,5 @@
         }
         status.textContent = '';
     });
-    window.OneDeskVideoQC = { reset, start: () => run.click() };
+    window.OneDeskVideoQC = { reset, openPreview, start: () => run.click() };
 })();
