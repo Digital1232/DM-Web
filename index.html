@@ -20641,7 +20641,7 @@ Task Status Automatically Moved: From Client Sent to Quality Check for re-evalua
                         }
                     }
                     if (!task) return;
-                    if (typeof isCurrentMonthTask === 'function' && !isCurrentMonthTask(task, dateStr, true)) return;
+                    if (!planData.explicitlyAssigned && typeof isCurrentMonthTask === 'function' && !isCurrentMonthTask(task, dateStr, true)) return;
 
                     const effectiveTask = { ...task };
                     const linkedJiraId = (effectiveTask.jiraId || (effectiveTask.isStrategyEvent && effectiveTask.id) || '').trim().toLowerCase();
@@ -64934,8 +64934,11 @@ async function openNewGroupModal() {
                 const dueDateTo = document.getElementById('ap-due-to')?.value || '';
 
                 const refDateStr = document.getElementById('ap-date')?.value || document.getElementById('dp-date')?.value || (typeof todayIso === 'function' ? todayIso() : new Date().toLocalYMD());
+                const hasExplicitSearch = Boolean((term || '').trim());
                 const isEligibleForPlanMonth = (t) => {
                     if (!taskEligibleForDailyPlanAllocation(t)) return false;
+                    // When the user explicitly searches by name/ID/client, don't hide older-month or unmapped-space tasks
+                    if (hasExplicitSearch) return true;
                     return typeof isCurrentMonthTask === 'function' ? isCurrentMonthTask(t, refDateStr, true) : true;
                 };
 
@@ -65109,10 +65112,13 @@ async function openNewGroupModal() {
                 const updates = {};
 
                 selectedTaskIds.forEach(taskId => {
+                    const matchedTask = (tasks || []).find(t => t && t.id && String(t.id).trim().toLowerCase() === String(taskId).trim().toLowerCase());
+                    const isOutsidePlanMonth = matchedTask && typeof isCurrentMonthTask === 'function' && !isCurrentMonthTask(matchedTask, date, true);
                     const planEntry = {
                         date,
                         assignedBy,
-                        assignedAt
+                        assignedAt,
+                        ...(isOutsidePlanMonth ? { explicitlyAssigned: true } : {})
                     };
                     updates[`worksync/daily_plans/${targetUserKey}/${taskId}`] = planEntry;
                     dailyPlans[targetUserKey][taskId] = planEntry;
